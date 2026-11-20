@@ -20,12 +20,12 @@ DeskPlace DeskPlaceFromFrame(NSRect cardFrame, NSSize card, NSRect visibleFrame)
 
 typedef NS_ENUM(NSInteger, DeskPlaceKind) {
     DeskPlaceKindPanel = 0,
-    DeskPlaceKindMonitor,
-    DeskPlaceKindVault,
-    DeskPlaceKindCredits
+    DeskPlaceKindMonitor = 1,
+    DeskPlaceKindCredits = 3,  // 保持原有数值，不让存档里的旧值换义
+    DeskPlaceKindPay = 4       // 金钱计数器：左下
 };
 
-// 三块的出厂锚点：系统状态右上、监视器右下、弹药库左下（左上留空）。
+// 出厂锚点：系统状态右上、监视器右下、签到左上、金钱计数器左下。
 DeskPlace DeskPlaceDefaultForKind(DeskPlaceKind kind);
 
 // 从屏幕指纹（currentScreenSignature）解析出每块屏上一档的 key。

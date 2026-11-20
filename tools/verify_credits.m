@@ -1,6 +1,7 @@
 // 签到中心的纯函数 / 解析 / 四槽布局 / 授权提示断言。不联网、不碰真实凭据。
 // 用法：verify_credits <项目根目录>
 #import <AppKit/AppKit.h>
+#import <Security/Security.h>
 #import <math.h>
 #import "credits.h"
 #import "credits_record.h"
@@ -37,6 +38,205 @@ static NSDictionary *LoadJSON(NSString *path) {
     if (!data) return nil;
     id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
     return [obj isKindOfClass:[NSDictionary class]] ? obj : nil;
+}
+
+#pragma mark - Trae 自动续期断言
+
+// 测试密钥对（P-256，PKCS8 私钥 + SPKI 公钥，openssl 生成，仅校验用）
+static NSString *const kTestPrivPEM =
+    @"-----BEGIN PRIVATE KEY-----\n"
+    @"MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgMYtN2YxmceeYGYvp\n"
+    @"u5WPs8mAT37xlXtm36ZpLZcHsfOhRANCAAQKvLIYeJyDPlzKwvExnzSoxrFFiGPF\n"
+    @"EnXy8GId68w8i6KxmJ1uwkDLbEz0KEJu8tV7QILvq0+E7gY9YJwpfX0m\n"
+    @"-----END PRIVATE KEY-----";
+static NSString *const kTestPubPEM =
+    @"-----BEGIN PUBLIC KEY-----\n"
+    @"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAECryyGHicgz5cysLxMZ80qMaxRYhj\n"
+    @"xRJ18vBiHevMPIuisZidbsJAy2xM9ChCbvLVe0CC76tPhO4GPWCcKX19Jg==\n"
+    @"-----END PUBLIC KEY-----";
+
+static NSData *TestPEMToDER(NSString *pem) {
+    NSMutableString *b64 = [NSMutableString new];
+    for (NSString *l in [pem componentsSeparatedByString:@"\n"]) {
+        if ([l hasPrefix:@"-----"]) continue;
+        [b64 appendString:[l stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]];
+    }
+    return [[NSData alloc] initWithBase64EncodedString:b64 options:0];
+}
+
+// 用公钥验签：payload 必须正是 IDE 的 "POST\n路径\nClientID\nRefreshToken\n时间戳\nnonce"
+static BOOL TestVerifySig(NSString *payload, NSString *sigB64) {
+    NSData *der = TestPEMToDER(kTestPubPEM);
+    if (der.length < 65) return NO;
+    NSData *point = [der subdataWithRange:NSMakeRange(der.length - 65, 65)];
+    NSDictionary *attrs = @{(__bridge id)kSecAttrKeyType: (__bridge id)kSecAttrKeyTypeECSECPrimeRandom,
+                            (__bridge id)kSecAttrKeyClass: (__bridge id)kSecAttrKeyClassPublic,
+                            (__bridge id)kSecAttrKeySizeInBits: @256};
+    CFErrorRef e = NULL;
+    SecKeyRef key = SecKeyCreateWithData((__bridge CFDataRef)point, (__bridge CFDictionaryRef)attrs, &e);
+    if (!key) return NO;
+    NSData *sig = [[NSData alloc] initWithBase64EncodedString:sigB64 options:0];
+    Boolean ok = SecKeyVerifySignature(key, kSecKeyAlgorithmECDSASignatureMessageX962SHA256,
+        (__bridge CFDataRef)[payload dataUsingEncoding:NSUTF8StringEncoding], (__bridge CFDataRef)sig, &e);
+    CFRelease(key);
+    return ok;
+}
+
+static double TestISOToEpoch(NSString *iso) {
+    NSISO8601DateFormatter *f = [[NSISO8601DateFormatter alloc] init];
+    f.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
+    NSDate *d = [f dateFromString:iso];
+    return d ? d.timeIntervalSince1970 : 0;
+}
+
+static void VerifyTraeRenew(void) {
+    NSError *e = nil;
+
+    // 1. 信封加密圆环（含空明文、unicode、大块）
+    NSMutableString *big = [NSMutableString new];
+    for (int i = 0; i < 500; i++) [big appendString:@"令牌token✓"];
+    NSArray<NSString *> *bodies = @[@"", @"{}", @"{\"token\":\"abc\"}", big];
+    for (NSString *s in bodies) {
+        NSData *body = [s dataUsingEncoding:NSUTF8StringEncoding];
+        e = nil;
+        NSString *enc = DeskTraeEncryptStorageValue(body, &e);
+        Say(enc.length > 0, @"信封加密产出 base64（%lu 字节明文）", (unsigned long)body.length);
+        NSData *dec = DeskTraeDecryptStorageValue(enc, &e);
+        Say([dec isEqualToData:body], @"信封加密圆环：%lu 字节明文解回一致", (unsigned long)body.length);
+        NSData *raw = [[NSData alloc] initWithBase64EncodedString:enc options:0];
+        const unsigned char *rb = raw.bytes;
+        Say(raw.length >= 54 && rb[0] == 0x74 && rb[1] == 0x63 && rb[2] == 0x05
+            && rb[3] == 0x10 && rb[4] == 0 && rb[5] == 0,
+            @"信封头 6 字节常量 746305100000");
+    }
+
+    // 2. 签名：固定时间戳/nonce，公钥验签通过
+    NSInteger ts = 1794000000;
+    NSString *nonce = @"0123456789abcdef0123456789abcdef";
+    NSString *cid = @"ono9krqynydwx5", *rt = @"TEST_REFRESH_TOKEN";
+    NSString *path = @"/trae/api/v3/oauth/ExchangeToken";
+    e = nil;
+    NSString *sig = DeskTraeRenewSignature(path, cid, rt, kTestPrivPEM, kTestPubPEM, ts, nonce, &e);
+    Say(sig.length > 0, @"续期签名产出 base64");
+    NSString *payload = [NSString stringWithFormat:@"POST\n%@\n%@\n%@\n%ld\n%@", path, cid, rt, (long)ts, nonce];
+    Say(TestVerifySig(payload, sig), @"续期签名公钥验签通过（payload 与 IDE 同构）");
+
+    // 3. 请求体：字段齐全，DeviceProof 可验签
+    NSDictionary *devInfo = DeskTraeDeviceInfo(@"895471267129371", @"machine64", kTestPubPEM, @"3.4.15", NO);
+    e = nil;
+    NSDictionary *body = DeskTraeRenewRequestBody(cid, @"3.4.15", rt, devInfo, kTestPrivPEM, kTestPubPEM, ts, nonce, &e);
+    Say([body[@"ClientID"] isEqualToString:cid], @"请求体 ClientID");
+    Say([body[@"ClientSecret"] isEqualToString:@""], @"请求体 ClientSecret 空串");
+    Say([body[@"RefreshToken"] isEqualToString:rt], @"请求体 RefreshToken");
+    Say([body[@"IDEVersion"] isEqualToString:@"3.4.15"], @"请求体 IDEVersion");
+    NSDictionary *proof = body[@"DeviceProof"];
+    Say([proof[@"Timestamp"] integerValue] == ts, @"DeviceProof.Timestamp");
+    Say([proof[@"Nonce"] isEqualToString:nonce], @"DeviceProof.Nonce");
+    Say(TestVerifySig(payload, proof[@"Signature"]), @"DeviceProof.Signature 验签通过");
+    NSDictionary *di = body[@"DeviceInfo"];
+    Say([di[@"DeviceID"] isEqualToString:@"895471267129371"], @"DeviceInfo.DeviceID");
+    Say([di[@"MachineID"] isEqualToString:@"machine64"], @"DeviceInfo.MachineID");
+    Say([di[@"PlatformCode"] isEqualToString:@"IDE_PC"], @"DeviceInfo.PlatformCode=IDE_PC");
+    Say([di[@"DeviceType"] isEqualToString:@"PC"], @"DeviceInfo.DeviceType=PC");
+    Say([di[@"DevicePublicKey"] isEqualToString:kTestPubPEM], @"DeviceInfo.DevicePublicKey");
+    Say([DeskTraeDeviceInfo(@"d", @"m", kTestPubPEM, @"v", YES)[@"PlatformCode"] isEqualToString:@"SOLO_PC"],
+        @"SOLO 的 PlatformCode=SOLO_PC");
+
+    // 4. 续期结果写进 auth：换 token/RT/时间戳，其余键保留
+    double now = 1794000000;
+    NSDictionary *auth = @{@"token": @"old", @"refreshToken": @"oldRT", @"userId": @"u1",
+                           @"host": @"https://api.trae.cn", @"account": @{@"username": @"hujie"}};
+    NSDictionary *result = @{@"Token": @"newTok", @"RefreshToken": @"newRT",
+                             @"TokenExpireAt": @((now + 14 * 86400) * 1000),
+                             @"RefreshExpireAt": @((now + 180 * 86400) * 1000),
+                             @"TokenExpireDuration": @(14 * 86400 * 1000)};
+    e = nil;
+    NSDictionary *na = DeskTraeAuthByApplyingRenewResult(auth, result, now, &e);
+    Say([na[@"token"] isEqualToString:@"newTok"], @"续期换上 newTok");
+    Say([na[@"refreshToken"] isEqualToString:@"newRT"], @"续期换上 newRT（轮换）");
+    Say([na[@"userId"] isEqualToString:@"u1"], @"续期保留 userId");
+    Say([na[@"host"] isEqualToString:@"https://api.trae.cn"], @"续期保留 host");
+    Say([na[@"account"][@"username"] isEqualToString:@"hujie"], @"续期保留 account");
+    Say(fabs(TestISOToEpoch(na[@"expiredAt"]) - (now + 14 * 86400)) < 1.0, @"expiredAt = TokenExpireAt");
+    Say(fabs(TestISOToEpoch(na[@"refreshExpiredAt"]) - (now + 180 * 86400)) < 1.0, @"refreshExpiredAt = RefreshExpireAt");
+    Say(fabs(TestISOToEpoch(na[@"tokenReleaseAt"]) - now) < 1.0, @"tokenReleaseAt = now");
+    // YLe 兜底：TokenExpireAt 已过期且给时长 → now+时长
+    NSDictionary *result2 = @{@"Token": @"t2", @"RefreshToken": @"r2",
+                              @"TokenExpireAt": @((now - 100) * 1000),
+                              @"RefreshExpireAt": @((now + 180 * 86400) * 1000),
+                              @"TokenExpireDuration": @(14 * 86400 * 1000)};
+    NSDictionary *na2 = DeskTraeAuthByApplyingRenewResult(auth, result2, now, &e);
+    Say(fabs(TestISOToEpoch(na2[@"expiredAt"]) - (now + 14 * 86400)) < 1.0, @"过期 TokenExpireAt 用 now+时长兜底");
+    e = nil;
+    Say(DeskTraeAuthByApplyingRenewResult(auth, @{@"Token": @"x"}, now, &e) == nil, @"缺字段的续期结果拒绝");
+
+    // 5. 续期策略
+    Say(!DeskTraeShouldAutoRenew(now + 4 * 86400, now, NO), @"剩 4 天不续（阈值 3 天）");
+    Say(DeskTraeShouldAutoRenew(now + 2 * 86400, now, NO), @"剩 2 天续");
+    Say(DeskTraeShouldAutoRenew(now - 100, now, NO), @"已过期也续（refreshToken 兜底）");
+    Say(!DeskTraeShouldAutoRenew(now + 2 * 86400, now, YES), @"IDE 开着不续");
+    Say(!DeskTraeShouldAutoRenew(0, now, NO), @"到期时间未知不续");
+
+    // 6. refreshToken 判死错误码
+    Say(DeskTraeRenewErrorIsFatal(@"20324"), @"20324 判死");
+    Say(DeskTraeRenewErrorIsFatal(@"20401"), @"20401 判死");
+    Say(!DeskTraeRenewErrorIsFatal(@"9074"), @"9074 不判死（设备校验，可重试）");
+    Say(!DeskTraeRenewErrorIsFatal(nil), @"空错误码不判死");
+
+    // 7. ClientID
+    Say([DeskTraeClientID(nil, NULL) isEqualToString:@"ono9krqynydwx5"], @"ClientID 兜底 ono9krqynydwx5");
+    NSDictionary *prod = @{@"nameShort": @"Trae CN", @"quality": @"stable",
+                           @"iCubeApp": @{@"authConfig": @{@"TRAE": @{@"stable": @"CID123"}}}};
+    Say([DeskTraeClientID(prod, NULL) isEqualToString:@"CID123"], @"ClientID 读 product.authConfig");
+    BOOL solo = NO;
+    NSDictionary *soloProd = @{@"nameShort": @"TRAE SOLO CN", @"quality": @"stable",
+                               @"iCubeApp": @{@"authConfig": @{@"SOLO": @{@"stable": @"SOLO123"}}}};
+    Say([DeskTraeClientID(soloProd, &solo) isEqualToString:@"SOLO123"] && solo, @"SOLO ClientID 走 SOLO 分支");
+
+    // 8. 设备密钥对读取（合成 fixture）
+    NSDictionary *pair = @{@"privateKeyPEM": kTestPrivPEM, @"publicKeyPEM": kTestPubPEM};
+    NSString *pairEnc = DeskTraeEncryptStorageValue(
+        [NSJSONSerialization dataWithJSONObject:pair options:0 error:NULL], NULL);
+    NSDictionary *storage = @{@"iCubeAuthInfo://icube-dc:895471267129371": pairEnc};
+    NSString *devId = nil;
+    e = nil;
+    NSDictionary *got = DeskTraeDeviceKeyPair(storage, &devId, &e);
+    Say([got[@"privateKeyPEM"] isEqualToString:kTestPrivPEM], @"设备密钥对解出私钥");
+    Say([got[@"publicKeyPEM"] isEqualToString:kTestPubPEM], @"设备密钥对解出公钥");
+    Say([devId isEqualToString:@"895471267129371"], @"设备密钥对回 15 位设备号");
+
+    // 9. 写回：只换 auth 信封，其余键保留，备份 0600，权限保留
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *tmp = NSTemporaryDirectory();
+    NSString *sp = [tmp stringByAppendingPathComponent:@"trae_verify_storage.json"];
+    NSString *bp = [tmp stringByAppendingPathComponent:@"trae_verify_backup.json"];
+    [fm removeItemAtPath:sp error:NULL];
+    [fm removeItemAtPath:bp error:NULL];
+    NSDictionary *auth0 = @{@"token": @"oldTok", @"refreshToken": @"oldRT", @"userId": @"u1"};
+    NSString *authEnc = DeskTraeEncryptStorageValue(
+        [NSJSONSerialization dataWithJSONObject:auth0 options:0 error:NULL], NULL);
+    NSDictionary *storage0 = @{@"iCubeAuthInfo://icube.cloudide": authEnc,
+                               @"telemetry.machineId": @"m64", @"windowsState": @{@"x": @1}};
+    [[NSJSONSerialization dataWithJSONObject:storage0 options:0 error:NULL] writeToFile:sp atomically:YES];
+    [fm setAttributes:@{NSFilePosixPermissions: @0600} ofItemAtPath:sp error:NULL];
+    NSDictionary *newAuth = @{@"token": @"newTok", @"refreshToken": @"newRT", @"userId": @"u1"};
+    e = nil;
+    Say(DeskTraeWriteBackRenew(sp, newAuth, bp, &e), @"写回 storage.json 成功");
+    NSDictionary *after = LoadJSON(sp);
+    Say([after[@"telemetry.machineId"] isEqualToString:@"m64"], @"写回保留 telemetry.machineId");
+    Say(after[@"windowsState"] != nil, @"写回保留 windowsState");
+    NSDictionary *authAfter = [NSJSONSerialization JSONObjectWithData:
+        DeskTraeDecryptStorageValue(after[@"iCubeAuthInfo://icube.cloudide"], &e) options:0 error:NULL];
+    Say([authAfter[@"token"] isEqualToString:@"newTok"], @"写回换了新 token");
+    Say([authAfter[@"refreshToken"] isEqualToString:@"newRT"], @"写回换了新 refreshToken");
+    Say([fm fileExistsAtPath:bp], @"写回备份存在");
+    Say([[fm attributesOfItemAtPath:bp error:NULL][NSFilePosixPermissions] intValue] == 0600, @"备份权限 0600");
+    Say([[fm attributesOfItemAtPath:sp error:NULL][NSFilePosixPermissions] intValue] == 0600, @"写回保留原文件权限");
+    NSDictionary *backupAuth = [NSJSONSerialization JSONObjectWithData:
+        DeskTraeDecryptStorageValue(LoadJSON(bp)[@"iCubeAuthInfo://icube.cloudide"], &e) options:0 error:NULL];
+    Say([backupAuth[@"token"] isEqualToString:@"oldTok"], @"备份是写回前的旧登录态");
+    [fm removeItemAtPath:sp error:NULL];
+    [fm removeItemAtPath:bp error:NULL];
 }
 
 int main(int argc, const char *argv[]) {
@@ -114,6 +314,46 @@ int main(int argc, const char *argv[]) {
         Say(br.outcome == DeskCreditsClaimOutcomeFailed && badErr != nil,
             @"base_resp 非 0 → 领取失败且带错误");
 
+        // —— NSNull 字段：API/落盘 JSON 是外部边界，null 按缺省处理，不许崩 ——
+        {
+            NSDictionary *nullDay = @{ @"day_no": [NSNull null], @"status": [NSNull null],
+                                       @"points": [NSNull null], @"is_today": [NSNull null] };
+            DeskCreditsDay *nd = [[DeskCreditsDay alloc] initWithDictionary:nullDay];
+            Say(nd && nd.dayNo == 0 && nd.points == -1 && !nd.isToday,
+                @"日历字段全是 NSNull：按缺省解析不崩");
+            NSDictionary *nullSnap = @{ @"phase": [NSNull null], @"hasStatus": [NSNull null],
+                                        @"hasToday": [NSNull null], @"todayDayNo": [NSNull null],
+                                        @"todayChecked": [NSNull null], @"stale": [NSNull null],
+                                        @"claimFailed": [NSNull null], @"days": [NSNull null] };
+            DeskCreditsSnapshot *ns = [DeskCreditsSnapshot snapshotWithDictionary:nullSnap];
+            Say(ns && ns.phase == DeskCreditsPhaseUnknown && !ns.hasStatus && !ns.stale
+                && ns.days.count == 0,
+                @"落盘快照全是 NSNull：按缺省读回不崩");
+            NSDictionary *nullBase = @{ @"base_resp": @{ @"status_code": [NSNull null] } };
+            NSError *nerr = nil;
+            DeskCreditsSnapshot *nbase = DeskCreditsSnapshotByApplyingStatus([DeskCreditsSnapshot new],
+                                                                             nullBase, &nerr);
+            Say(nbase == nil && nerr != nil,
+                @"base_resp.status_code=NSNull：走正常报错而不是崩");
+            NSDictionary *nullClaim = @{ @"data": @{ @"day_no": [NSNull null],
+                                                     @"claim_result": [NSNull null],
+                                                     @"points": [NSNull null] } };
+            DeskCreditsClaimResult *ncr = DeskCreditsClaimResultFromResponse(nullClaim, NULL);
+            Say(ncr.outcome == DeskCreditsClaimOutcomeFailed,
+                @"领取返回全是 NSNull：按失败处理不崩");
+            // 凭据文件混 NSNull：load 读 needsAuth/expiresAtMs 不许崩
+            NSString *ndir = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                              [NSString stringWithFormat:@"deskboard-credits-null-%u", arc4random()]];
+            DeskCreditsProvider *np = [[DeskCreditsProvider alloc] initWithDirectory:ndir];
+            [np writeAuthFileForVerify:@{ @"accessToken": @"x", @"refreshToken": @"y",
+                                          @"needsAuth": [NSNull null], @"expiresAtMs": [NSNull null],
+                                          @"generation": [NSNull null] }];
+            [np load];
+            Say(np.snapshot != nil && !np.snapshot.needsAuth,
+                @"凭据文件混 NSNull：load 不崩、needsAuth 按 NO");
+            [[NSFileManager defaultManager] removeItemAtPath:ndir error:NULL];
+        }
+
         // —— 快照落盘再读回 ——
         DeskCreditsSnapshot *restored = [DeskCreditsSnapshot snapshotWithDictionary:[s dictionaryRepresentation]];
         Say(restored.days.count == 7 && restored.todayDayNo == 4
@@ -149,8 +389,8 @@ int main(int argc, const char *argv[]) {
         Say(trae.kind == DeskCreditsSlotKindUnconnected && trae.visual == DeskCreditsVisualLoginLife,
             @"Trae 占位：未接入 + 登录态条");
         Say([trae.planLine containsString:@"storage.json"]
-            && [trae.planLine containsString:@"不自动续期"],
-            @"Trae 占位写明本机 storage.json + 不自动续期（%@）", trae.planLine);
+            && [trae.planLine containsString:@"自动续期"],
+            @"Trae 占位写明本机 storage.json + 自动续期（%@）", trae.planLine);
         Say([trae.statusText isEqualToString:@"每日签到"]
             && [trae.footerText isEqualToString:@"待导入登录态"],
             @"Trae 占位：每日签到 / 待导入登录态");
@@ -227,7 +467,7 @@ int main(int argc, const char *argv[]) {
                 [tip containsString:@"Trae · 待签 +100"] ? @"ok" : tip);
             Say([tip containsString:@"令牌到期"], @"Trae 悬停：令牌到期日");
             Say([tip containsString:@"剩余 3,383"], @"Trae 悬停：剩余积分（四舍五入到整数）");
-            Say([tip containsString:@"不自动续期"], @"Trae 悬停：写明不自动续期");
+            Say([tip containsString:@"自动续期"], @"Trae 悬停：写明自动续期");
 
             [prov ingestStatusForVerify:checked error:NULL];
             DeskCreditsSlot *tsigned = [[DeskCreditsCenterSnapshot centerWithMiniMax:s
@@ -536,7 +776,7 @@ int main(int argc, const char *argv[]) {
             @"Trae 全接入：待签 +100 / 登录态 22 天");
         Say(fabs(ft.loginDays - 22) < 0.001 && ft.loginTotalDays == 30,
             @"Trae 登录态 22/30 天");
-        Say([ft.planLine containsString:@"不自动续期"], @"Trae 全接入仍写不自动续期");
+        Say([ft.planLine containsString:@"自动续期"], @"Trae 全接入仍写自动续期");
 
         DeskCreditsSlot *fw = [full slotForPlatform:DeskCreditsPlatformWorkBuddy];
         Say(fw.kind == DeskCreditsSlotKindSigned && fw.visual == DeskCreditsVisualStreak,
@@ -571,7 +811,7 @@ int main(int argc, const char *argv[]) {
             && [nm.statusText isEqualToString:@"未授权 · 点此授权"],
             @"未授权时 MiniMax 槽写未授权 · 点此授权");
 
-        // —— 视图：700×190、四槽等宽、主状态视觉正确 ——
+        // —— 视图：700×132、四槽等宽、主状态视觉正确 ——
         DeskCreditsView *view = [[DeskCreditsView alloc] initWithFrame:NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
         [view updateCenter:current];
         Say(fabs(kCreditsViewWidth - 700.0) < 0.01 && fabs(kCreditsViewHeight - 132.0) < 0.01,
@@ -584,6 +824,31 @@ int main(int argc, const char *argv[]) {
         Say(fabs(NSMaxX(r3) - (kCreditsViewWidth - 12.0)) < 0.01,
             @"末槽贴右 12pt（实际 %.1f）", NSMaxX(r3));
         Say(fabs(NSHeight(r0) - 114.0) < 0.01, @"槽高 114pt（实际 %.1f）", NSHeight(r0));
+        // 顶行右侧 54×20「打开」；签到胶囊下沉到状态行右侧
+        BOOL openOK = YES, pillRowOK = YES, noCross = YES, nameClear = YES;
+        NSFont *nameFont = [NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold];
+        for (NSInteger i = 0; i < 4; i++) {
+            NSRect t = [view slotRectForVerify:i];
+            NSRect o = [view openRectForVerify:i];
+            NSRect p = [view pillRectForVerify:i];
+            if (fabs(NSWidth(o) - 54.0) > 0.01 || fabs(NSHeight(o) - 20.0) > 0.01 ||
+                fabs(NSMinY(o) - (NSMinY(t) + 7.0)) > 0.01 ||
+                fabs(NSMaxX(o) - (NSMaxX(t) - 9.0)) > 0.01 ||
+                !NSContainsRect(t, o)) openOK = NO;
+            if (fabs(NSHeight(p) - 13.0) > 0.01 ||
+                fabs(NSMinY(p) - (NSMinY(t) + 63.0)) > 0.01 ||
+                fabs(NSMaxX(p) - (NSMaxX(t) - 9.0)) > 0.01 ||
+                !NSContainsRect(t, p)) pillRowOK = NO;
+            if (NSIntersectsRect(o, p)) noCross = NO;
+            NSString *nm = [view platformNameForVerify:i];
+            CGFloat nw = [nm sizeWithAttributes:@{NSFontAttributeName: nameFont}].width;
+            if (NSMinX(o) - (NSMinX(t) + 9.0) < nw + 4.0) nameClear = NO;
+        }
+        Say(openOK, @"每槽顶行右侧 54×20「打开」按钮，位置正确");
+        Say(pillRowOK, @"每槽签到胶囊在状态行右侧（y=+63，13pt 高）");
+        Say(noCross, @"打开按钮和签到胶囊命中区不重叠");
+        Say(nameClear, @"平台名与打开按钮之间至少 4pt");
+        Say([[view openTextForVerify] isEqualToString:@"打开"], @"打开按钮文案是「打开」");
         BOOL even = YES, noOverlap = YES, inside = YES;
         for (NSInteger i = 0; i < 4; i++) {
             NSRect r = [view slotRectForVerify:i];
@@ -619,6 +884,10 @@ int main(int argc, const char *argv[]) {
         Say([[view oldestSyncTextForVerify] containsString:@"最旧同步"]
             || [[view oldestSyncTextForVerify] isEqualToString:@"未同步"],
             @"视图表尾有最旧同步（%@）", [view oldestSyncTextForVerify]);
+        Say([[view tooltipTextForVerify] containsString:@"点顶行右侧「打开」启动"],
+            @"悬停详情提示顶行打开按钮");
+        Say([[view tooltipTextForVerify] containsString:@"点状态行右侧「签到」可手动补签"],
+            @"悬停详情提示状态行签到胶囊");
 
         [view updateCenter:full];
         Say([[view summaryTextForVerify] isEqualToString:@"3 已办 · 1 待办"],
@@ -747,18 +1016,21 @@ int main(int argc, const char *argv[]) {
                  [NSString stringWithFormat:@"90天最高 16,200 积分 · %@", ShortDay(peak0)]],
                 @"视图 MiniMax 记录行（%@）", [recordView recordTextForVerify:3]);
             Say([[recordView lastEventTextForVerify:3] isEqualToString:
-                 [NSString stringWithFormat:@"最近签到 %@", ShortDay(todayKey)]],
-                @"视图 MiniMax 最近签到（%@）", [recordView lastEventTextForVerify:3]);
+                 [NSString stringWithFormat:@"上次 %@", ShortDay(todayKey)]],
+                @"视图 MiniMax 上次签到（%@）", [recordView lastEventTextForVerify:3]);
             Say([[recordView recordTextForVerify:0] hasPrefix:@"63天最高 3,420 积分 · "],
                 @"视图 Trae 记录行写 63 天（%@）", [recordView recordTextForVerify:0]);
             Say([[recordView lastEventTextForVerify:0] isEqualToString:
-                 [NSString stringWithFormat:@"最近签到 %@", ShortDay(yKey)]],
-                @"视图 Trae 最近签到是昨天（%@）", [recordView lastEventTextForVerify:0]);
+                 [NSString stringWithFormat:@"上次 %@", ShortDay(yKey)]],
+                @"视图 Trae 上次签到是昨天（%@）", [recordView lastEventTextForVerify:0]);
             Say([recordView recordIsNewHighForVerify:2] &&
                 [[recordView recordTextForVerify:2] containsString:@" · 今天"],
                 @"视图 Qoder 新高态：今天（%@）", [recordView recordTextForVerify:2]);
-            Say([[recordView lastEventTextForVerify:2] containsString:@"最近领取 "],
-                @"视图 Qoder 用“最近领取”（%@）", [recordView lastEventTextForVerify:2]);
+            Say([[recordView lastEventTextForVerify:2] isEqualToString:
+                 [NSString stringWithFormat:@"上次 %@", ShortDay(todayKey)]],
+                @"视图 Qoder 上次领取日期（%@）", [recordView lastEventTextForVerify:2]);
+            Say([[recordView tooltipTextForVerify] containsString:@"最近领取 "],
+                @"Qoder 悬停详情仍写“最近领取”");
             Say([recordView recordRailCountForVerify:3] == 90 &&
                 [recordView recordRailCountForVerify:2] == 90,
                 @"视图已接入槽都有 90 格记录尺");
@@ -823,6 +1095,40 @@ int main(int argc, const char *argv[]) {
         [clickView mouseUp:up];
         Say(activated == DeskCreditsPlatformMiniMax,
             @"组件里点击登录过期的 MiniMax 槽会触发授权入口");
+
+        // —— 顶行「打开」：单击 / 双击只打开，不触发签到或槽体动作 ——
+        __block NSInteger opened = 0, openActivated = 0, openChecked = 0;
+        DeskCreditsView *openView = [[DeskCreditsView alloc] initWithFrame:
+                                     NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
+        [openView updateCenter:full];
+        openView.onSlotOpenApp = ^(DeskCreditsPlatform p) {
+            if (p == DeskCreditsPlatformWorkBuddy) opened++;
+        };
+        openView.onSlotActivate = ^(DeskCreditsPlatform p) { openActivated++; };
+        openView.onSlotCheckNow = ^(DeskCreditsPlatform p) { openChecked++; };
+        NSRect openRect = [openView openRectForVerify:1];
+        NSPoint openAt = [openView convertPoint:NSMakePoint(NSMidX(openRect), NSMidY(openRect))
+                                         toView:nil];
+        NSEvent *od = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                         location:openAt modifierFlags:0 timestamp:0 windowNumber:0
+                                          context:nil eventNumber:0 clickCount:1 pressure:1.0];
+        NSEvent *ou = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                         location:openAt modifierFlags:0 timestamp:0 windowNumber:0
+                                          context:nil eventNumber:0 clickCount:1 pressure:1.0];
+        [openView mouseDown:od];
+        [openView mouseUp:ou];
+        Say(opened == 1 && openActivated == 0 && openChecked == 0,
+            @"点顶行「打开」只打开 WorkBuddy，不签到/不刷新");
+        NSEvent *od2 = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                          location:openAt modifierFlags:0 timestamp:0 windowNumber:0
+                                           context:nil eventNumber:0 clickCount:2 pressure:1.0];
+        NSEvent *ou2 = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                          location:openAt modifierFlags:0 timestamp:0 windowNumber:0
+                                           context:nil eventNumber:0 clickCount:2 pressure:1.0];
+        [openView mouseDown:od2];
+        [openView mouseUp:ou2];
+        Say(opened == 2 && openActivated == 0 && openChecked == 0,
+            @"双击「打开」仍只打开，不误触签到");
 
         // —— 凭据文件必须是 0600 ——
         NSString *tmp = [NSTemporaryDirectory()
@@ -901,8 +1207,10 @@ int main(int argc, const char *argv[]) {
             Say([csrc containsString:@"colorWithAlphaComponent:0.70"]
                 && [csrc containsString:@"colorWithAlphaComponent:0.72"]
                 && [csrc containsString:@"colorWithAlphaComponent:0.68"],
-                @"签到副标签从 VaultMuted 提到 paper 0.68~0.72");
+                @"签到副标签从 DeskMuted 提到 paper 0.68~0.72");
         }
+
+        VerifyTraeRenew();
 
         printf("\n%s 签到断言：%d 项失败\n", gFailures == 0 ? "全部通过。" : "有失败项。", gFailures);
     }

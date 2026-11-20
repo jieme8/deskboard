@@ -22,6 +22,28 @@ typedef NS_ENUM(NSInteger, DeskMonitorMetric) {
     DeskMonitorMetricNetwork,
 };
 
+// 总量临界条配置：每指标两道临界（占分母百分比 0~100）+ 能耗/网络的参考分母。
+// CPU 分母=整机 100，内存分母=物理内存，能耗分母=参考功率(瓦)，网络分母=参考带宽(字节/秒)。
+// 默认 CPU 70/90 · 内存 75/90 · 能耗 60/85 · 网络 60/85；参考功率 30W、参考带宽 100Mbps。
+typedef struct { double high, crit; } DeskMetricThreshold;
+typedef struct {
+    DeskMetricThreshold cpu, mem, energy, net;
+    double refPower;       // 瓦
+    double refBandwidth;   // 字节/秒
+} DeskTotalConfig;
+DeskTotalConfig DeskTotalConfigDefault(void);
+NSString *DeskTotalConfigString(DeskTotalConfig c);
+DeskTotalConfig DeskTotalConfigFromString(NSString *s);
+
+typedef NS_ENUM(NSInteger, DeskTotalState) {
+    DeskTotalNormal = 0, DeskTotalHigh, DeskTotalVeryHigh, DeskTotalUnknown,
+};
+// fraction < 0 = 未知（哨兵 -1，不印假 0）。纯函数，校验直接喂已知占比断言三态。
+DeskTotalState DeskTotalStateForFraction(NSInteger metric, double fraction, DeskTotalConfig cfg);
+NSString *DeskTotalStateText(DeskTotalState state);
+// 刻线数字：CPU/内存印百分比，能耗印瓦、网络印十进制 M，随参考分母换算。
+NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
+
 @interface DeskMonitorView : NSView
 // 系统总量（榜头读数）：CPU 是整机 0~100（榜头与每行同一把尺，都是占整机），内存是已用/物理字节。
 // 网络榜头是系统收发速率，榜内每行是每进程收发速率；连接数在悬停气泡的 pid 行。
@@ -31,13 +53,20 @@ typedef NS_ENUM(NSInteger, DeskMonitorMetric) {
 @property (nonatomic, assign) double totalEnergy;
 @property (nonatomic, assign) double totalNetRecv;   // 系统接收字节/秒，<0 未知
 @property (nonatomic, assign) double totalNetSend;   // 系统发送字节/秒，<0 未知
+@property (nonatomic, assign) DeskTotalConfig totalConfig;   // 临界阈值 + 参考分母（菜单可调、存档）
+@property (nonatomic, assign) BOOL showTotals;               // 卡面内置临界条开关，默认开
+// 总量临界条（卡面内置）：值/占比/状态/几何。校验直接断言这些口。
+- (double)totalValueForMetric:(NSInteger)m;
+- (double)totalFractionForMetric:(NSInteger)m;   // <0 未知
+- (DeskTotalState)totalStateForMetric:(NSInteger)m;
+- (NSRect)totalBarRectInQuad:(NSRect)q;
 @property (nonatomic, assign) BOOL drawSuppressed;    // 被应用窗口完全盖住：照收数据，但不画、不启帧表
 @property (nonatomic, assign) DeskStyle style;
 @property (nonatomic, assign, getter=isCompact) BOOL compact;   // 简略模式：272×142，每榜 1 行
 @property (nonatomic, assign) BOOL locked;           // 全局锁定：整块不吃拖动，双击/悬停照旧
 @property (nonatomic, copy) void (^onLog)(NSString *message);
 @property (nonatomic, copy) void (^onUserMove)(void);
-// 空闲时那张 60fps 的表是停着的，视图要动就自己把表叫回来（和弹药库同一套，别再犯 39% CPU 那个病）
+// 空闲时那张 60fps 的表是停着的，视图要动就自己把表叫回来（别再犯 39% CPU 那个病）
 @property (nonatomic, copy) void (^onNeedFrames)(void);
 // 12 小时平均的取数口。由 main.m 注入（视图不碰 DeskHistory，保持"只画不采"）。
 // 关键约束：这个块只在**数据换拍**时被调用一次，绝不能在 drawRect 里现问 ——
@@ -87,7 +116,7 @@ typedef NS_ENUM(NSInteger, DeskMonitorMetric) {
 // 能耗那一榜的分母（全部进程能耗分之和）。浮层和榜头、每行共用它，别各算各的。
 - (double)energyShareTotal;
 
-#pragma mark - 调角模式（和卡片面板 / 弹药库同一条路）
+#pragma mark - 调角模式（和卡片面板同一条路）
 // 变形时整张组件先画成正的、烘成位图，再按四角投影；没变形时走实时绘制，文字才是原生清晰度。
 @property (nonatomic, assign) DeskQuadOffsets quadOffsets;
 @property (nonatomic, assign) BOOL editing;
@@ -116,7 +145,7 @@ typedef NS_ENUM(NSInteger, DeskMonitorMetric) {
 @end
 
 // 悬停详情浮层：象限只有 196pt，30 字的进程名放不进去，全名和 pid 只能挪到组件外面。
-// 和弹药库的图片预览同一套做法 —— 独立的一块无边框窗，点击穿透、不抢激活。
+// 独立的一块无边框窗，点击穿透、不抢激活。
 @interface DeskMonitorHoverView : NSView
 @property (nonatomic, copy)   NSString *procName;
 @property (nonatomic, assign) pid_t pid;

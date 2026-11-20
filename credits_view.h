@@ -18,8 +18,10 @@ extern const CGFloat kCreditsViewHeight;   // 132
 @property (nonatomic, copy, nullable) void (^onSlotActivate)(DeskCreditsPlatform platform);
 // 双击槽：MiniMax 立即签到；占位槽只记日志
 @property (nonatomic, copy, nullable) void (^onSlotDoubleClick)(DeskCreditsPlatform platform);
-// 点右上角药丸（签到 / 重试 / 登录 / 授权）：手动签到当前平台
+// 点状态行右侧药丸（签到 / 重试 / 登录 / 授权）：手动签到当前平台
 @property (nonatomic, copy, nullable) void (^onSlotCheckNow)(DeskCreditsPlatform platform);
+// 点顶行右侧「打开」：只启动对应平台的应用 / 网页，不签到、不刷新
+@property (nonatomic, copy, nullable) void (^onSlotOpenApp)(DeskCreditsPlatform platform);
 + (NSSize)size;
 - (void)updateCenter:(DeskCreditsCenterSnapshot *)c;
 // 正按住拖窗口：这时顶层级等于从用户手里把窗口抢走
@@ -31,6 +33,8 @@ extern const CGFloat kCreditsViewHeight;   // 132
 // 只给校验用
 - (NSInteger)slotCountForVerify;
 - (NSRect)slotRectForVerify:(NSInteger)index;
+- (NSRect)openRectForVerify:(NSInteger)index;
+- (NSString *)openTextForVerify;
 - (NSRect)pillRectForVerify:(NSInteger)index;
 - (NSString *)pillTextForVerify:(NSInteger)index;
 - (NSString *)pillToneForVerify:(NSInteger)index;

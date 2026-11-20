@@ -1,19 +1,23 @@
 #import "panel_view.h"
 #import "backdrop.h"
-#import "vault_art.h"
+#import "desk_art.h"
 #import "sysmon.h"
 #import <math.h>
 
-// 卡片面板按弹药库的视觉语言重画：玻璃板 + 四角准星 + 带描边的数据瓷砖，
+// 卡片面板按公共视觉语言重画：玻璃板 + 四角准星 + 带描边的数据瓷砖，
 // 表尾只留电池。CPU/GPU/内存不再上这块卡片。抬头已按需求整块删掉。
 const CGFloat kDeskPanelWidth = 272.0;
 
+// 统一边距：左右 14，行首灯和表尾落在同一条边线上（8 + 6 = 14）。
+// 行内文字在 21pt 行高里上下居中，顶行天生多出约 8pt 字内留白；
+// 所以卡顶只留 10、卡底留 16，第一行文字和表尾文字的上下留白才一样。
 static const CGFloat kPad       = 14.0;
-static const CGFloat kPadTop    = 13.0;
+static const CGFloat kPadTop    = 10.0;
+static const CGFloat kPadBottom = 16.0;
 static const CGFloat kRadius    = 14.0;
 static const CGFloat kRowH      = 21.0;
 static const CGFloat kTileInset = 8.0;    // 数据瓷砖距卡片左右边
-static const CGFloat kTilePadX  = 12.0;   // 瓷砖内文字距瓷砖边
+static const CGFloat kTilePadX  = 6.0;    // 瓷砖内文字距瓷砖边
 static const CGFloat kFooterH   = 24.0;
 
 // 到点动效：条子 0.45s ease-out、行级错峰 40ms、闪烁 0.28s、
@@ -93,20 +97,20 @@ static NSColor *PanelRed(void) {
 
 static NSColor *PanelStatusColor(DeskPanelLevel level) {
     switch (level) {
-        case DeskPanelLevelNormal:   return VaultCyan();
+        case DeskPanelLevelNormal:   return DeskCyan();
         case DeskPanelLevelWarn:     return PanelAmber();
         case DeskPanelLevelCritical: return PanelRed();
-        default:                     return VaultMuted();
+        default:                     return DeskMuted();
     }
 }
 
 // 闪烁用的浅色：正常青白、偏高浅琥珀、过高浅红。状态色本身太深，闪起来不够亮。
 static NSColor *PanelStatusFlashColor(DeskPanelLevel level) {
     switch (level) {
-        case DeskPanelLevelNormal:   return VaultCyanBright();
+        case DeskPanelLevelNormal:   return DeskCyanBright();
         case DeskPanelLevelWarn:     return [NSColor colorWithSRGBRed:1.0 green:0.91 blue:0.70 alpha:1.0];
         case DeskPanelLevelCritical: return [NSColor colorWithSRGBRed:1.0 green:0.76 blue:0.72 alpha:1.0];
-        default:                     return VaultMuted();
+        default:                     return DeskMuted();
     }
 }
 
@@ -208,9 +212,9 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
     NSRect trackRect = NSMakeRect(tx, yTop, tubeW, tubeH);
     NSBezierPath *track = [NSBezierPath bezierPathWithRoundedRect:trackRect
                                                           xRadius:tubeW / 2.0 yRadius:tubeW / 2.0];
-    [[VaultPaper() colorWithAlphaComponent:0.22] setFill];
+    [[DeskPaper() colorWithAlphaComponent:0.22] setFill];
     [track fill];
-    [[VaultPaper() colorWithAlphaComponent:0.30] setStroke];
+    [[DeskPaper() colorWithAlphaComponent:0.30] setStroke];
     track.lineWidth = 0.5;
     [track stroke];
 
@@ -572,7 +576,7 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
 
 + (NSSize)sizeForModel:(DeskModel *)model {
     NSUInteger rows = model.statRows.count;
-    CGFloat h = 2 * kPadTop + rows * kRowH
+    CGFloat h = kPadTop + kPadBottom + rows * kRowH
               + 8.0 /* 瓷砖上下内边距 */ + kFooterH;
     return NSMakeSize(kDeskPanelWidth, ceil(h));
 }
@@ -635,11 +639,11 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
     NSFont *unitFont = [NSFont monospacedSystemFontOfSize:8.5 weight:NSFontWeightRegular];
     NSFont *gFont = [NSFont monospacedDigitSystemFontOfSize:10.0 weight:NSFontWeightMedium];
 
-    NSColor *base = VaultPaper();
+    NSColor *base = DeskPaper();
     if (level == DeskPanelLevelWarn) base = PanelAmber();
     else if (level == DeskPanelLevelCritical) base = PanelRed();
     NSColor *numColor = PanelBlend(base, PanelStatusFlashColor(level), flash);
-    NSColor *faint = [VaultPaper() colorWithAlphaComponent:0.72];
+    NSColor *faint = [DeskPaper() colorWithAlphaComponent:0.72];
 
     NSString *meta = [NSString stringWithFormat:@"%.0f%% 已用 · %.0fG  ",
                       st.diskFraction * 100.0, st.diskTotal / 1e9];
@@ -671,12 +675,12 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
     BOOL hasSsd = st.ssdTemp > 0;
     NSFont *nameFont = [NSFont systemFontOfSize:7.5 weight:NSFontWeightSemibold];
     NSFont *numFont = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightSemibold];
-    NSDictionary *nameAttrs = Attrs(nameFont, [VaultPaper() colorWithAlphaComponent:0.78]);
+    NSDictionary *nameAttrs = Attrs(nameFont, [DeskPaper() colorWithAlphaComponent:0.78]);
     CGFloat nameY = rowY + (kRowH - LineHeight(nameFont)) / 2.0;
     CGFloat numY = rowY + (kRowH - LineHeight(numFont)) / 2.0;
 
     if (!hasCpu && !hasSsd) {
-        NSDictionary *da = Attrs(numFont, VaultMuted());
+        NSDictionary *da = Attrs(numFont, DeskMuted());
         CGFloat dw = [@"—" sizeWithAttributes:da].width;
         [@"—" drawAtPoint:NSMakePoint(right - dw, numY) withAttributes:da];
         return;
@@ -684,9 +688,9 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
 
     BOOL hotIsCpu = hasCpu && (hasSsd ? st.cpuTemp >= st.ssdTemp : YES);
     NSColor *levelColor = PanelStatusColor(level);
-    NSColor *hotBase = VaultPaper();
+    NSColor *hotBase = DeskPaper();
     if (level == DeskPanelLevelWarn || level == DeskPanelLevelCritical) {
-        hotBase = PanelBlend(VaultPaper(), levelColor, 0.45);
+        hotBase = PanelBlend(DeskPaper(), levelColor, 0.45);
     }
     NSColor *hotColor = PanelBlend(hotBase, PanelStatusFlashColor(level), flash);
 
@@ -697,11 +701,11 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
         NSString *name = @"CPU";
         NSString *value = [NSString stringWithFormat:@"%.1f°", st.cpuTemp];
         CGFloat nameW = [name sizeWithAttributes:nameAttrs].width;
-        CGFloat valW = [value sizeWithAttributes:Attrs(numFont, VaultPaper())].width;
+        CGFloat valW = [value sizeWithAttributes:Attrs(numFont, DeskPaper())].width;
         [groups addObject:@{
             @"name": name, @"value": value,
             @"nameW": @(nameW), @"width": @(nameW + kTempInnerGap + kTempGlyphW + kTempInnerGap + valW),
-            @"color": hotIsCpu ? hotColor : VaultMuted(),
+            @"color": hotIsCpu ? hotColor : DeskMuted(),
             @"tint": PanelStatusColor(l), @"bright": PanelStatusFlashColor(l),
             @"frac": @(hotIsCpu ? hotFrac : coldFrac),
         }];
@@ -711,11 +715,11 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
         NSString *name = @"SSD";
         NSString *value = [NSString stringWithFormat:@"%.0f°", st.ssdTemp];
         CGFloat nameW = [name sizeWithAttributes:nameAttrs].width;
-        CGFloat valW = [value sizeWithAttributes:Attrs(numFont, VaultPaper())].width;
+        CGFloat valW = [value sizeWithAttributes:Attrs(numFont, DeskPaper())].width;
         [groups addObject:@{
             @"name": name, @"value": value,
             @"nameW": @(nameW), @"width": @(nameW + kTempInnerGap + kTempGlyphW + kTempInnerGap + valW),
-            @"color": !hotIsCpu ? hotColor : VaultMuted(),
+            @"color": !hotIsCpu ? hotColor : DeskMuted(),
             @"tint": PanelStatusColor(l), @"bright": PanelStatusFlashColor(l),
             @"frac": @(!hotIsCpu ? hotFrac : coldFrac),
         }];
@@ -759,24 +763,24 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
     NSFont *valueFont = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightSemibold];
     NSFont *footFont = [NSFont monospacedSystemFontOfSize:9.0 weight:NSFontWeightRegular];
     NSFont *footValueFont = [NSFont monospacedDigitSystemFontOfSize:9.5 weight:NSFontWeightMedium];
-    NSColor *labelColor = [VaultPaper() colorWithAlphaComponent:0.82];
+    NSColor *labelColor = [DeskPaper() colorWithAlphaComponent:0.82];
 
     NSInteger count = (NSInteger)m.statRows.count;
 
-    // 数据瓷砖：和弹药库的卡片同一套描边/薄雾；左侧一条亮边是"这一格在供电"的刻度。
+    // 数据瓷砖：统一描边/薄雾；左侧一条亮边是"这一格在供电"的刻度。
     // 无边玻璃这一档不要内层瓷砖：整块卡已经是墨底，再加一张小卡就又成了"卡里卡"。
     CGFloat tileY = kPadTop;
     CGFloat tileH = count * kRowH + 8.0;
     NSRect tile = NSMakeRect(kTileInset, tileY, kDeskPanelWidth - 2 * kTileInset, tileH);
     if (!glass) {
-        [[VaultInk() colorWithAlphaComponent:VaultCardFillAlpha(self.style, 0, 0)] setFill];
+        [[DeskInk() colorWithAlphaComponent:DeskCardFillAlpha(self.style, 0, 0)] setFill];
         [[NSBezierPath bezierPathWithRoundedRect:tile xRadius:10.0 yRadius:10.0] fill];
         NSBezierPath *tileEdge = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(tile, 0.5, 0.5)
                                                                  xRadius:10.0 yRadius:10.0];
         tileEdge.lineWidth = 1.0;
-        [[VaultCyan() colorWithAlphaComponent:0.15] setStroke];
+        [[DeskCyan() colorWithAlphaComponent:0.15] setStroke];
         [tileEdge stroke];
-        [[VaultCyanBright() colorWithAlphaComponent:0.75] setFill];
+        [[DeskCyanBright() colorWithAlphaComponent:0.75] setFill];
         NSRectFill(NSMakeRect(NSMinX(tile), NSMinY(tile) + 8.0, 2.0, tileH - 16.0));
     }
 
@@ -805,7 +809,7 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
         double netPulse = 0;
         if (i == 0 || i == 1) {
             if (level == DeskPanelLevelUnknown) {
-                led = VaultMuted(); ledAlpha = 0.35; hollow = YES;
+                led = DeskMuted(); ledAlpha = 0.35; hollow = YES;
             } else if (level == DeskPanelLevelNormal) {
                 ledAlpha = 0.65;
             } else if (level == DeskPanelLevelWarn) {
@@ -829,7 +833,7 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
             ledAlpha = link ? 0.75 : 0.85;
             hollow = !link;
         } else {
-            led = VaultMuted(); ledAlpha = 0.35;
+            led = DeskMuted(); ledAlpha = 0.35;
         }
 
         led = PanelBlend(led, flashColor, flashLevel);
@@ -855,7 +859,7 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
             [self drawLabel:row.label value:@"" at:textY x:x + 8.0 right:x + w
                   labelFont:labelFont valueFont:valueFont
                  labelColor:labelColor
-                 valueColor:VaultPaper()
+                 valueColor:DeskPaper()
                  statusText:PanelStatusText(i, level)
                  statusColor:levelColor
                  statusFont:statusFont];
@@ -868,7 +872,7 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
             [self drawLabel:row.label value:@"" at:textY x:x + 8.0 right:x + w
                   labelFont:labelFont valueFont:valueFont
                  labelColor:labelColor
-                 valueColor:VaultPaper()
+                 valueColor:DeskPaper()
                  statusText:PanelStatusText(i, level)
                  statusColor:levelColor
                  statusFont:statusFont];
@@ -877,7 +881,7 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
             [self drawLabel:row.label value:row.value at:textY x:x + 8.0 right:x + w
                   labelFont:labelFont valueFont:valueFont
                  labelColor:labelColor
-                 valueColor:PanelBlend(VaultPaper(), flashColor, flashLevel)
+                 valueColor:PanelBlend(DeskPaper(), flashColor, flashLevel)
                  statusText:PanelStatusText(i, level)
                  statusColor:levelColor
                  statusFont:statusFont];
@@ -888,7 +892,7 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
             // 底分三段，刻度就是阈值。
             const CGFloat mh = 3.5, b1 = 0.80, b2 = 0.90;
             CGFloat my = rowY + kRowH - mh;
-            [[VaultCyan() colorWithAlphaComponent:0.10] setFill];
+            [[DeskCyan() colorWithAlphaComponent:0.10] setFill];
             NSRectFill(NSMakeRect(x, my, w * b1, mh));
             [[PanelAmber() colorWithAlphaComponent:0.12] setFill];
             NSRectFill(NSMakeRect(x + w * b1, my, w * (b2 - b1), mh));
@@ -912,19 +916,19 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
             NSRectFill(NSMakeRect(x + w * b2 - 0.75, my - 1.0, 1.5, mh + 2.0));
         } else if (i + 1 < count) {
             NSColor *rowLine = glass ? [NSColor colorWithWhite:1.0 alpha:0.055]
-                                     : [VaultCyan() colorWithAlphaComponent:0.07];
+                                     : [DeskCyan() colorWithAlphaComponent:0.07];
             [rowLine setFill];
             NSRectFill(NSMakeRect(x, rowY + kRowH - 1.0, w, 1.0));
         }
         i++;
     }
 
-    // 表尾：和弹药库底部"库位 6 / 12 · 空闲 6"同一条 8.5pt 等宽状态带。
+    // 表尾：一条 8.5pt 等宽状态带。
     CGFloat footerLineY = tileY + tileH + 4.0;
     NSColor *footerLine = glass ? [NSColor colorWithWhite:1.0 alpha:0.09]
-                                : [VaultCyan() colorWithAlphaComponent:0.14];
+                                : [DeskCyan() colorWithAlphaComponent:0.14];
     NSColor *footerAccent = glass ? [NSColor colorWithWhite:1.0 alpha:0.32]
-                                  : [VaultCyan() colorWithAlphaComponent:0.55];
+                                  : [DeskCyan() colorWithAlphaComponent:0.55];
     [footerLine setFill];
     NSRectFill(NSMakeRect(left, footerLineY, right - left, 1.0));
     [footerAccent setFill];
@@ -934,8 +938,8 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
     NSString *battery = [DeskModel batteryStatusTextForStats:m.stats];
     NSMutableAttributedString *leftFoot = [NSMutableAttributedString new];
     [leftFoot appendAttributedString:FootSeg(@"电池 ", footFont,
-                                              [VaultPaper() colorWithAlphaComponent:0.75])];
-    [leftFoot appendAttributedString:FootSeg(battery, footValueFont, VaultPaper())];
+                                              [DeskPaper() colorWithAlphaComponent:0.75])];
+    [leftFoot appendAttributedString:FootSeg(battery, footValueFont, DeskPaper())];
     [leftFoot drawAtPoint:NSMakePoint(left, footY)];
 
     // 电池档位：交流电/充电中算正常；电池供电低于 20% 才提示偏低。
@@ -956,17 +960,17 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
     double cf = _clockFlash * _clockFlash;
     for (NSInteger k = 0; k < 10; k++) {
         BOOL lit = _hasSample && (k <= _clockIndex);
-        NSColor *c = lit ? VaultCyan() : VaultMuted();
+        NSColor *c = lit ? DeskCyan() : DeskMuted();
         double a = lit ? 0.85 : 0.20;
         if (cf > 0) {
-            c = PanelBlend(c, VaultCyanBright(), cf);
+            c = PanelBlend(c, DeskCyanBright(), cf);
             a = MAX(a, 0.35 + 0.45 * cf);
         }
         [[c colorWithAlphaComponent:a] setFill];
         NSRectFill(NSMakeRect(clockX + k * (segW + segGap), clockY, segW, segH));
     }
 
-    if (!glass) VaultDrawReticle(b, 6.0, 13.0, VaultCyan(), 0.45, 1.2);
+    if (!glass) DeskDrawReticle(b, 6.0, 13.0, DeskCyan(), 0.45, 1.2);
     gPanelTextShadow = nil;
 }
 
@@ -981,7 +985,7 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
     BOOL _draggingWindow;         // 用户亲手在拖窗口
     NSPoint _dragStartMouse;
     NSRect _frameAtDragStart;
-    NSImage *_wallpaper;          // 弹药库式玻璃底：采样一次，位置/时间没变就复用
+    NSImage *_wallpaper;          // 玻璃底：采样一次，位置/时间没变就复用
     NSRect _wallpaperRect;
     NSDate *_wallpaperAt;
 }
@@ -1239,15 +1243,15 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
         [clip addClip];
         switch (self.style) {
             case DeskStylePlate:
-                VaultDrawPlatePlate(b, [self sampledWallpaper], -1, 0);
+                DeskDrawPlatePlate(b, [self sampledWallpaper], -1, 0);
                 break;
             case DeskStyleFeather:
-                VaultDrawPlateFeather(b);
+                DeskDrawPlateFeather(b);
                 break;
             case DeskStyleHUD:
                 // 原来整块完全透底，白壁纸上行值和表尾都读不出来；
                 // 按签到槽补一层墨底（2026-11-09），内容直接落在上面，不再加内层瓷砖。
-                VaultDrawInkPlate(b, kRadius, 0.56, 0.14);
+                DeskDrawInkPlate(b, kRadius, 0.56, 0.14);
                 break;
             case DeskStyleBare:
             default:
@@ -1257,15 +1261,15 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
             NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5)
                                                                  xRadius:kRadius yRadius:kRadius];
             edge.lineWidth = 1.0;
-            [[VaultCyan() colorWithAlphaComponent:0.16] setStroke];
+            [[DeskCyan() colorWithAlphaComponent:0.16] setStroke];
             [edge stroke];
         }
     }
     if (self.editing) [self drawHandles];
 }
 
-// 采样壁纸只做一次，位置没动且 6 秒内复用 —— 和弹药库/活动监视器同一条缓存规则。
-// 采样失败时返回旧图；从没采到就返回 nil，VaultDrawPlatePlate 会退到它的程序化底图。
+// 采样壁纸只做一次，位置没动且 6 秒内复用 —— 和活动监视器同一条缓存规则。
+// 采样失败时返回旧图；从没采到就返回 nil，DeskDrawPlatePlate 会退到它的程序化底图。
 - (NSImage *)sampledWallpaper {
     NSRect r = self.window ? self.window.frame : NSZeroRect;
     if (NSEqualRects(r, NSZeroRect)) return nil;

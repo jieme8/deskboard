@@ -1,4 +1,4 @@
-// 金钱计数器规则断言：逐项对账 mock/pay_vectors.json（由终端版一次性生成），
+// 金钱计数器规则断言：逐项对账 mock/pay_vectors.json（由 tools/gen_pay_vectors.py 再生），
 // 并检查 6 条不变量。向量文件缺失直接失败，避免"忘了生成"静默通过。
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
@@ -96,6 +96,7 @@ int main(int argc, const char *argv[]) {
                   (long)s.yearWorkdayIndex, (long)[v[@"year_workday_index"] integerValue]);
 
             CheckNear(s.dailyPay, Num(v, @"daily_pay"), @"daily_pay", when);
+            CheckNear(s.hourlyPay, Num(v, @"hourly_pay"), @"hourly_pay", when);
             CheckNear(s.elapsedSeconds, Num(v, @"elapsed_seconds"), @"elapsed_seconds", when);
             CheckNear(s.remainingSeconds, Num(v, @"remaining_seconds"), @"remaining_seconds", when);
             CheckNear(s.todayEarned, Num(v, @"today_earned"), @"today_earned", when);
@@ -233,6 +234,26 @@ int main(int argc, const char *argv[]) {
         [view updateSnapshot:DeskPayCompute(doneDay, salary, cal)];
         Check([view.todayPctTextForVerify isEqualToString:@"今日 100.00%"],
               @"今日进度整值补两位：%@", view.todayPctTextForVerify);
+
+        // 调度边界：下班后 secondsToNextPhase 必须指向下一个出勤日 08:30
+        //（跳过法定假日、纳入调休班）——scheduleNextPayTick 的 AfterWork/OffDay 档靠它定闹钟
+        DeskHolidayCalendar *sched26 = DeskHolidayBuiltinCalendar(2026);
+        NSArray<NSArray<NSString *> *> *schedCases = @[
+            @[@"2026-09-30 18:00:00", @"2026-10-08 08:30:00"],   // 下班后跳过国庆 10/1–7
+            @[@"2026-10-09 18:00:00", @"2026-10-10 08:30:00"],   // 周五下班后 → 调休周六
+            @[@"2026-10-10 18:00:00", @"2026-10-12 08:30:00"],   // 调休周六下班后 → 周一
+        ];
+        for (NSArray<NSString *> *pair in schedCases) {
+            NSDate *from = [df dateFromString:pair[0]];
+            NSDate *to = [df dateFromString:pair[1]];
+            Check(from != nil && to != nil, @"调度边界时刻解析失败：%@", pair[0]);
+            if (!from || !to) continue;
+            DeskPaySnapshot ss = DeskPayComputeWithHolidays(from, salary, cal, sched26);
+            double expect = [to timeIntervalSinceDate:from];
+            Check(fabs(ss.secondsToNextPhase - expect) <= 1.0,
+                  @"%@ 调度边界：secondsToNextPhase=%.1f 应指向 %@（期望差 %.1f）",
+                  pair[0], ss.secondsToNextPhase, pair[1], expect);
+        }
 
         // 悬停明细：日薪/时薪/每秒不上卡面，四行与工时口径在这里对账
         Check(kDeskPayHoverSize.width == 260.0 && kDeskPayHoverSize.height == 98.0,

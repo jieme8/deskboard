@@ -1,6 +1,7 @@
 // 节假日日历：法定节假日放假区间 + 调休上班日。纯 Foundation，不读时钟、不碰 AppKit。
 // 数据三层：模型同步（启动/手动）→ 本机缓存 Holidays/holidays-<year>.json → 内置官方核对表（2026/2027）。
-// 模型输出一律过 DeskHolidayCalendarValid 硬校验，不过不采纳。
+// 模型输出一律过 DeskHolidayCalendarValid 硬校验，不过不采纳；
+// 有内置官方表的年份还须与内置表逐日语义一致（假日天集合 + 调休键集合，忽略名字/块切分）。
 #import <Foundation/Foundation.h>
 #import "model_config.h"
 
@@ -63,6 +64,7 @@ DeskHolidayCalendar *_Nullable DeskHolidayLoadCache(NSInteger year, NSString *di
 @property (nonatomic, readonly, getter=isSyncing) BOOL syncing;
 @property (nonatomic, readonly, strong, nullable) NSError *lastError;
 - (nullable DeskHolidayCalendar *)activeCalendarForYear:(NSInteger)year;
+// 须主线程调用：route=nil 时立即同步回调 onSyncDone，联网完成回调也在主线程。
 - (void)syncYear:(NSInteger)year route:(nullable DeskModelRoute *)route;
 @end
 

@@ -1649,6 +1649,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
         base = [NSString stringWithFormat:@"日历：%ld · 内置表（官方核对）", (long)y];
     } else {
         NSDateFormatter *df = [NSDateFormatter new];
+        df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
         df.dateFormat = @"MM-dd HH:mm";
         base = [NSString stringWithFormat:@"日历：%ld · 模型同步 %@",
                 (long)y, cal.syncedAt ? [df stringFromDate:cal.syncedAt] : @"—"];
@@ -1916,6 +1917,17 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
             break;
         case DeskPayPhaseAfterWork:
             after = MIN(MAX(s.secondsToNextPhase, 30.0), 300.0);
+            break;
+        case DeskPayPhaseHoliday:
+            // 带薪假日逐秒进账：进账中 1Hz；假日午休（11:00–11:30）按午休档；
+            // 周末假日/假日起止窗外按休息日档拉长，边界仍由 secondsToNextPhase 决定。
+            if (s.perSecond > 0) {
+                after = 1.0;
+            } else if (s.isHoliday && s.secondsOfDay >= 39600 && s.secondsOfDay < 41400) {
+                after = MIN(MAX(s.secondsToNextPhase, 1.0), 5.0);
+            } else {
+                after = MIN(MAX(s.secondsToNextPhase, 30.0), 60.0);
+            }
             break;
         case DeskPayPhaseOffDay:
         default:

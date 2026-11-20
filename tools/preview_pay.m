@@ -69,7 +69,7 @@ static NSImage *RenderPair(DeskPayView *card, DeskPayHoverView *hv, NSInteger sc
         [t concat];
         DrawDesktopBehind(standIn, r);
         // 卡片 drawRect 会 addClip 到自己的圆角矩形；手动调用时必须先存一次状态，
-        // 否则后面的气泡会被一起裁进卡片的 272×142 里（第一版就画丢了）。
+        // 否则后面的气泡会被一起裁进卡片的 272×152 里（第一版就画丢了）。
         [NSGraphicsContext saveGraphicsState];
         [card drawRect:card.bounds];
         [NSGraphicsContext restoreGraphicsState];

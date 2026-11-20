@@ -104,6 +104,13 @@ int main(void) {
         Check(!DeskHolidayCalendarValid(badFew, &e), @"块数/天数不足必须拒绝");
         Check([e.localizedDescription containsString:@"假日块数不在"],
               @"块数不足命中块数规则（实际：%@）", e.localizedDescription);
+        DeskHolidayCalendar *badDup = [[DeskHolidayCalendar alloc] initWithYear:2026
+            holidays:c26.holidays swapWorkdayKeys:@[@20260920, @20261010, @20261010]
+            source:@"model" syncedAt:nil];
+        e = nil;
+        Check(!DeskHolidayCalendarValid(badDup, &e), @"调休重复键必须拒绝");
+        Check([e.localizedDescription containsString:@"调休班重复"],
+              @"重复调休命中去重规则（实际：%@）", e.localizedDescription);
 
         // —— 模型解析：围栏/前后缀容忍，严格 schema ——
         NSString *good = @"```json\n{\"year\":2026,\"holidays\":["
@@ -129,6 +136,41 @@ int main(void) {
         NSString *wedSwap = [good stringByReplacingOccurrencesOfString:@"2026-10-10" withString:@"2026-10-14"];
         Check(DeskHolidayParseModelText(wedSwap, 2026, NULL) == nil, @"模型答周三调休应拒绝");
 
+        // —— 内置权威语义闸：有内置表的年份，模型答案须与内置逐日一致（忽略名字/块切分）——
+        // 漏调休 9/20：剩 5 个调休仍过硬校验数量下限，必须死在语义闸上
+        NSString *missSwap = [good stringByReplacingOccurrencesOfString:@"\"2026-09-20\"," withString:@""];
+        e = nil;
+        Check(DeskHolidayParseModelText(missSwap, 2026, &e) == nil, @"漏调休 9/20 必须拒绝");
+        Check([e.localizedDescription containsString:@"调休班缺"] &&
+              [e.localizedDescription containsString:@"2026-09-20"],
+              @"漏调休错误须指出差异（实际：%@）", e.localizedDescription);
+        // 多一个调休：10/17 周六、不在假日内，过硬校验，语义闸拒绝
+        NSString *extraSwap = [good stringByReplacingOccurrencesOfString:@"\"2026-10-10\""
+            withString:@"\"2026-10-10\",\"2026-10-17\""];
+        e = nil;
+        Check(DeskHolidayParseModelText(extraSwap, 2026, &e) == nil, @"多一个调休（10/17）必须拒绝");
+        Check([e.localizedDescription containsString:@"调休班多"],
+              @"多调休错误须指出差异（实际：%@）", e.localizedDescription);
+        // 假日挪一天：端午 6/19–21 → 6/20–22，天数不变、锚点齐全，语义闸拒绝
+        NSString *shiftHol = [[good stringByReplacingOccurrencesOfString:@"2026-06-19" withString:@"2026-06-20"]
+            stringByReplacingOccurrencesOfString:@"2026-06-21" withString:@"2026-06-22"];
+        e = nil;
+        Check(DeskHolidayParseModelText(shiftHol, 2026, &e) == nil, @"端午挪一天必须拒绝");
+        Check([e.localizedDescription containsString:@"假日缺"] &&
+              [e.localizedDescription containsString:@"假日多"],
+              @"假日挪天错误须指出缺/多（实际：%@）", e.localizedDescription);
+        // 正向：改名「国庆」+ 春节拆两块，逐日集合一致 → 采纳
+        NSString *renamed = [[good stringByReplacingOccurrencesOfString:@"\"国庆节\"" withString:@"\"国庆\""]
+            stringByReplacingOccurrencesOfString:
+                @"{\"name\":\"春节\",\"start\":\"2026-02-15\",\"end\":\"2026-02-23\"}"
+            withString:
+                @"{\"name\":\"春节前段\",\"start\":\"2026-02-15\",\"end\":\"2026-02-19\"},"
+                @"{\"name\":\"春节后段\",\"start\":\"2026-02-20\",\"end\":\"2026-02-23\"}"];
+        e = nil;
+        DeskHolidayCalendar *adopted = DeskHolidayParseModelText(renamed, 2026, &e);
+        Check(adopted != nil && adopted.totalHolidayDays == 33 && adopted.swapWorkdayKeys.count == 6,
+              @"改名/拆块但逐日一致应采纳（实际：%@）", e.localizedDescription);
+
         // —— prompt 内容 ——
         NSArray *msgs = DeskHolidayMessages(2026);
         Check(msgs.count == 2 && [msgs[0][@"role"] isEqualToString:@"system"], @"prompt 两条消息");
@@ -147,6 +189,19 @@ int main(void) {
         Check(DeskHolidayLoadCache(2027, tmp) == nil, @"错年缓存应 nil");
         [@"不是 JSON" writeToFile:DeskHolidayCachePath(tmp, 2026) atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         Check(DeskHolidayLoadCache(2026, tmp) == nil, @"坏缓存应 nil");
+
+        // —— 毒缓存回退：过 Valid 但与内置不一致（漏 9/20 调休）→ LoadCache nil，active 回退内置 ——
+        NSMutableArray *poisonSwaps = [c26.swapWorkdayKeys mutableCopy];
+        [poisonSwaps removeObject:@20260920];
+        DeskHolidayCalendar *poison = [[DeskHolidayCalendar alloc] initWithYear:2026
+            holidays:c26.holidays swapWorkdayKeys:poisonSwaps source:@"model" syncedAt:[NSDate date]];
+        Check(DeskHolidayCalendarValid(poison, NULL), @"漏调休毒日历仍能过硬校验（数量规则拦不住）");
+        Check(DeskHolidaySaveCache(poison, tmp, &e), @"毒缓存落盘成功");
+        Check(DeskHolidayLoadCache(2026, tmp) == nil, @"毒缓存加载必须被语义闸拒绝");
+        DeskHolidaySync *poisonSync = [[DeskHolidaySync alloc] initWithCacheDir:tmp];
+        DeskHolidayCalendar *fallback = [poisonSync activeCalendarForYear:2026];
+        Check(fallback != nil && fallback.totalHolidayDays == 33 && fallback.swapWorkdayKeys.count == 6 &&
+              [fallback.source isEqualToString:@"builtin"], @"毒缓存下 active 回退内置（33 天 6 调休）");
         [[NSFileManager defaultManager] removeItemAtPath:tmp error:NULL];
 
         // —— Sync 编排：无 Key 立即失败回调，active 回退内置，不联网 ——

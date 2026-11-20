@@ -178,9 +178,12 @@ BOOL DeskHolidayCalendarValid(DeskHolidayCalendar *cal, NSError **err) {
     if (!springOK) FAIL(@"缺春节块（1/20–2/20 间 ≥4 天）");
     if (!qingmingOK) FAIL(@"缺清明假日（4/3–4/6 窗口）");
     if (cal.swapWorkdayKeys.count < 2 || cal.swapWorkdayKeys.count > 10) FAIL(@"调休天数不在 2–10");
+    NSMutableSet *swapSeen = [NSMutableSet set];
     for (NSNumber *k in cal.swapWorkdayKeys) {
         NSInteger key = k.integerValue;
         if (key / 10000 != y) FAIL(@"调休班跨年");
+        if ([swapSeen containsObject:k]) FAIL(@"调休班重复");
+        [swapSeen addObject:k];
         NSInteger w = [HolidayUTC() component:NSCalendarUnitWeekday fromDate:DateOfKey(key)];
         if (w != 1 && w != 7) FAIL(@"调休班落在工作日");
         if ([seen containsObject:k]) FAIL(@"调休班与假日重叠");
@@ -203,7 +206,53 @@ NSArray<NSDictionary *> *DeskHolidayMessages(NSInteger year) {
     return @[ @{@"role": @"system", @"content": sys}, @{@"role": @"user", @"content": user} ];
 }
 
-// 模型正文与缓存文件共用：schema 严格解析 + 硬校验
+// 键集合按升序排成「yyyy-MM-dd、…」，错误文案里指出具体差异日期
+static NSString *SortedKeyList(NSSet<NSNumber *> *keys) {
+    NSArray *sorted = [keys.allObjects sortedArrayUsingSelector:@selector(compare:)];
+    NSMutableArray *parts = [NSMutableArray array];
+    for (NSNumber *k in sorted) [parts addObject:StringOfKey(k.integerValue)];
+    return [parts componentsJoinedByString:@"、"];
+}
+
+// 内置权威语义闸：把假日块展开成「天 key 集合」与内置官方表比对，忽略名字与块切分差异
+//（模型答「国庆」而非「国庆节」、或把春节拆成两块，只要日期集合一致就判等）；调休键集合同理。
+// 拦「假日全对但漏调休」这类过硬校验却计薪错误的毒日历——模型正文与缓存加载共用此闸。
+static BOOL HolidayMatchesBuiltin(DeskHolidayCalendar *cal, DeskHolidayCalendar *builtin,
+                                  NSError **err) {
+    NSMutableSet<NSNumber *> *mine = [NSMutableSet set], *official = [NSMutableSet set];
+    for (DeskHoliday *h in cal.holidays) [mine addObjectsFromArray:ExpandKeys(h.startKey, h.endKey)];
+    for (DeskHoliday *h in builtin.holidays) [official addObjectsFromArray:ExpandKeys(h.startKey, h.endKey)];
+    NSMutableSet *holMissing = [official mutableCopy]; [holMissing minusSet:mine];
+    NSMutableSet *holExtra = [mine mutableCopy]; [holExtra minusSet:official];
+    NSMutableSet *mySwaps = [NSMutableSet setWithArray:cal.swapWorkdayKeys];
+    NSMutableSet *officialSwaps = [NSMutableSet setWithArray:builtin.swapWorkdayKeys];
+    NSMutableSet *swapMissing = [officialSwaps mutableCopy]; [swapMissing minusSet:mySwaps];
+    NSMutableSet *swapExtra = [mySwaps mutableCopy]; [swapExtra minusSet:officialSwaps];
+    if (holMissing.count == 0 && holExtra.count == 0 &&
+        swapMissing.count == 0 && swapExtra.count == 0) return YES;
+    NSMutableArray *parts = [NSMutableArray array];
+    if (holMissing.count > 0) {
+        [parts addObject:[NSString stringWithFormat:@"假日缺 %lu 天（%@）",
+                          (unsigned long)holMissing.count, SortedKeyList(holMissing)]];
+    }
+    if (holExtra.count > 0) {
+        [parts addObject:[NSString stringWithFormat:@"假日多 %lu 天（%@）",
+                          (unsigned long)holExtra.count, SortedKeyList(holExtra)]];
+    }
+    if (swapMissing.count > 0) {
+        [parts addObject:[NSString stringWithFormat:@"调休班缺 %@", SortedKeyList(swapMissing)]];
+    }
+    if (swapExtra.count > 0) {
+        [parts addObject:[NSString stringWithFormat:@"调休班多 %@", SortedKeyList(swapExtra)]];
+    }
+    if (err) {
+        *err = HolidayErr([@"与内置官方表不一致：" stringByAppendingString:
+                           [parts componentsJoinedByString:@"；"]]);
+    }
+    return NO;
+}
+
+// 模型正文与缓存文件共用：schema 严格解析 + 硬校验 + 内置表语义闸
 static DeskHolidayCalendar *BuildFromDict(NSDictionary *d, NSInteger year, NSString *source,
                                           NSDate *syncedAt, NSError **err) {
 #define FAIL(msg) do { if (err) *err = HolidayErr(msg); return nil; } while (0)
@@ -231,6 +280,11 @@ static DeskHolidayCalendar *BuildFromDict(NSDictionary *d, NSInteger year, NSStr
     DeskHolidayCalendar *cal = [[DeskHolidayCalendar alloc] initWithYear:year
         holidays:blocks swapWorkdayKeys:swaps source:source syncedAt:syncedAt];
     if (!DeskHolidayCalendarValid(cal, err)) return nil;
+    // 有内置官方表的年份以 builtin 为权威：候选须逐日语义一致才采纳。
+    // sync 采纳失败沿用 builtin、毒缓存 LoadCache 失败回退 builtin，一条闸两处生效；
+    // 2028+ 无内置表年份不受影响（仍只靠硬校验）。
+    DeskHolidayCalendar *builtin = DeskHolidayBuiltinCalendar(year);
+    if (builtin && !HolidayMatchesBuiltin(cal, builtin, err)) return nil;
     return cal;
 #undef FAIL
 }

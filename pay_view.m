@@ -191,7 +191,7 @@ static NSString *PayMD(NSInteger key) {
     if (_calendar) {
         NSRect hair2 = NSMakeRect(x, 95.0, right - x, 1.0);
         [[NSColor colorWithWhite:1.0 alpha:0.12] setFill];
-        NSRectFill(hair2);
+        NSRectFillUsingOperation(hair2, NSCompositingOperationSourceOver);
         NSString *title = [NSString stringWithFormat:@"%ld 节假日 · 共 %ld 天",
                            (long)_calendar.year, (long)_calendar.totalHolidayDays];
         PayDrawText(title, NSMakeRect(x, 101.0, right - x, 14.0), [self nameFont], ink, NO,

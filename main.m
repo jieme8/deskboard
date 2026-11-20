@@ -3363,6 +3363,7 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
     DeskLog(@"签到菜单：MiniMax（OAuth 自动续期）+ Trae（本机 storage.json，IDE 关闭时自动续期）+ Qoder（PT → 官方活动接口）+ WorkBuddy（浏览器登录 → 签到接口）；每平台独立签到");
 
     NSMenu *pay = [[NSMenu alloc] initWithTitle:@"金钱计数器"];
+    pay.autoenablesItems = NO;
     _payItem = DeskAddAction(pay, @"显示 / 隐藏", self, @selector(togglePayHidden:));
     DeskAddAction(pay, @"恢复默认位置（左下）", self, @selector(resetPayPlace:));
     [pay addItem:NSMenuItem.separatorItem];

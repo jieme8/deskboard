@@ -139,7 +139,7 @@ case "${1:-}" in
     ;;
   --check)
     echo "→ 严格编译检查（-Wall -Werror，警告即失败）"
-    clang -fsyntax-only "${BASE[@]}" main.m model.m oilfeed.m palette.m panel_view.m places.m hud.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m procs.m monitor_view.m credits.m credits_record.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m payclock.m pay_view.m model_config.m model_client.m
+    clang -fsyntax-only "${BASE[@]}" main.m model.m oilfeed.m palette.m panel_view.m places.m hud.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m procs.m monitor_view.m credits.m credits_record.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m payclock.m pay_view.m model_config.m model_client.m holiday_calendar.m
     echo "→ 编译校验工具"
     build_tools
     echo "→ 模型与布局断言"

@@ -204,11 +204,14 @@ static const CGFloat kDeskCoveredShare = 0.25;
     NSTimer *_creditsTimer;
     NSInteger _lastCreditsHourlyHour;
 
-    // 金钱计数器：第四块组件，272×142，1Hz 只读快照。月薪固定 13045（payclock.h）
+    // 金钱计数器：第四块组件，272×142，1Hz 只读快照。月薪可经菜单设置，默认 13045（payclock.h）
     NSMutableArray<NSWindow *> *_payWindows;
     DeskPlaceStore *_payPlaces;
     BOOL _payHidden;
+    double _paySalary;
     NSMenuItem *_payItem;
+    NSMenuItem *_paySalaryItem;
+    NSMenuItem *_paySalaryStatusItem;
     NSTimer *_payTimer;
     // 费率明细浮层：卡面只留会变的数，日薪/时薪/每秒与工时口径放这里
     NSWindow *_payHoverWindow;
@@ -311,6 +314,8 @@ static const CGFloat kDeskCoveredShare = 0.25;
         [self saveConfig];
     }
     _payHidden = [ud boolForKey:K(@"PayHidden")];
+    _paySalary = [ud doubleForKey:K(@"PaySalary")];
+    if (_paySalary <= 0) _paySalary = kDeskPayMonthlySalary;
     // 90 天纪录：本地日桶 + 最后一次签到事件；只有余额和日期，不含任何令牌。
     _creditsRecords = [[DeskCreditsRecordStore alloc] initWithPath:
         [[[self dataDir] stringByAppendingPathComponent:@"Credits"]
@@ -439,7 +444,7 @@ static const CGFloat kDeskCoveredShare = 0.25;
     DeskLog(@"签到中心：%ld/4 已接入 · %ld 已办 / %ld 待办 / %ld 异常",
             (long)_creditsCenter.connectedCount, (long)_creditsCenter.doneCount,
             (long)_creditsCenter.pendingCount, (long)_creditsCenter.errorCount);
-    DeskPaySnapshot pay = DeskPayComputeWithHolidays([NSDate date], kDeskPayMonthlySalary, nil, [self activeHolidayCalendar]);
+    DeskPaySnapshot pay = DeskPayComputeWithHolidays([NSDate date], _paySalary, nil, [self activeHolidayCalendar]);
     DeskLog(@"金钱计数器：%@，%@ ¥%@ / 今日 ¥%@，下一边界 %.0fs",
             _payHidden ? @"已隐藏" : @"已显示", DeskPayPhaseText(pay),
             DeskPayMoneyText(pay.totalEarned), DeskPayMoneyText(pay.todayEarned),
@@ -562,6 +567,7 @@ static const CGFloat kDeskCoveredShare = 0.25;
     [ud setBool:_creditsHidden forKey:K(@"CreditsHidden")];
     [ud setObject:[_payPlaces dictionary] forKey:K(@"PayPlaces")];
     [ud setBool:_payHidden forKey:K(@"PayHidden")];
+    [ud setDouble:_paySalary forKey:K(@"PaySalary")];
 }
 
 - (BOOL)acquireSingleInstanceLock {
@@ -1661,6 +1667,41 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     return base;
 }
 
+- (void)setPaySalary:(id)sender {
+    (void)sender;
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"设置月薪基数";
+    alert.informativeText = [NSString stringWithFormat:
+        @"当前 ¥ %@。输入新的月薪（元），保存后立即按新基数计薪。\n只保存在本机偏好设置；今年累计额会按新基数重算。",
+        DeskPayMoneyText(_paySalary)];
+    [alert addButtonWithTitle:@"保存"];
+    [alert addButtonWithTitle:@"取消"];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 300, 24)];
+    field.stringValue = [NSString stringWithFormat:@"%.2f", _paySalary];
+    field.placeholderString = @"月薪（元），如 15000";
+    // NSAlert 不给 accessoryView 做自动布局：定帧容器（与模型 Key 对话框同款）
+    NSView *acc = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 24)];
+    field.frame = NSMakeRect(0, 0, 300, 24);
+    [acc addSubview:field];
+    alert.accessoryView = acc;
+    if ([alert runModal] != NSAlertFirstButtonReturn) return;
+    double v = 0; NSError *err = nil;
+    if (!DeskPayParseSalaryInput(field.stringValue, &v, &err)) {
+        NSAlert *bad = [[NSAlert alloc] init];
+        bad.messageText = @"月薪未保存";
+        bad.informativeText = err.localizedDescription ?: @"未知原因";
+        [bad addButtonWithTitle:@"好"];
+        [bad runModal];
+        return;
+    }
+    _paySalary = v;
+    [self saveConfig];
+    [self syncMenu];
+    if (!_payHidden && _payWindows.count > 0) [self payTick:nil];
+    if (_payHoverWindow.isVisible && _payHoverHost) [self showPayHover:YES forWindow:_payHoverHost];
+    DeskLog(@"金钱计数器 月薪基数设为 %.2f 已存档", v);
+}
+
 - (void)syncHolidays:(id)sender {
     (void)sender;
     [_holidaySync syncYear:[self currentYear] route:_modelConfig.activeRoute];
@@ -1710,7 +1751,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     DeskPayView *v = [[DeskPayView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(frame), NSHeight(frame))];
     v.style = (DeskStyle)_style;
     v.locked = _layoutLocked;
-    [v updateSnapshot:DeskPayComputeWithHolidays([NSDate date], kDeskPayMonthlySalary, nil, [self activeHolidayCalendar])];
+    [v updateSnapshot:DeskPayComputeWithHolidays([NSDate date], _paySalary, nil, [self activeHolidayCalendar])];
     __weak typeof(self) weakSelf = self;
     __weak NSWindow *weakW = w;
     v.onUserMove = ^{ [weakSelf savePayPlaceInWindow:weakW]; };
@@ -1792,7 +1833,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
         components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:[NSDate date]];
     hv.todayKey = DeskDayKey(tc.year, tc.month, tc.day);
     hv.calendarStatusText = [self holidayStatusText];
-    hv.monthlySalary = kDeskPayMonthlySalary;
+    hv.monthlySalary = _paySalary;
     hv.dailyPay = s.dailyPay;
     hv.hourlyPay = s.hourlyPay;
     hv.perSecond = s.perSecond;
@@ -1905,7 +1946,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     [_payTimer invalidate];
     _payTimer = nil;
     if (_payHidden || _payWindows.count == 0) return;
-    DeskPaySnapshot s = DeskPayComputeWithHolidays([NSDate date], kDeskPayMonthlySalary, nil, [self activeHolidayCalendar]);
+    DeskPaySnapshot s = DeskPayComputeWithHolidays([NSDate date], _paySalary, nil, [self activeHolidayCalendar]);
     double after = 1.0;
     switch (s.phase) {
         case DeskPayPhaseBeforeWork:
@@ -1951,7 +1992,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
         _holidayYear = y;
         [_holidaySync syncYear:y route:_modelConfig.activeRoute];
     }
-    DeskPaySnapshot snap = DeskPayComputeWithHolidays(now, kDeskPayMonthlySalary, nil, [self activeHolidayCalendar]);
+    DeskPaySnapshot snap = DeskPayComputeWithHolidays(now, _paySalary, nil, [self activeHolidayCalendar]);
     for (NSWindow *w in _payWindows) {
         NSView *v = w.contentView;
         if (![v isKindOfClass:[DeskPayView class]]) continue;
@@ -3378,6 +3419,10 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
     pay.autoenablesItems = NO;
     _payItem = DeskAddAction(pay, @"显示 / 隐藏", self, @selector(togglePayHidden:));
     DeskAddAction(pay, @"恢复默认位置（左下）", self, @selector(resetPayPlace:));
+    _paySalaryItem = DeskAddAction(pay, @"设置月薪…", self, @selector(setPaySalary:));
+    _paySalaryStatusItem = [[NSMenuItem alloc] initWithTitle:@"月薪基数：—" action:NULL keyEquivalent:@""];
+    _paySalaryStatusItem.enabled = NO;
+    [pay addItem:_paySalaryStatusItem];
     [pay addItem:NSMenuItem.separatorItem];
     _holidaySyncItem = DeskAddAction(pay, @"同步节假日日历（模型）", self, @selector(syncHolidays:));
     _holidayStatusItem = [[NSMenuItem alloc] initWithTitle:@"日历：—" action:NULL keyEquivalent:@""];
@@ -3828,6 +3873,7 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
     }
     _creditsItem.state = _creditsHidden ? NSControlStateValueOff : NSControlStateValueOn;
     _payItem.state = _payHidden ? NSControlStateValueOff : NSControlStateValueOn;
+    _paySalaryStatusItem.title = [NSString stringWithFormat:@"月薪基数：¥ %@", DeskPayMoneyText(_paySalary)];
     _holidayStatusItem.title = [self holidayStatusText];
     _holidaySyncItem.enabled = !_holidaySync.isSyncing;
     if (_credits) {

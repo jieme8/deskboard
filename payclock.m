@@ -213,6 +213,31 @@ DeskPaySnapshot DeskPayComputeWithHolidays(NSDate *now, double monthlySalary,
     return s;
 }
 
+BOOL DeskPayParseSalaryInput(NSString *input, double *outValue, NSError **err) {
+    NSString *s = [input stringByTrimmingCharactersInSet:
+                   [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    for (NSString *ch in @[@"¥", @"￥", @",", @" "]) {
+        s = [s stringByReplacingOccurrencesOfString:ch withString:@""];
+    }
+    NSNumberFormatter *nf = [NSNumberFormatter new];
+    nf.numberStyle = NSNumberFormatterDecimalStyle;
+    nf.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    // 只收_plain 十进制（拒科学计数法/十六进制/NaN 等_formatter 会宽松收下的形态）
+    NSPredicate *plain = [NSPredicate predicateWithFormat:@"SELF MATCHES %@", @"\\+?[0-9]+(\\.[0-9]+)?"];
+    NSNumber *num = [plain evaluateWithObject:s] ? [nf numberFromString:s] : nil;
+    double v = num ? num.doubleValue : NAN;
+    if (!num || !isfinite(v) || v <= 0 || v > 1e7) {
+        if (err) {
+            *err = [NSError errorWithDomain:@"DeskPay" code:1
+                                   userInfo:@{NSLocalizedDescriptionKey:
+                                              @"月薪需为 0 到 1000 万之间的数字（元）"}];
+        }
+        return NO;
+    }
+    if (outValue) *outValue = v;
+    return YES;
+}
+
 NSString *DeskPayMoneyText(double v) {
     if (!isfinite(v)) return @"—";
     BOOL negative = v < 0;

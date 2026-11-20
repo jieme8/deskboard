@@ -51,6 +51,9 @@ DeskPaySnapshot DeskPayComputeWithHolidays(NSDate *now, double monthlySalary,
                                            DeskHolidayCalendar *_Nullable holidays);
 
 NSString *DeskPayMoneyText(double v);            // "7,959.00"（无货币符）
+// 月薪输入解析：容忍 ¥/￥/千分位逗号/空格；须为 (0, 1e7] 的有限十进制数，否则 NO+中文原因。
+BOOL DeskPayParseSalaryInput(NSString *input, double *_Nullable outValue,
+                             NSError *_Nullable *_Nullable err);
 NSString *DeskPayClockText(double seconds);      // "06:30:00"
 NSString *DeskPayCountdownText(double seconds);  // "01:22"（分:秒，向上取整到秒）
 NSString *DeskPayPhaseText(DeskPaySnapshot s);   // "工作中" / "午休" / "未上班" …

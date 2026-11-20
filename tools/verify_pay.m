@@ -301,6 +301,36 @@ int main(int argc, const char *argv[]) {
               [hover.basisLine rangeOfString:@"8 小时"].location != NSNotFound,
               @"明细口径必须写清冻结时段与 8 小时：%@", hover.basisLine);
 
+        // 月薪手动设置：输入解析/校验（纯函数）+ 自定义月薪按比例缩放 + ≤0 回退默认
+        double parsed = 0; NSError *perr = nil;
+        Check(DeskPayParseSalaryInput(@"15000", &parsed, &perr) && fabs(parsed - 15000.0) < 1e-9,
+              @"月薪解析 15000：%.2f err=%@", parsed, perr);
+        perr = nil;
+        Check(DeskPayParseSalaryInput(@"¥13,045.50", &parsed, &perr) && fabs(parsed - 13045.5) < 1e-9,
+              @"月薪解析带¥千分位：%.2f err=%@", parsed, perr);
+        perr = nil;
+        Check(DeskPayParseSalaryInput(@"  15000  ", &parsed, &perr) && fabs(parsed - 15000.0) < 1e-9,
+              @"月薪解析容忍首尾空格：%.2f", parsed);
+        perr = nil;
+        Check(DeskPayParseSalaryInput(@"13045.5", &parsed, &perr) && fabs(parsed - 13045.5) < 1e-9,
+              @"月薪解析小数：%.2f", parsed);
+        NSArray<NSString *> *badInputs = @[@"", @"abc", @"-5", @"0", @"20000000", @"1e3", @"nan", @"inf", @"12a3"];
+        for (NSString *bad in badInputs) {
+            perr = nil;
+            Check(!DeskPayParseSalaryInput(bad, &parsed, &perr) && perr != nil,
+                  @"月薪非法输入应拒绝并带原因：「%@」", bad);
+        }
+        // 自定义月薪：2026-11 计薪 21 天，日薪 = 20000/21；总额按新基数缩放
+        NSDate *salDate = [df dateFromString:@"2026-11-18 10:00:00"];
+        DeskPaySnapshot def = DeskPayComputeWithHolidays(salDate, kDeskPayMonthlySalary, cal, nil);
+        DeskPaySnapshot custom = DeskPayComputeWithHolidays(salDate, 20000.0, cal, nil);
+        Check(fabs(custom.dailyPay - 20000.0 / 21.0) < 1e-6,
+              @"自定义月薪日薪应=20000/21：%.6f", custom.dailyPay);
+        Check(fabs(custom.totalEarned - def.totalEarned * (20000.0 / kDeskPayMonthlySalary)) < 1e-6,
+              @"自定义月薪总额应按比例缩放：%.6f", custom.totalEarned);
+        DeskPaySnapshot zero = DeskPayComputeWithHolidays(salDate, 0.0, cal, nil);
+        Check(fabs(zero.dailyPay - def.dailyPay) < 1e-9, @"月薪≤0 应回退默认 13045：%.6f", zero.dailyPay);
+
         printf("verify_pay: %d 通过, %d 失败（%lu 个时刻）\n",
                gPass, gFail, (unsigned long)vectors.count);
         return gFail == 0 ? 0 : 1;

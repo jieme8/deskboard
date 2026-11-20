@@ -236,7 +236,32 @@ int main(int argc, const char *argv[]) {
 
         // 悬停明细：日薪/时薪/每秒不上卡面，四行与工时口径在这里对账
         Check(kDeskPayHoverSize.width == 260.0 && kDeskPayHoverSize.height == 98.0,
-              @"明细尺寸必须是 260×98");
+              @"无日历明细尺寸 260×98");
+        Check([DeskPayHoverView sizeForCalendar:nil].height == 98.0, @"sizeForCalendar nil=98");
+        DeskHolidayCalendar *hc26 = DeskHolidayBuiltinCalendar(2026);
+        NSSize hs26 = [DeskPayHoverView sizeForCalendar:hc26];
+        Check(hs26.width == 260.0 && hs26.height == 235.0, @"2026 明细尺寸 260×235");
+        DeskPayHoverView *hvCal = [[DeskPayHoverView alloc]
+            initWithFrame:NSMakeRect(0, 0, hs26.width, hs26.height)];
+        hvCal.calendar = hc26;
+        hvCal.todayKey = 20261001;
+        hvCal.calendarStatusText = @"内置表（官方核对）";
+        Check([[hvCal holidayLineAtIndex:6] isEqualToString:@"国庆节 10/1–10/7 · 7天"],
+              @"假日行文案：%@", [hvCal holidayLineAtIndex:6]);
+        Check([[hvCal holidayLineAtIndex:4] isEqualToString:@"端午节 6/19–6/21 · 3天"],
+              @"端午行文案：%@", [hvCal holidayLineAtIndex:4]);
+        Check([[hvCal swapLine] isEqualToString:@"1/4、2/14、2/28、5/9、9/20、10/10"],
+              @"调休行文案：%@", [hvCal swapLine]);
+        Check([[hvCal calendarFooter] isEqualToString:@"内置表（官方核对）"], @"日历脚注");
+        DeskPaySnapshot holSnap;
+        memset(&holSnap, 0, sizeof holSnap);
+        holSnap.isHoliday = YES;
+        Check([DeskPayPhaseText(holSnap) isEqualToString:@"法定假日"], @"假日药丸文案");
+        DeskPaySnapshot swapSnap;
+        memset(&swapSnap, 0, sizeof swapSnap);
+        swapSnap.isSwapWorkday = YES;
+        swapSnap.phase = DeskPayPhaseWorking;
+        Check([DeskPayPhaseText(swapSnap) isEqualToString:@"调休上班"], @"调休药丸文案");
         DeskPayHoverView *hover = [[DeskPayHoverView alloc]
             initWithFrame:NSMakeRect(0, 0, kDeskPayHoverSize.width, kDeskPayHoverSize.height)];
         hover.monthlySalary = salary;

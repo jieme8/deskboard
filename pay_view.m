@@ -119,8 +119,37 @@ static void PayDrawBar(NSRect r, double progress, BOOL frozen, CGFloat trackAlph
     return v;
 }
 - (NSString *)basisLine {
-    return @"08:30–17:00 · 11:00–11:30 冻结 · 全天有效 8 小时";
+    return @"08:30–17:00 · 11:00–11:30 冻结 · 8 小时 · 假日带薪";
 }
+
++ (NSSize)sizeForCalendar:(DeskHolidayCalendar *)cal {
+    if (!cal) return NSMakeSize(260.0, 98.0);
+    return NSMakeSize(260.0, 151.0 + 12.0 * (CGFloat)cal.holidays.count);
+}
+
+static NSString *PayMD(NSInteger key) {
+    return [NSString stringWithFormat:@"%ld/%ld", (long)((key / 100) % 100), (long)(key % 100)];
+}
+
+- (NSString *)rangeTextForHoliday:(DeskHoliday *)h {
+    if (h.startKey == h.endKey) return [NSString stringWithFormat:@"%@ · 1天", PayMD(h.startKey)];
+    return [NSString stringWithFormat:@"%@–%@ · %ld天", PayMD(h.startKey), PayMD(h.endKey), (long)h.days];
+}
+
+- (NSString *)holidayLineAtIndex:(NSInteger)i {
+    if (!_calendar || i < 0 || i >= (NSInteger)_calendar.holidays.count) return @"";
+    DeskHoliday *h = _calendar.holidays[i];
+    return [NSString stringWithFormat:@"%@ %@", h.name, [self rangeTextForHoliday:h]];
+}
+
+- (NSString *)swapLine {
+    if (!_calendar) return @"";
+    NSMutableArray *parts = [NSMutableArray array];
+    for (NSNumber *k in _calendar.swapWorkdayKeys) [parts addObject:PayMD(k.integerValue)];
+    return [parts componentsJoinedByString:@"、"];
+}
+
+- (NSString *)calendarFooter { return _calendarStatusText ?: @""; }
 
 - (NSFont *)labelFont { return [NSFont systemFontOfSize:9.5 weight:NSFontWeightRegular]; }
 - (NSFont *)valueFont { return [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightBold]; }
@@ -158,6 +187,42 @@ static void PayDrawBar(NSRect r, double progress, BOOL frozen, CGFloat trackAlph
 
     PayDrawText([self basisLine], NSMakeRect(x, 79.0, right - x, 11.0), [self footFont],
                 [NSColor colorWithWhite:1.0 alpha:0.62], NO, NSTextAlignmentLeft);
+
+    if (_calendar) {
+        NSRect hair2 = NSMakeRect(x, 95.0, right - x, 1.0);
+        [[NSColor colorWithWhite:1.0 alpha:0.12] setFill];
+        NSRectFill(hair2);
+        NSString *title = [NSString stringWithFormat:@"%ld 节假日 · 共 %ld 天",
+                           (long)_calendar.year, (long)_calendar.totalHolidayDays];
+        PayDrawText(title, NSMakeRect(x, 101.0, right - x, 14.0), [self nameFont], ink, NO,
+                    NSTextAlignmentLeft);
+        NSFont *rowFont = [NSFont monospacedDigitSystemFontOfSize:9.5 weight:NSFontWeightMedium];
+        for (NSInteger i = 0; i < (NSInteger)_calendar.holidays.count; i++) {
+            DeskHoliday *h = _calendar.holidays[i];
+            CGFloat y = 116.0 + 12.0 * (CGFloat)i;
+            NSColor *rowColor = ink;
+            if (_todayKey > 0 && h.endKey < _todayKey) {
+                rowColor = [ink colorWithAlphaComponent:0.38];          // 已过去
+            } else if (_todayKey >= h.startKey && _todayKey <= h.endKey) {
+                rowColor = DeskGold();                                   // 今天正在放
+            }
+            PayDrawText(h.name, NSMakeRect(x, y, 70.0, 12.0), [self labelFont], rowColor, NO,
+                        NSTextAlignmentLeft);
+            NSString *range = [self rangeTextForHoliday:h];
+            CGFloat rw = PayTextWidth(range, rowFont);
+            PayDrawText(range, NSMakeRect(right - rw, y, rw, 12.0), rowFont, rowColor, NO,
+                        NSTextAlignmentRight);
+        }
+        CGFloat swapY = 116.0 + 12.0 * (CGFloat)_calendar.holidays.count + 4.0;
+        PayDrawText(@"调休上班", NSMakeRect(x, swapY, 60.0, 12.0), [self labelFont],
+                    [NSColor colorWithWhite:1.0 alpha:0.62], NO, NSTextAlignmentLeft);
+        PayDrawText([self swapLine], NSMakeRect(x + 60.0, swapY, right - x - 60.0, 12.0),
+                    [NSFont monospacedDigitSystemFontOfSize:8.5 weight:NSFontWeightMedium],
+                    ink, NO, NSTextAlignmentLeft);
+        PayDrawText([self calendarFooter], NSMakeRect(x, swapY + 14.0, right - x, 11.0),
+                    [self footFont], [NSColor colorWithWhite:1.0 alpha:0.62], NO,
+                    NSTextAlignmentLeft);
+    }
 }
 
 - (void)drawLine:(NSString *)label value:(NSString *)value y:(CGFloat)y color:(NSColor *)color {
@@ -253,6 +318,8 @@ static void PayDrawBar(NSRect r, double progress, BOOL frozen, CGFloat trackAlph
     switch (_snapshot.phase) {
         case DeskPayPhaseBreak:
             return PayAmber();
+        case DeskPayPhaseHoliday:
+            return DeskGold();
         case DeskPayPhaseWorking:
             return DeskCyan();
         case DeskPayPhaseAfterWork:
@@ -465,7 +532,8 @@ static void PayDrawBar(NSRect r, double progress, BOOL frozen, CGFloat trackAlph
                 PayMono(8.0, NSFontWeightMedium),
                 [DeskPaper() colorWithAlphaComponent:0.72], shadow, NSTextAlignmentRight);
     PayDrawBar(NSMakeRect(tx, kTileTop + 30.0, tr - tx, 3.0), _snapshot.todayProgress,
-               _snapshot.phase == DeskPayPhaseBreak, 0.70);
+               (_snapshot.phase == DeskPayPhaseBreak ||
+                (_snapshot.isHoliday && _snapshot.secondsOfDay >= 39600 && _snapshot.secondsOfDay < 41400)), 0.70);
     PayDrawText(_workedText, NSMakeRect(tx, kTileTop + 36.0, 120.0, 11.0),
                 PayMono(8.5, NSFontWeightMedium),
                 [DeskPaper() colorWithAlphaComponent:0.82], shadow, NSTextAlignmentLeft);

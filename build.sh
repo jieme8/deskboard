@@ -54,7 +54,7 @@ BASE=( -fobjc-arc -mmacosx-version-min=13.0 -isysroot "$SDK"
 build_tools() {
   mkdir -p "$BUILD_DIR/tools"
   clang "${BASE[@]}" -framework AppKit -framework IOKit -framework CoreImage -framework ImageIO -framework SystemConfiguration -framework CoreWLAN -framework QuartzCore \
-        -o "$BUILD_DIR/tools/verify" tools/verify.m model.m oilfeed.m palette.m panel_view.m places.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m procs.m monitor_view.m payclock.m
+        -o "$BUILD_DIR/tools/verify" tools/verify.m model.m oilfeed.m palette.m panel_view.m places.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m procs.m monitor_view.m payclock.m holiday_calendar.m model_config.m model_client.m
   clang "${BASE[@]}" -framework AppKit \
         -o "$BUILD_DIR/tools/dump_window" tools/dump_window.m places.m
   clang "${BASE[@]}" -framework AppKit \
@@ -92,11 +92,11 @@ build_tools() {
         -o "$BUILD_DIR/tools/preview_credits" tools/preview_credits.m credits.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m desk_art.m backdrop.m quad.m palette.m
   # 金钱计数器：规则对账 + 5 相位 × 4 外观离屏出图
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/verify_pay" tools/verify_pay.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m
+        -o "$BUILD_DIR/tools/verify_pay" tools/verify_pay.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m model_config.m model_client.m
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/preview_pay" tools/preview_pay.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m
+        -o "$BUILD_DIR/tools/preview_pay" tools/preview_pay.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m model_config.m model_client.m
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/probe_pay_insets" tools/probe_pay_insets.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m
+        -o "$BUILD_DIR/tools/probe_pay_insets" tools/probe_pay_insets.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m model_config.m model_client.m
   # 模型配置：预设/掩码/读写往返/0600/请求构造/响应解析断言（不联网）+ CLI 真实链路
   clang "${BASE[@]}" -framework Foundation \
         -o "$BUILD_DIR/tools/verify_models" tools/verify_models.m model_config.m model_client.m
@@ -168,7 +168,7 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 echo "→ 编译"
 clang "${BASE[@]}" \
       -framework AppKit -framework CoreGraphics -framework IOKit -framework CoreImage -framework ImageIO -framework SystemConfiguration -framework CoreWLAN -framework QuartzCore -framework Security \
-      -o "$APP/Contents/MacOS/$APP_NAME" main.m model.m oilfeed.m palette.m panel_view.m places.m hud.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m procs.m monitor_view.m credits.m credits_record.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m payclock.m pay_view.m model_config.m model_client.m
+      -o "$APP/Contents/MacOS/$APP_NAME" main.m model.m oilfeed.m palette.m panel_view.m places.m hud.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m procs.m monitor_view.m credits.m credits_record.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m payclock.m pay_view.m model_config.m model_client.m holiday_calendar.m
 
 echo "→ 生成 App 图标"
 build_tools

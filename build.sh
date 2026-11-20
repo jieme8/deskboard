@@ -54,9 +54,7 @@ BASE=( -fobjc-arc -mmacosx-version-min=13.0 -isysroot "$SDK"
 build_tools() {
   mkdir -p "$BUILD_DIR/tools"
   clang "${BASE[@]}" -framework AppKit -framework IOKit -framework CoreImage -framework ImageIO -framework SystemConfiguration -framework CoreWLAN -framework QuartzCore \
-        -o "$BUILD_DIR/tools/verify" tools/verify.m model.m oilfeed.m palette.m panel_view.m places.m sysmon.m hidtemp.m backdrop.m quad.m vault.m vault_art.m vault_view.m history.m procs.m monitor_view.m
-  clang "${BASE[@]}" -framework AppKit -framework CoreGraphics -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/verify_thumb" tools/verify_thumb.m vault.m vault_art.m vault_view.m backdrop.m quad.m
+        -o "$BUILD_DIR/tools/verify" tools/verify.m model.m oilfeed.m palette.m panel_view.m places.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m procs.m monitor_view.m payclock.m
   clang "${BASE[@]}" -framework AppKit \
         -o "$BUILD_DIR/tools/dump_window" tools/dump_window.m places.m
   clang "${BASE[@]}" -framework AppKit \
@@ -65,11 +63,6 @@ build_tools() {
         -o "$BUILD_DIR/tools/probe_sensors" tools/probe_sensors.m smc.m
   clang "${BASE[@]}" -framework IOKit \
         -o "$BUILD_DIR/tools/probe_temp" tools/probe_temp.m
-  # 滚动方向的事实基准：同一个事件喂给原生 NSScrollView 和弹药库组件，比方向
-  clang "${BASE[@]}" -framework AppKit -framework CoreGraphics -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/probe_scroll" tools/probe_scroll.m vault.m vault_art.m vault_view.m backdrop.m quad.m
-  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework SystemConfiguration -framework CoreWLAN -framework IOKit \
-        -o "$BUILD_DIR/tools/preview_vault" tools/preview_vault.m vault.m vault_art.m vault_view.m backdrop.m quad.m
   # 点不动到底是"事件没送到视图"还是"被人盖住了"：先查遮挡
   clang "${BASE[@]}" -framework CoreGraphics -framework Foundation \
         -o "$BUILD_DIR/tools/probe_occlusion" tools/probe_occlusion.m places.m
@@ -78,29 +71,44 @@ build_tools() {
         -o "$BUILD_DIR/tools/probe_clickcatcher" tools/probe_clickcatcher.m
   # 桌面层窗口的鼠标事件到底送不送到视图：postEvent 走本进程队列，不需要辅助功能权限
   clang "${BASE[@]}" -framework AppKit -framework CoreGraphics -framework CoreImage -framework ImageIO -framework QuartzCore -framework IOKit \
-        -o "$BUILD_DIR/tools/probe_drag" tools/probe_drag.m history.m procs.m palette.m monitor_view.m vault.m vault_art.m vault_view.m backdrop.m quad.m
+        -o "$BUILD_DIR/tools/probe_drag" tools/probe_drag.m history.m procs.m palette.m monitor_view.m desk_art.m backdrop.m quad.m
   # 签到的「点授权没反应」：事件到底进没进视图、药丸和格子各自走哪个回调
-  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/probe_credits_click" tools/probe_credits_click.m credits.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m vault_art.m vault.m backdrop.m quad.m palette.m
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework Security \
+        -o "$BUILD_DIR/tools/probe_credits_click" tools/probe_credits_click.m credits.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m desk_art.m backdrop.m quad.m palette.m
   # 活动监视器离屏出图 + 采集层冒烟测试：CLI 看不见桌面，这两件是唯一的肉眼替身
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework IOKit \
-        -o "$BUILD_DIR/tools/preview_monitor" tools/preview_monitor.m history.m procs.m palette.m monitor_view.m vault.m vault_art.m vault_view.m backdrop.m quad.m
+        -o "$BUILD_DIR/tools/preview_monitor" tools/preview_monitor.m history.m procs.m palette.m monitor_view.m desk_art.m backdrop.m quad.m
   # 字缘暗不暗，不能靠肉眼猜：同一个字符串走三条真实上屏路径，各开一个窗口逐张量像素
   clang "${BASE[@]}" -framework AppKit -framework CoreGraphics \
         -o "$BUILD_DIR/tools/probe_smooth" tools/probe_smooth.m
   clang "${BASE[@]}" -framework Foundation \
         -o "$BUILD_DIR/tools/try_procs" tools/try_procs.m history.m procs.m
-  # 签到：CLI 只链 Foundation；预览/断言要 AppKit 和底图那套
-  clang "${BASE[@]}" -framework Foundation \
+  # 签到：CLI 链 Foundation + AppKit（Trae 续期要 NSRunningApplication 判断 IDE 是否在运行）
+  clang "${BASE[@]}" -framework Foundation -framework AppKit -framework Security \
         -o "$BUILD_DIR/tools/try_credits" tools/try_credits.m credits.m trae_credits.m qoder_credits.m workbuddy_credits.m
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework Security \
+        -o "$BUILD_DIR/tools/verify_credits" tools/verify_credits.m credits.m credits_record.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m desk_art.m backdrop.m quad.m palette.m
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework Security \
+        -o "$BUILD_DIR/tools/preview_credits" tools/preview_credits.m credits.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m desk_art.m backdrop.m quad.m palette.m
+  # 金钱计数器：规则对账 + 5 相位 × 4 外观离屏出图
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/verify_credits" tools/verify_credits.m credits.m credits_record.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m vault_art.m vault.m backdrop.m quad.m palette.m
+        -o "$BUILD_DIR/tools/verify_pay" tools/verify_pay.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/preview_credits" tools/preview_credits.m credits.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m vault_art.m vault.m backdrop.m quad.m palette.m
+        -o "$BUILD_DIR/tools/preview_pay" tools/preview_pay.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
+        -o "$BUILD_DIR/tools/probe_pay_insets" tools/probe_pay_insets.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m
+  # 模型配置：预设/掩码/读写往返/0600/请求构造/响应解析断言（不联网）+ CLI 真实链路
+  clang "${BASE[@]}" -framework Foundation \
+        -o "$BUILD_DIR/tools/verify_models" tools/verify_models.m model_config.m model_client.m
+  clang "${BASE[@]}" -framework Foundation \
+        -o "$BUILD_DIR/tools/try_models" tools/try_models.m model_config.m model_client.m
+  # 节假日日历：内置表/硬校验/查询口径断言（不联网）
+  clang "${BASE[@]}" -framework Foundation \
+        -o "$BUILD_DIR/tools/verify_holidays" tools/verify_holidays.m holiday_calendar.m model_config.m model_client.m
   clang "${BASE[@]}" -framework AppKit \
         -o "$BUILD_DIR/tools/mkicon" tools/mkicon.m
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework IOKit -framework SystemConfiguration -framework CoreWLAN -framework QuartzCore \
-        -o "$BUILD_DIR/tools/preview" tools/preview.m model.m palette.m panel_view.m sysmon.m hidtemp.m backdrop.m quad.m vault.m vault_art.m vault_view.m
+        -o "$BUILD_DIR/tools/preview" tools/preview.m model.m palette.m panel_view.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m
 }
 
 # 图标母版由代码画（tools/mkicon.m），这里只负责铺 iconset 的 10 个尺寸并打成 .icns。
@@ -123,20 +131,27 @@ case "${1:-}" in
   --tools)
     echo "→ 编译校验工具"
     build_tools
-    echo "→ 产物：build/tools/{verify,dump_window,palette,preview,preview_vault,preview_credits,try_credits,probe_sensors}"
+    echo "→ 产物：build/tools/{verify,dump_window,palette,preview,preview_credits,try_credits,probe_sensors}"
     exit 0
     ;;
   --check)
     echo "→ 严格编译检查（-Wall -Werror，警告即失败）"
-    clang -fsyntax-only "${BASE[@]}" main.m model.m oilfeed.m palette.m panel_view.m places.m hud.m sysmon.m hidtemp.m backdrop.m quad.m vault.m vault_art.m vault_view.m history.m procs.m monitor_view.m credits.m credits_record.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m
+    clang -fsyntax-only "${BASE[@]}" main.m model.m oilfeed.m palette.m panel_view.m places.m hud.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m procs.m monitor_view.m credits.m credits_record.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m payclock.m pay_view.m model_config.m model_client.m
     echo "→ 编译校验工具"
     build_tools
     echo "→ 模型与布局断言"
     "$BUILD_DIR/tools/verify" "$(pwd -P)"
     echo "→ 签到断言"
     "$BUILD_DIR/tools/verify_credits" "$(pwd -P)"
-    echo "→ 缩略图断言"
-    "$BUILD_DIR/tools/verify_thumb"
+    echo "→ 金钱计数器断言"
+    "$BUILD_DIR/tools/verify_pay" "$(pwd -P)"
+    echo "→ 金钱计数器四边留白实测（五相位 × 四外观）"
+    "$BUILD_DIR/tools/probe_pay_insets" >/dev/null
+    echo "  20 组留白与压线检查通过"
+    echo "→ 模型配置断言"
+    "$BUILD_DIR/tools/verify_models" "$(pwd -P)"
+    echo "→ 节假日日历断言"
+    "$BUILD_DIR/tools/verify_holidays"
     exit 0
     ;;
 esac
@@ -146,10 +161,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
+
 echo "→ 编译"
 clang "${BASE[@]}" \
-      -framework AppKit -framework CoreGraphics -framework IOKit -framework CoreImage -framework ImageIO -framework SystemConfiguration -framework CoreWLAN -framework QuartzCore \
-      -o "$APP/Contents/MacOS/$APP_NAME" main.m model.m oilfeed.m palette.m panel_view.m places.m hud.m sysmon.m hidtemp.m backdrop.m quad.m vault.m vault_art.m vault_view.m history.m procs.m monitor_view.m credits.m credits_record.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m
+      -framework AppKit -framework CoreGraphics -framework IOKit -framework CoreImage -framework ImageIO -framework SystemConfiguration -framework CoreWLAN -framework QuartzCore -framework Security \
+      -o "$APP/Contents/MacOS/$APP_NAME" main.m model.m oilfeed.m palette.m panel_view.m places.m hud.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m procs.m monitor_view.m credits.m credits_record.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m payclock.m pay_view.m model_config.m model_client.m
 
 echo "→ 生成 App 图标"
 build_tools

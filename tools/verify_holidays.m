@@ -56,30 +56,51 @@ int main(void) {
             }
         }
 
-        // —— 硬校验负向对照：每一条坏数据都必须被拒绝 ——
+        // —— 硬校验负向对照：每一条坏数据都必须被拒绝，且必须命中目标规则（断言 error 文案）——
+        // 注意：调休数量规则（2–10）先于星期/重叠规则执行，坏数据的调休数量必须合法（≥2），
+        // 否则会死在数量规则上，目标规则零覆盖。每条调用前 e 置 nil，防上一条 error 残留假绿。
         NSError *e = nil;
         DeskHolidayCalendar *badWed = [[DeskHolidayCalendar alloc] initWithYear:2026
-            holidays:c26.holidays swapWorkdayKeys:@[@20261014] source:@"model" syncedAt:nil]; // 10/14 周三
+            holidays:c26.holidays swapWorkdayKeys:@[@20261010, @20261014] source:@"model" syncedAt:nil]; // 10/14 周三
         Check(!DeskHolidayCalendarValid(badWed, &e), @"周三调休必须拒绝");
+        Check([e.localizedDescription containsString:@"调休班落在工作日"],
+              @"周三调休命中星期规则（实际：%@）", e.localizedDescription);
         NSMutableArray *noGuoqing = [c26.holidays mutableCopy];
         [noGuoqing removeLastObject];
         DeskHolidayCalendar *badAnchor = [[DeskHolidayCalendar alloc] initWithYear:2026
             holidays:noGuoqing swapWorkdayKeys:c26.swapWorkdayKeys source:@"model" syncedAt:nil];
-        Check(!DeskHolidayCalendarValid(badAnchor, NULL), @"缺国庆锚点必须拒绝");
+        e = nil;
+        Check(!DeskHolidayCalendarValid(badAnchor, &e), @"缺国庆锚点必须拒绝");
+        Check([e.localizedDescription containsString:@"缺国庆锚点"],
+              @"缺国庆命中锚点规则（实际：%@）", e.localizedDescription);
         NSMutableArray *noSpring = [c26.holidays mutableCopy];
         [noSpring removeObjectAtIndex:1];
         DeskHolidayCalendar *badSpring = [[DeskHolidayCalendar alloc] initWithYear:2026
             holidays:noSpring swapWorkdayKeys:c26.swapWorkdayKeys source:@"model" syncedAt:nil];
-        Check(!DeskHolidayCalendarValid(badSpring, NULL), @"缺春节块必须拒绝");
+        e = nil;
+        Check(!DeskHolidayCalendarValid(badSpring, &e), @"缺春节块必须拒绝");
+        Check([e.localizedDescription containsString:@"缺春节块"],
+              @"缺春节命中春节块规则（实际：%@）", e.localizedDescription);
+        // 重叠坏点必须是「周末且在假日内」：星期规则先于重叠规则，20261001 是周四会先死在星期规则。
+        // 20261003 周六且在国庆块 10/1–7 内 → 真正命中重叠规则。
         DeskHolidayCalendar *badOverlap = [[DeskHolidayCalendar alloc] initWithYear:2026
-            holidays:c26.holidays swapWorkdayKeys:@[@20261001] source:@"model" syncedAt:nil];
-        Check(!DeskHolidayCalendarValid(badOverlap, NULL), @"假日与调休重叠必须拒绝");
+            holidays:c26.holidays swapWorkdayKeys:@[@20261003, @20261010] source:@"model" syncedAt:nil];
+        e = nil;
+        Check(!DeskHolidayCalendarValid(badOverlap, &e), @"假日与调休重叠必须拒绝");
+        Check([e.localizedDescription containsString:@"调休班与假日重叠"],
+              @"重叠坏数据命中重叠规则（实际：%@）", e.localizedDescription);
         DeskHolidayCalendar *badYear = [[DeskHolidayCalendar alloc] initWithYear:2025
             holidays:c26.holidays swapWorkdayKeys:c26.swapWorkdayKeys source:@"model" syncedAt:nil];
-        Check(!DeskHolidayCalendarValid(badYear, NULL), @"年份不符必须拒绝");
+        e = nil;
+        Check(!DeskHolidayCalendarValid(badYear, &e), @"年份不符必须拒绝");
+        Check([e.localizedDescription containsString:@"假日跨年"],
+              @"年份不符命中跨年规则（实际：%@）", e.localizedDescription);
         DeskHolidayCalendar *badFew = [[DeskHolidayCalendar alloc] initWithYear:2026
             holidays:@[c26.holidays[0]] swapWorkdayKeys:c26.swapWorkdayKeys source:@"model" syncedAt:nil];
-        Check(!DeskHolidayCalendarValid(badFew, NULL), @"块数/天数不足必须拒绝");
+        e = nil;
+        Check(!DeskHolidayCalendarValid(badFew, &e), @"块数/天数不足必须拒绝");
+        Check([e.localizedDescription containsString:@"假日块数不在"],
+              @"块数不足命中块数规则（实际：%@）", e.localizedDescription);
 
         printf("verify_holidays: %d 通过, %d 失败\n", gPass, gFail);
         return gFail == 0 ? 0 : 1;

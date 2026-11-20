@@ -204,7 +204,7 @@ int main(void) {
               [fallback.source isEqualToString:@"builtin"], @"毒缓存下 active 回退内置（33 天 6 调休）");
         [[NSFileManager defaultManager] removeItemAtPath:tmp error:NULL];
 
-        // —— Sync 编排：无 Key 立即失败回调，active 回退内置，不联网 ——
+        // —— Sync 编排：有内置表年份不调模型（route nil 也成功）；无内置表年份无 Key 才 NotConfigured ——
         DeskHolidaySync *sync = [[DeskHolidaySync alloc] initWithCacheDir:tmp];
         Check([sync activeCalendarForYear:2026].totalHolidayDays == 33, @"无缓存时 active=内置");
         Check([sync activeCalendarForYear:2028] == nil, @"无内置无缓存年份 active=nil");
@@ -213,8 +213,13 @@ int main(void) {
             done = YES; gotErr = err; gotCal = active;
         };
         [sync syncYear:2026 route:nil];
-        Check(done && gotErr.code == DeskModelClientErrorNotConfigured, @"无 Key 应 NotConfigured 回调");
-        Check(gotCal.totalHolidayDays == 33 && !sync.isSyncing, @"失败后 active 仍是内置");
+        Check(done && gotErr == nil && gotCal.totalHolidayDays == 33 &&
+              [gotCal.source isEqualToString:@"builtin"], @"有内置表年份不调模型：route nil 也直接采用内置");
+        Check(!sync.isSyncing && sync.lastError == nil, @"内置采用后无错误留档");
+        done = NO; gotErr = nil; gotCal = nil;
+        [sync syncYear:2028 route:nil];
+        Check(done && gotErr.code == DeskModelClientErrorNotConfigured, @"无内置表年份无 Key 应 NotConfigured");
+        Check(gotCal == nil && !sync.isSyncing, @"无内置无 Key 时 active=nil");
         Check(sync.lastError != nil, @"lastError 留档");
 
         printf("verify_holidays: %d 通过, %d 失败\n", gPass, gFail);

@@ -106,6 +106,33 @@ int main(int argc, const char *argv[]) {
             printf("  写了 %s\n", p.UTF8String);
         }
 
+        // 总量临界条四态：正常 / 过高 / 很高 / 未知（哨兵），实底卡出图供肉眼验收
+        {
+            struct { const char *name; double cpu, memGiB, energy, recv, send; } states[4] = {
+                { "8-total-normal", 30, 12.0, 8.0, 1.5e6, 0.5e6 },
+                { "9-total-high",   76, 19.0, 20.0, 6.5e6, 1.5e6 },
+                { "10-total-crit",  95, 22.0, 27.0, 10.0e6, 1.5e6 },
+                { "11-total-unknown", -1, -1, -1, -1, -1 },
+            };
+            for (int i = 0; i < 4; i++) {
+                DeskMonitorView *v = [[DeskMonitorView alloc] initWithRows:rows];
+                v.compact = compact;
+                v.style = DeskStylePlate;
+                v.showTotals = YES;
+                [v setStandInScreenRect:StandIn(card)];
+                v.totalCPU = states[i].cpu;
+                v.totalMemUsed = states[i].memGiB < 0 ? 0 : states[i].memGiB * 1073741824.0;
+                v.totalMemPhys = states[i].memGiB < 0 ? 0 : 24.0 * 1073741824.0;
+                v.totalEnergy = states[i].energy;
+                v.totalNetRecv = states[i].recv; v.totalNetSend = states[i].send;
+                [v updateRows:rows];
+                for (int k = 0; k < 60; k++) [v tick:1.0 / 60.0];
+                NSString *file = [NSString stringWithFormat:@"%s%s.png", states[i].name, compact ? "-compact" : ""];
+                WritePNG(Render(v, scale, StandIn(card)), [out stringByAppendingPathComponent:file]);
+                printf("  写了 %s\n", file.UTF8String);
+            }
+        }
+
         // 空数据：只有一拍基线时该长什么样（榜不能空成白块）
         DeskMonitorView *empty = [[DeskMonitorView alloc] initWithRows:@[]];
         empty.compact = compact;

@@ -43,4 +43,27 @@ DeskHolidayCalendar *_Nullable DeskHolidayBuiltinCalendar(NSInteger year);
 // 块 5–9 个、每块 1–10 天且同年、块间不重叠。
 BOOL DeskHolidayCalendarValid(DeskHolidayCalendar *cal, NSError *_Nullable *_Nullable err);
 
+// —— 模型通道（纯函数）——
+NSArray<NSDictionary *> *DeskHolidayMessages(NSInteger year);
+DeskHolidayCalendar *_Nullable DeskHolidayParseModelText(NSString *text, NSInteger year,
+                                                         NSError *_Nullable *_Nullable err);
+
+// —— 缓存（holidays-<year>.json，原子写；读取再过一次硬校验）——
+NSString *DeskHolidayCachePath(NSString *dir, NSInteger year);
+BOOL DeskHolidaySaveCache(DeskHolidayCalendar *cal, NSString *dir, NSError *_Nullable *_Nullable err);
+DeskHolidayCalendar *_Nullable DeskHolidayLoadCache(NSInteger year, NSString *dir);
+
+// —— 同步编排：active = 内存 → 缓存 → 内置 → nil；sync 成功覆盖缓存，失败保留 active ——
+@interface DeskHolidaySync : NSObject
+- (instancetype)initWithCacheDir:(NSString *)dir NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+@property (nonatomic, copy, nullable) void (^onLog)(NSString *message);
+@property (nonatomic, copy, nullable) void (^onSyncDone)(DeskHolidayCalendar *_Nullable active,
+                                                         NSError *_Nullable err);
+@property (nonatomic, readonly, getter=isSyncing) BOOL syncing;
+@property (nonatomic, readonly, strong, nullable) NSError *lastError;
+- (nullable DeskHolidayCalendar *)activeCalendarForYear:(NSInteger)year;
+- (void)syncYear:(NSInteger)year route:(nullable DeskModelRoute *)route;
+@end
+
 NS_ASSUME_NONNULL_END

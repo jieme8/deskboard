@@ -366,11 +366,14 @@ DeskHolidayCalendar *DeskHolidayLoadCache(NSInteger year, NSString *dir) {
 - (NSError *)lastError { return _lastError; }
 
 - (DeskHolidayCalendar *)activeCalendarForYear:(NSInteger)year {
+    // 有官方内置表的年份以 builtin 为权威（忽略模型缓存，避免毒缓存/过期模型答案盖过官方表）
+    DeskHolidayCalendar *builtin = DeskHolidayBuiltinCalendar(year);
+    if (builtin) return builtin;
     DeskHolidayCalendar *cal = _memory[@(year)];
     if (cal) return cal;
     cal = DeskHolidayLoadCache(year, _dir);
     if (cal) { _memory[@(year)] = cal; return cal; }
-    return DeskHolidayBuiltinCalendar(year);
+    return nil;
 }
 
 - (void)finishYear:(NSInteger)year calendar:(DeskHolidayCalendar *)cal error:(NSError *)err {
@@ -393,6 +396,16 @@ DeskHolidayCalendar *DeskHolidayLoadCache(NSInteger year, NSString *dir) {
     }
     _syncing = YES;
     _lastError = nil;
+    // 有内置官方核对表的年份（2026/2027）以 builtin 为权威：直接采用，不调模型。
+    // 思考型模型背固定官方表又慢（30s 超时）又费 token（空正文）又易漏日期，对已有官方表的年份纯属冗余失败源。
+    // 模型同步只服务无内置表的年份（2028+）。
+    DeskHolidayCalendar *builtin = DeskHolidayBuiltinCalendar(year);
+    if (builtin) {
+        _memory[@(year)] = builtin;
+        if (self.onLog) self.onLog([NSString stringWithFormat:@"%ld 有内置官方表，直接采用（不调模型）", (long)year]);
+        [self finishYear:year calendar:builtin error:nil];
+        return;
+    }
     if (!route) {
         NSError *e = [NSError errorWithDomain:DeskModelClientErrorDomain()
                                          code:DeskModelClientErrorNotConfigured
@@ -403,7 +416,9 @@ DeskHolidayCalendar *DeskHolidayLoadCache(NSInteger year, NSString *dir) {
     if (self.onLog) self.onLog([NSString stringWithFormat:@"%ld 开始同步（%@ · %@）",
                                 (long)year, route.providerName, route.model]);
     __weak typeof(self) weakSelf = self;
-    [DeskModelClient chatWithRoute:route messages:DeskHolidayMessages(year) maxTokens:2048
+    // 思考型模型（如 MiniMax-M3.1-Flash）会把大量 token 花在推理上，2048 常返回空正文
+    // （finish_reason=length → 「响应缺少 message.content」）。留足推理+JSON 输出头量。
+    [DeskModelClient chatWithRoute:route messages:DeskHolidayMessages(year) maxTokens:8192
                          completion:^(NSString *text, NSError *err) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;

@@ -928,6 +928,35 @@
       "per_second": 0.020588699494949497,
       "paused": false,
       "phase": 2
+    },
+    {
+      "now": "2028-02-29 10:00:00",
+      "calendar": "none",
+      "total_workdays": 21,
+      "workdays_done": 20,
+      "workday_index": 21,
+      "is_workday": true,
+      "is_holiday": false,
+      "is_swap_workday": false,
+      "holiday_index": -1,
+      "total_paid_days": 21,
+      "paid_days_done": 20,
+      "holidays_done": 0,
+      "year_total_workdays": 260,
+      "year_workdays_done": 41,
+      "year_workday_index": 42,
+      "daily_pay": 621.1904761904761,
+      "hourly_pay": 77.64880952380952,
+      "elapsed_seconds": 5400.0,
+      "remaining_seconds": 23400.0,
+      "today_earned": 116.47321428571428,
+      "total_earned": 12540.282738095237,
+      "year_earned": 25585.282738095237,
+      "today_progress": 0.1875,
+      "month_progress": 0.9613095238095237,
+      "per_second": 0.021569113756613755,
+      "paused": false,
+      "phase": 2
     }
   ]
 }

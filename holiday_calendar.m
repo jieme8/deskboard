@@ -1,4 +1,5 @@
 #import "holiday_calendar.h"
+#import "model_client.h"
 
 NSInteger DeskDayKey(NSInteger y, NSInteger m, NSInteger d) { return y * 10000 + m * 100 + d; }
 
@@ -36,8 +37,7 @@ static NSString *StringOfKey(NSInteger key) {
 }
 
 // 严格 yyyy-MM-dd：非零填充、真实日期（2/30 拒绝）
-// Task 2 的模型输出解析才会调用它，先标 unused 免得 -Werror 拦下本任务的编译
-static BOOL __attribute__((unused)) KeyOfString(NSString *s, NSInteger *out) {
+static BOOL KeyOfString(NSString *s, NSInteger *out) {
     if (![s isKindOfClass:[NSString class]] || s.length != 10) return NO;
     NSDateFormatter *df = [NSDateFormatter new];
     df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
@@ -188,3 +188,185 @@ BOOL DeskHolidayCalendarValid(DeskHolidayCalendar *cal, NSError **err) {
     return YES;
 #undef FAIL
 }
+
+#pragma mark - 模型通道
+
+NSArray<NSDictionary *> *DeskHolidayMessages(NSInteger year) {
+    NSString *sys = @"你是节假日数据接口。只输出一个 JSON 对象，不要输出解释、前后缀或 Markdown 代码围栏。";
+    NSString *user = [NSString stringWithFormat:
+        @"按国务院办公厅公布的《关于%ld年部分节假日安排的通知》，输出%ld年全年法定节假日放假区间与调休上班日。"
+        @"JSON 格式（示例仅示意格式）：{\"year\":%ld,\"holidays\":[{\"name\":\"元旦\",\"start\":\"%ld-01-01\",\"end\":\"%ld-01-03\"}],"
+        @"\"workdays\":[\"%ld-01-04\"]}。"
+        @"holidays 必须覆盖元旦、春节、清明节、劳动节、端午节、中秋节、国庆节；"
+        @"workdays 只列调休上班的周六/周日日期；日期一律 YYYY-MM-DD；没有调休的假日不要编造上班日。",
+        (long)year, (long)year, (long)year, (long)year, (long)year, (long)year];
+    return @[ @{@"role": @"system", @"content": sys}, @{@"role": @"user", @"content": user} ];
+}
+
+// 模型正文与缓存文件共用：schema 严格解析 + 硬校验
+static DeskHolidayCalendar *BuildFromDict(NSDictionary *d, NSInteger year, NSString *source,
+                                          NSDate *syncedAt, NSError **err) {
+#define FAIL(msg) do { if (err) *err = HolidayErr(msg); return nil; } while (0)
+    if (![d isKindOfClass:[NSDictionary class]]) FAIL(@"不是 JSON 对象");
+    if ([d[@"year"] integerValue] != year) FAIL(@"年份不符");
+    NSArray *hs = d[@"holidays"];
+    NSArray *ws = d[@"workdays"];
+    if (![hs isKindOfClass:[NSArray class]] || ![ws isKindOfClass:[NSArray class]]) FAIL(@"缺 holidays/workdays 数组");
+    NSMutableArray<DeskHoliday *> *blocks = [NSMutableArray array];
+    for (id h in hs) {
+        if (![h isKindOfClass:[NSDictionary class]]) FAIL(@"假日块不是对象");
+        NSString *name = h[@"name"];
+        if (![name isKindOfClass:[NSString class]] || name.length == 0) FAIL(@"假日缺名字");
+        NSInteger a = 0, b = 0;
+        if (!KeyOfString(h[@"start"], &a) || !KeyOfString(h[@"end"], &b)) FAIL(@"假日日期非法");
+        if (a / 10000 != year || b / 10000 != year || a > b) FAIL(@"假日区间非法");
+        [blocks addObject:[[DeskHoliday alloc] initWithName:name startKey:a endKey:b]];
+    }
+    NSMutableArray<NSNumber *> *swaps = [NSMutableArray array];
+    for (id w in ws) {
+        NSInteger key = 0;
+        if (!KeyOfString(w, &key)) FAIL(@"调休日期非法");
+        [swaps addObject:@(key)];
+    }
+    DeskHolidayCalendar *cal = [[DeskHolidayCalendar alloc] initWithYear:year
+        holidays:blocks swapWorkdayKeys:swaps source:source syncedAt:syncedAt];
+    if (!DeskHolidayCalendarValid(cal, err)) return nil;
+    return cal;
+#undef FAIL
+}
+
+DeskHolidayCalendar *DeskHolidayParseModelText(NSString *text, NSInteger year, NSError **err) {
+    if (![text isKindOfClass:[NSString class]] || text.length == 0) {
+        if (err) *err = HolidayErr(@"模型返回空正文");
+        return nil;
+    }
+    NSRange first = [text rangeOfString:@"{"];
+    NSRange last = [text rangeOfString:@"}" options:NSBackwardsSearch];
+    if (first.location == NSNotFound || last.location == NSNotFound || last.location <= first.location) {
+        if (err) *err = HolidayErr(@"正文里没有 JSON 对象");
+        return nil;
+    }
+    NSString *json = [text substringWithRange:NSMakeRange(first.location, last.location - first.location + 1)];
+    NSError *jerr = nil;
+    id obj = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                             options:0 error:&jerr];
+    if (!obj) {
+        if (err) *err = HolidayErr(@"JSON 解析失败");
+        return nil;
+    }
+    return BuildFromDict(obj, year, @"model", [NSDate date], err);
+}
+
+#pragma mark - 缓存
+
+NSString *DeskHolidayCachePath(NSString *dir, NSInteger year) {
+    return [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"holidays-%ld.json", (long)year]];
+}
+
+BOOL DeskHolidaySaveCache(DeskHolidayCalendar *cal, NSString *dir, NSError **err) {
+    NSMutableArray *hs = [NSMutableArray array];
+    for (DeskHoliday *h in cal.holidays) {
+        [hs addObject:@{@"name": h.name, @"start": StringOfKey(h.startKey), @"end": StringOfKey(h.endKey)}];
+    }
+    NSMutableArray *ws = [NSMutableArray array];
+    for (NSNumber *k in cal.swapWorkdayKeys) [ws addObject:StringOfKey(k.integerValue)];
+    NSMutableDictionary *d = [@{@"year": @(cal.year), @"source": cal.source,
+                                @"holidays": hs, @"workdays": ws} mutableCopy];
+    if (cal.syncedAt) d[@"syncedAt"] = [[NSISO8601DateFormatter new] stringFromDate:cal.syncedAt];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:d options:NSJSONWritingPrettyPrinted error:err];
+    if (!data) return NO;
+    if (![[NSFileManager defaultManager] createDirectoryAtPath:dir
+                                   withIntermediateDirectories:YES attributes:nil error:err]) return NO;
+    return [data writeToFile:DeskHolidayCachePath(dir, cal.year) options:NSDataWritingAtomic error:err];
+}
+
+DeskHolidayCalendar *DeskHolidayLoadCache(NSInteger year, NSString *dir) {
+    NSData *data = [NSData dataWithContentsOfFile:DeskHolidayCachePath(dir, year)];
+    if (!data) return nil;
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![obj isKindOfClass:[NSDictionary class]]) return nil;
+    NSString *source = [obj[@"source"] isKindOfClass:[NSString class]] ? obj[@"source"] : @"model";
+    NSDate *at = nil;
+    if ([obj[@"syncedAt"] isKindOfClass:[NSString class]]) {
+        at = [[NSISO8601DateFormatter new] dateFromString:obj[@"syncedAt"]];
+    }
+    return BuildFromDict(obj, year, source, at, NULL);
+}
+
+#pragma mark - 同步编排
+
+@implementation DeskHolidaySync {
+    NSString *_dir;
+    NSMutableDictionary<NSNumber *, DeskHolidayCalendar *> *_memory;
+    BOOL _syncing;
+    NSError *_lastError;
+}
+- (instancetype)initWithCacheDir:(NSString *)dir {
+    if ((self = [super init])) {
+        _dir = [dir copy];
+        _memory = [NSMutableDictionary dictionary];
+    }
+    return self;
+}
+- (BOOL)isSyncing { return _syncing; }
+- (NSError *)lastError { return _lastError; }
+
+- (DeskHolidayCalendar *)activeCalendarForYear:(NSInteger)year {
+    DeskHolidayCalendar *cal = _memory[@(year)];
+    if (cal) return cal;
+    cal = DeskHolidayLoadCache(year, _dir);
+    if (cal) { _memory[@(year)] = cal; return cal; }
+    return DeskHolidayBuiltinCalendar(year);
+}
+
+- (void)finishYear:(NSInteger)year calendar:(DeskHolidayCalendar *)cal error:(NSError *)err {
+    _syncing = NO;
+    _lastError = err;
+    if (self.onLog) {
+        if (err) self.onLog([NSString stringWithFormat:@"%ld 同步失败：%@（沿用 %@）",
+                             (long)year, err.localizedDescription, cal.source ?: @"纯周末口径"]);
+        else self.onLog([NSString stringWithFormat:@"%ld 同步成功：%lu 块假日 %ld 天假 %lu 个调休班",
+                         (long)year, (unsigned long)cal.holidays.count,
+                         (long)cal.totalHolidayDays, (unsigned long)cal.swapWorkdayKeys.count]);
+    }
+    if (self.onSyncDone) self.onSyncDone(cal, err);
+}
+
+- (void)syncYear:(NSInteger)year route:(DeskModelRoute *)route {
+    if (_syncing) {
+        if (self.onLog) self.onLog(@"同步进行中，忽略重复请求");
+        return;
+    }
+    _syncing = YES;
+    _lastError = nil;
+    if (!route) {
+        NSError *e = [NSError errorWithDomain:DeskModelClientErrorDomain()
+                                         code:DeskModelClientErrorNotConfigured
+                                     userInfo:@{NSLocalizedDescriptionKey: @"默认模型未配置 API Key"}];
+        [self finishYear:year calendar:[self activeCalendarForYear:year] error:e];
+        return;
+    }
+    if (self.onLog) self.onLog([NSString stringWithFormat:@"%ld 开始同步（%@ · %@）",
+                                (long)year, route.providerName, route.model]);
+    __weak typeof(self) weakSelf = self;
+    [DeskModelClient chatWithRoute:route messages:DeskHolidayMessages(year) maxTokens:2048
+                         completion:^(NSString *text, NSError *err) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        NSError *parseErr = nil;
+        DeskHolidayCalendar *cal = err ? nil : DeskHolidayParseModelText(text, year, &parseErr);
+        if (cal) {
+            NSError *saveErr = nil;
+            if (!DeskHolidaySaveCache(cal, strongSelf->_dir, &saveErr) && strongSelf.onLog) {
+                strongSelf.onLog([NSString stringWithFormat:@"缓存写入失败（仍采纳内存）：%@",
+                                  saveErr.localizedDescription]);
+            }
+            strongSelf->_memory[@(year)] = cal;
+            [strongSelf finishYear:year calendar:cal error:nil];
+        } else {
+            [strongSelf finishYear:year calendar:[strongSelf activeCalendarForYear:year]
+                             error:err ?: parseErr];
+        }
+    }];
+}
+@end

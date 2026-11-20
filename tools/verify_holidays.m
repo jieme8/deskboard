@@ -1,6 +1,9 @@
 // 节假日日历断言：内置表对账官方通知、硬校验负向对照、查询口径。不联网。
+// Task 2 追加：模型 prompt/解析、缓存往返/坏文件、Sync 无 Key 编排（均不联网）。
+#include <unistd.h>
 #import <Foundation/Foundation.h>
 #import "holiday_calendar.h"
+#import "model_client.h"
 
 static int gFail = 0, gPass = 0;
 static void Check(BOOL ok, NSString *fmt, ...) {
@@ -101,6 +104,63 @@ int main(void) {
         Check(!DeskHolidayCalendarValid(badFew, &e), @"块数/天数不足必须拒绝");
         Check([e.localizedDescription containsString:@"假日块数不在"],
               @"块数不足命中块数规则（实际：%@）", e.localizedDescription);
+
+        // —— 模型解析：围栏/前后缀容忍，严格 schema ——
+        NSString *good = @"```json\n{\"year\":2026,\"holidays\":["
+            @"{\"name\":\"元旦\",\"start\":\"2026-01-01\",\"end\":\"2026-01-03\"},"
+            @"{\"name\":\"春节\",\"start\":\"2026-02-15\",\"end\":\"2026-02-23\"},"
+            @"{\"name\":\"清明节\",\"start\":\"2026-04-04\",\"end\":\"2026-04-06\"},"
+            @"{\"name\":\"劳动节\",\"start\":\"2026-05-01\",\"end\":\"2026-05-05\"},"
+            @"{\"name\":\"端午节\",\"start\":\"2026-06-19\",\"end\":\"2026-06-21\"},"
+            @"{\"name\":\"中秋节\",\"start\":\"2026-09-25\",\"end\":\"2026-09-27\"},"
+            @"{\"name\":\"国庆节\",\"start\":\"2026-10-01\",\"end\":\"2026-10-07\"}],"
+            @"\"workdays\":[\"2026-01-04\",\"2026-02-14\",\"2026-02-28\",\"2026-05-09\",\"2026-09-20\",\"2026-10-10\"]}\n```";
+        DeskHolidayCalendar *parsed = DeskHolidayParseModelText(good, 2026, &e);
+        Check(parsed != nil && parsed.holidays.count == 7 && parsed.totalHolidayDays == 33,
+              @"带围栏的合法 JSON 应解析成功");
+        Check([parsed.source isEqualToString:@"model"] && parsed.syncedAt != nil, @"解析来源=model");
+        Check(DeskHolidayParseModelText(good, 2027, NULL) == nil, @"年份不符应拒绝");
+        Check(DeskHolidayParseModelText(@"抱歉，我不知道。", 2026, NULL) == nil, @"无 JSON 应拒绝");
+        Check(DeskHolidayParseModelText(@"", 2026, NULL) == nil, @"空正文应拒绝");
+        Check(DeskHolidayParseModelText(@"{\"year\":2026,\"holidays\":[]}", 2026, NULL) == nil,
+              @"缺 workdays 应拒绝");
+        NSString *badDate = [good stringByReplacingOccurrencesOfString:@"2026-02-15" withString:@"2026-02-30"];
+        Check(DeskHolidayParseModelText(badDate, 2026, NULL) == nil, @"2/30 应拒绝");
+        NSString *wedSwap = [good stringByReplacingOccurrencesOfString:@"2026-10-10" withString:@"2026-10-14"];
+        Check(DeskHolidayParseModelText(wedSwap, 2026, NULL) == nil, @"模型答周三调休应拒绝");
+
+        // —— prompt 内容 ——
+        NSArray *msgs = DeskHolidayMessages(2026);
+        Check(msgs.count == 2 && [msgs[0][@"role"] isEqualToString:@"system"], @"prompt 两条消息");
+        Check([msgs[1][@"content"] rangeOfString:@"2026"].location != NSNotFound &&
+              [msgs[1][@"content"] rangeOfString:@"workdays"].location != NSNotFound, @"prompt 带年份与 schema");
+
+        // —— 缓存往返 / 坏文件 / 错年 ——
+        NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                         [NSString stringWithFormat:@"deskboard-holidays-test-%d", getpid()]];
+        DeskHolidayCalendar *asModel = [[DeskHolidayCalendar alloc] initWithYear:2026
+            holidays:c26.holidays swapWorkdayKeys:c26.swapWorkdayKeys source:@"model" syncedAt:[NSDate date]];
+        Check(DeskHolidaySaveCache(asModel, tmp, &e), @"缓存写入成功");
+        DeskHolidayCalendar *loaded = DeskHolidayLoadCache(2026, tmp);
+        Check(loaded != nil && loaded.totalHolidayDays == 33 && loaded.swapWorkdayKeys.count == 6 &&
+              [loaded.source isEqualToString:@"model"] && loaded.syncedAt != nil, @"缓存往返一致");
+        Check(DeskHolidayLoadCache(2027, tmp) == nil, @"错年缓存应 nil");
+        [@"不是 JSON" writeToFile:DeskHolidayCachePath(tmp, 2026) atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        Check(DeskHolidayLoadCache(2026, tmp) == nil, @"坏缓存应 nil");
+        [[NSFileManager defaultManager] removeItemAtPath:tmp error:NULL];
+
+        // —— Sync 编排：无 Key 立即失败回调，active 回退内置，不联网 ——
+        DeskHolidaySync *sync = [[DeskHolidaySync alloc] initWithCacheDir:tmp];
+        Check([sync activeCalendarForYear:2026].totalHolidayDays == 33, @"无缓存时 active=内置");
+        Check([sync activeCalendarForYear:2028] == nil, @"无内置无缓存年份 active=nil");
+        __block BOOL done = NO; __block NSError *gotErr = nil; __block DeskHolidayCalendar *gotCal = nil;
+        sync.onSyncDone = ^(DeskHolidayCalendar *active, NSError *err) {
+            done = YES; gotErr = err; gotCal = active;
+        };
+        [sync syncYear:2026 route:nil];
+        Check(done && gotErr.code == DeskModelClientErrorNotConfigured, @"无 Key 应 NotConfigured 回调");
+        Check(gotCal.totalHolidayDays == 33 && !sync.isSyncing, @"失败后 active 仍是内置");
+        Check(sync.lastError != nil, @"lastError 留档");
 
         printf("verify_holidays: %d 通过, %d 失败\n", gPass, gFail);
         return gFail == 0 ? 0 : 1;

@@ -105,6 +105,9 @@ build_tools() {
   # 节假日日历：内置表/硬校验/查询口径断言（不联网）
   clang "${BASE[@]}" -framework Foundation \
         -o "$BUILD_DIR/tools/verify_holidays" tools/verify_holidays.m holiday_calendar.m model_config.m model_client.m
+  # 节假日 CLI：status/builtin 不联网；sync 真实模型同步（需 Key，写 App 同款缓存）
+  clang "${BASE[@]}" -framework Foundation \
+        -o "$BUILD_DIR/tools/try_holidays" tools/try_holidays.m holiday_calendar.m model_config.m model_client.m
   clang "${BASE[@]}" -framework AppKit \
         -o "$BUILD_DIR/tools/mkicon" tools/mkicon.m
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework IOKit -framework SystemConfiguration -framework CoreWLAN -framework QuartzCore \

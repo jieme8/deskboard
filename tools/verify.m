@@ -5,45 +5,21 @@
 #import "places.h"
 #import "sysmon.h"
 #import "backdrop.h"
-#import "vault.h"
-#import "vault_art.h"
-#import "vault_view.h"
+#import "quad.h"
 #import "monitor_view.h"
 #import "procs.h"
 #import "history.h"
 #import "oilfeed.h"
+#import <net/route.h>
+#import <net/if.h>
 
 // oilfeed.m 的私有类方法，断言直接喂一行接口记录来验"下次窗口"的推算
 @interface DeskOilFeed (VerifyOil)
 + (NSString *)bodyFromRow:(NSDictionary *)row facts:(NSMutableDictionary *)facts error:(NSString **)err;
+- (NSString *)bodyFromResponseData:(NSData *)data facts:(NSMutableDictionary *)facts error:(NSString **)err;
 @end
 
 #import <math.h>
-
-// vault_view.m 里的私有方法，断言只读它算出来的扫描带位置（-1 = 这一帧不画扫描带）
-@interface DeskVaultView (VerifyEnergy)
-- (double)currentSweep;
-@end
-
-// 滚动方向断言要量卡片在屏幕上的实际位移，所以借布局函数
-@interface DeskVaultView (VerifyScroll)
-- (NSRect)cardRectAtIndex:(NSInteger)idx in:(NSRect)b;
-- (CGFloat)maxScroll;
-@end
-
-// 用 CGEvent 造滚轮事件再转成 NSEvent：pixel 单位 = 触控板的精确增量，
-// line 单位 = 滚轮一格。事实基准来自 tools/probe_scroll.m —— 同一个事件喂给
-// 原生 NSScrollView（翻转文档），正 scrollingDeltaY 让可视区 origin.y 变小。
-static NSEvent *ScrollProbeEvent(CGFloat deltaY, BOOL precise) {
-    CGEventRef cg = CGEventCreateScrollWheelEvent(
-        NULL, precise ? kCGScrollEventUnitPixel : kCGScrollEventUnitLine, 1, (int32_t)deltaY);
-    if (!cg) return nil;
-    CGEventSetLocation(cg, CGPointMake(100, 100));
-    NSEvent *e = [NSEvent eventWithCGEvent:cg];
-    CFRelease(cg);
-    return e;
-}
-
 
 static int gFail = 0;
 
@@ -60,9 +36,11 @@ static const CGFloat kMonitorPadBottomForVerify = 14.0;
 static const CGFloat kMonitorHistWForVerify = 64.0;
 static const CGFloat kMonitorColGapForVerify = 6.0;
 
-// panel_view.m 的弹药库式卡片：13pt 上下边、4 行、8pt 瓷砖上下内边距、24pt 表尾。
+// panel_view.m 的玻璃卡片：10pt 上边、16pt 下边（顶行字内留白由行高吃掉一半，
+// 底部补回来，上下文字留白才对称）、4 行、8pt 瓷砖上下内边距、24pt 表尾。
 // 抬头已删，断言里按同一套常量复算，两边一漂就红。
-static const CGFloat kPanelPadForVerify = 13.0;
+static const CGFloat kPanelPadTopForVerify = 10.0;
+static const CGFloat kPanelPadBottomForVerify = 16.0;
 static const CGFloat kPanelSidePadForVerify = 14.0;
 static const CGFloat kPanelRowHForVerify = 21.0;
 static const CGFloat kPanelTilePadForVerify = 8.0;
@@ -200,42 +178,6 @@ static long InkOf(NSView *v) {
 // 两张画面逐点比，返回"差得超过阈值"的采样点占比。
 // 位图重烘带零星抖动，靠字节相等判"变了"是不行的；这个比例既能扛住抖动，
 // 又能把整套外观切换那种整片变天量出来。
-static double PixelDiffRatio(NSView *a, NSView *b) {
-    NSRect r = a.bounds;
-    NSBitmapImageRep *ra = [a bitmapImageRepForCachingDisplayInRect:r];
-    [a cacheDisplayInRect:r toBitmapImageRep:ra];
-    NSBitmapImageRep *rb = [b bitmapImageRepForCachingDisplayInRect:r];
-    [b cacheDisplayInRect:r toBitmapImageRep:rb];
-    long total = 0, diff = 0;
-    for (NSInteger y = 0; y < ra.pixelsHigh; y += 3) {
-        for (NSInteger x = 0; x < ra.pixelsWide; x += 3) {
-            NSColor *ca = [ra colorAtX:x y:y];
-            NSColor *cb = [rb colorAtX:x y:y];
-            total++;
-            if (fabs(ca.redComponent - cb.redComponent) > 0.10 ||
-                fabs(ca.greenComponent - cb.greenComponent) > 0.10 ||
-                fabs(ca.blueComponent - cb.blueComponent) > 0.10 ||
-                fabs(ca.alphaComponent - cb.alphaComponent) > 0.10) diff++;
-        }
-    }
-    return total ? (double)diff / (double)total : 0.0;
-}
-
-// 弹药库断言用的假文件夹：只塞字段，不碰真实文件系统
-static DeskVaultItem *FakeVaultItem(NSString *name, long long bytes, NSUInteger files,
-                                    double seed, double ago) {
-    DeskVaultItem *it = [DeskVaultItem new];
-    it.name = name;
-    it.sourceName = name;
-    it.storedName = name;
-    it.seed = seed;
-    it.byteSize = bytes;
-    it.fileCount = files;
-    it.scanned = YES;
-    it.ingestedAt = (long long)([[NSDate date] timeIntervalSince1970] - ago);
-    return it;
-}
-
 static double MeanLuma(NSImage *img) {
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithData:[img TIFFRepresentation]];
     if (!rep) return -1;
@@ -330,7 +272,7 @@ int main(int argc, const char *argv[]) {
         printf("\n面板尺寸\n");
         NSSize s2 = [DeskPanelView sizeForModel:oil];
         Say(fabs(s2.width - kDeskPanelWidth) < 0.01, @"单列表格宽度= %.0f", s2.width);
-        Say(fabs(s2.height - (2 * kPanelPadForVerify
+        Say(fabs(s2.height - (kPanelPadTopForVerify + kPanelPadBottomForVerify
                              + kPanelTilePadForVerify
                              + kPanelFooterHForVerify)) < 0.01,
             @"没有系统指标时只剩瓷砖 + 表尾 = %.0fpt 高", s2.height);
@@ -348,10 +290,7 @@ int main(int argc, const char *argv[]) {
                 @"updateModel 里给 _panel 标脏的那行还在（少了它卡片会停在建窗第一帧）");
             Say([src rangeOfString:@"CPU LOAD"].location == NSNotFound,
                 @"卡片不再画 CPU 大读数");
-            Say([src rangeOfString:@"VaultDrawRing"].location == NSNotFound,
-                @"卡片不再画 CPU 容量环");
-            Say([src rangeOfString:@"SYS STATUS"].location == NSNotFound
-                && [src rangeOfString:@"VaultDrawChip"].location == NSNotFound,
+            Say([src rangeOfString:@"SYS STATUS"].location == NSNotFound,
                 @"卡片抬头（芯片 + SYS STATUS 副标题）不再上屏");
         }
 
@@ -505,10 +444,11 @@ int main(int argc, const char *argv[]) {
         DeskModel *withStats = [DeskModel modelFromJSONFileAtPath:[root stringByAppendingPathComponent:@"mock/mock.json"]];
         [withStats updateStats:fake];
         NSSize sStats = [DeskPanelView sizeForModel:withStats];
-        CGFloat expect4 = 2 * kPanelPadForVerify + 4 * kPanelRowHForVerify
+        CGFloat expect4 = kPanelPadTopForVerify + kPanelPadBottomForVerify
+                        + 4 * kPanelRowHForVerify
                         + kPanelTilePadForVerify + kPanelFooterHForVerify;
         Say(fabs(sStats.height - expect4) < 0.01,
-            @"4 行弹药库式卡片 = %.0fx%.0fpt（瓷砖 + 4 行 + 表尾，无抬头）",
+            @"4 行玻璃卡片 = %.0fx%.0fpt（瓷砖 + 4 行 + 表尾，无抬头）",
             sStats.width, sStats.height);
         NSMutableArray<DeskStatRow *> *extra = [withStats.statRows mutableCopy];
         [extra addObject:[[DeskStatRow alloc] initWithLabel:@"额外" value:@"1" fraction:-1]];
@@ -887,26 +827,23 @@ int main(int argc, const char *argv[]) {
         DeskPlace noID = [reloaded placeForKey:@"9-1x1" displayID:nil];
         Say(noID.corner == 2, @"拿不到 displayID 时也不猜，走通用兜底");
 
-        printf("\n三块出厂摆位（系统状态右上 / 活动监视器右下 / 弹药库左下）\n");
+        printf("\n出厂摆位（系统状态右上 / 活动监视器右下）\n");
         DeskPlace panelDef = DeskPlaceDefaultForKind(DeskPlaceKindPanel);
         DeskPlace monitorDef = DeskPlaceDefaultForKind(DeskPlaceKindMonitor);
-        DeskPlace vaultDef = DeskPlaceDefaultForKind(DeskPlaceKindVault);
         Say(panelDef.corner == 1 && panelDef.dx == 16 && panelDef.dy == 16,
             @"系统状态出厂锚点 = 右上 16/16");
         Say(monitorDef.corner == 3 && monitorDef.dx == 16 && monitorDef.dy == 16,
             @"活动监视器出厂锚点 = 右下 16/16");
-        Say(vaultDef.corner == 2 && vaultDef.dx == 16 && vaultDef.dy == 16,
-            @"弹药库出厂锚点 = 左下 16/16");
-        DeskPlaceStore *vaultStore = [[DeskPlaceStore alloc] initWithDictionary:@{}
-                                                                   defaultPlace:vaultDef];
-        DeskPlace vaultMiss = [vaultStore placeForKey:@"999-1x1"];
-        Say(vaultMiss.corner == 2 && vaultMiss.dx == 16 && vaultMiss.dy == 16,
-            @"自定义兜底：弹药库没见过的档位走左下");
-        DeskPlaceStore *badVault = [[DeskPlaceStore alloc]
+        DeskPlaceStore *placeStore = [[DeskPlaceStore alloc] initWithDictionary:@{}
+                                                                  defaultPlace:panelDef];
+        DeskPlace placeMiss = [placeStore placeForKey:@"999-1x1"];
+        Say(placeMiss.corner == 1 && placeMiss.dx == 16 && placeMiss.dy == 16,
+            @"自定义兜底：没见过的档位走组件自己的默认值");
+        DeskPlaceStore *dirtyStore = [[DeskPlaceStore alloc]
             initWithDictionary:@{ @"x": @{ @"corner": @9, @"dx": @(-5), @"dy": @3 } }
-                   defaultPlace:vaultDef];
-        DeskPlace badFixed = [badVault placeForKey:@"x"];
-        Say(badFixed.corner == 2 && badFixed.dx == 16 && badFixed.dy == 16,
+                   defaultPlace:panelDef];
+        DeskPlace dirtyFixed = [dirtyStore placeForKey:@"x"];
+        Say(dirtyFixed.corner == 1 && dirtyFixed.dx == 16 && dirtyFixed.dy == 16,
             @"脏数据也回到组件自己的兜底，不串到别处");
 
         NSScreen *defScr = [NSScreen mainScreen];
@@ -919,25 +856,17 @@ int main(int argc, const char *argv[]) {
         };
         NSRect defPanel = defaultRect(panelDef, NSMakeSize(272, 200));
         NSRect defMon = defaultRect(monitorDef, NSMakeSize(560, 380));
-        NSRect defVault = defaultRect(vaultDef, NSMakeSize(432, 294));
-        Say(!NSIntersectsRect(defPanel, defMon) && !NSIntersectsRect(defPanel, defVault) &&
-            !NSIntersectsRect(defMon, defVault),
-            @"三块出厂摆位互不重叠");
-        Say(NSContainsRect(defVF, defPanel) && NSContainsRect(defVF, defMon) &&
-            NSContainsRect(defVF, defVault),
-            @"三块出厂摆位都在可视区内");
+        Say(!NSIntersectsRect(defPanel, defMon), @"两块出厂摆位互不重叠");
+        Say(NSContainsRect(defVF, defPanel) && NSContainsRect(defVF, defMon),
+            @"两块出厂摆位都在可视区内");
         Say(fabs(NSMaxX(defVF) - NSMaxX(defPanel) - 16) < 0.1 &&
             fabs(NSMaxY(defVF) - NSMaxY(defPanel) - 16) < 0.1,
             @"系统状态贴右上，边距 16（x=%.0f y=%.0f）", NSMinX(defPanel), NSMinY(defPanel));
         Say(fabs(NSMaxX(defVF) - NSMaxX(defMon) - 16) < 0.1 &&
             fabs(NSMinY(defMon) - NSMinY(defVF) - 16) < 0.1,
             @"活动监视器贴右下，边距 16（x=%.0f y=%.0f）", NSMinX(defMon), NSMinY(defMon));
-        Say(fabs(NSMinX(defVault) - NSMinX(defVF) - 16) < 0.1 &&
-            fabs(NSMinY(defVault) - NSMinY(defVF) - 16) < 0.1,
-            @"弹药库贴左下，边距 16（x=%.0f y=%.0f）", NSMinX(defVault), NSMinY(defVault));
-        Say(NSMidX(defPanel) > NSMidX(defVF) && NSMidX(defMon) > NSMidX(defVF) &&
-            NSMidX(defVault) < NSMidX(defVF),
-            @"系统状态与活动监视器在右半屏，弹药库在左半屏");
+        Say(NSMidX(defPanel) > NSMidX(defVF) && NSMidX(defMon) > NSMidX(defVF),
+            @"系统状态与活动监视器都在右半屏");
 
         printf("\n分辨率变化：当前摆位搬到新档位\n");
         NSDictionary<NSString *, NSString *> *sigKeys =
@@ -993,50 +922,6 @@ int main(int argc, const char *argv[]) {
         Say(pend.pendingCount == 0 && dropped.corner == 2 && dropped.dx == 12,
             @"放弃待保存后不会污染存档（回到通用兜底 角%ld 距%.0f/%.0f）",
             (long)dropped.corner, dropped.dx, dropped.dy);
-
-        printf("\n变形态下换外观必须真的换（弹药库位图是从素材视图烘的）\n");
-        // 进调角后整张组件来自 _flatSource 烘出来的 _flatRep。样式没同步到素材视图的话，
-        // 不管选哪种外观，画面都停在素材自己的默认样式 —— 菜单点了像没反应。
-        {
-            NSArray *fake = @[FakeVaultItem(@"项目资料", 2.4e9, 1284, 0.13, 3600),
-                              FakeVaultItem(@"设计稿", 843e6, 312, 0.71, 86400),
-                              FakeVaultItem(@"临时", 0, 0, 0.05, 600)];
-            DeskQuadOffsets vq = DeskQuadOffsetsZero();
-            vq.tl = NSMakeSize(26, -20); vq.tr = NSMakeSize(-14, 8);
-            vq.br = NSMakeSize(-6, 14);  vq.bl = NSMakeSize(20, -26);
-            // 变形态的画布比组件本体大一圈，尺寸给错会把投影画到画布外
-            NSRect canvas = NSMakeRect(0, 0, kVaultViewWidth + 120, kVaultViewHeight + 120);
-
-            // 故意不开 editing：调角时四角手柄会叠在位图之上，而手柄样式跟着 gStyle 走，
-            // 位图再怎么错，四张图照样不同——那样这条断言就废了。
-            // 非零四角同样走 _flatRep 那条路径，正是要验的那条。
-            DeskVaultView *(^mk)(DeskStyle) = ^DeskVaultView *(DeskStyle st) {
-                DeskVaultView *v = [[DeskVaultView alloc] initWithItems:fake];
-                [v setStandInScreenRect:NSMakeRect(150, 60, kVaultViewWidth, kVaultViewHeight)];
-                v.style = st;               // 先定样式再变形，和菜单换外观的顺序一致
-                v.quadOffsets = vq;        // 这一步才建出素材视图
-                v.frame = canvas;
-                return v;
-            };
-
-            // 底噪：同一份设置连渲两次。只差几个像素，所以不能拿"字节相同"当判据
-            DeskVaultView *ref = mk(DeskStylePlate);
-            DeskVaultView *ref2 = mk(DeskStylePlate);
-            double noise = PixelDiffRatio(ref, ref2);
-            Say(noise < 0.02, @"同设置两次渲染只差 %.2f%%（重烘抖动，当作底噪）", noise * 100.0);
-
-            // 两两互比：任意两种外观都得画得不一样。样式没同步到素材视图的话，
-            // 这四张全是同一张图，下面六条会一起塌成 0%
-            NSMutableArray<DeskVaultView *> *all = [NSMutableArray array];
-            for (NSInteger st = 0; st <= DeskStyleHUD; st++) [all addObject:mk((DeskStyle)st)];
-            for (NSUInteger i = 0; i < all.count; i++) {
-                for (NSUInteger j = i + 1; j < all.count; j++) {
-                    double d = PixelDiffRatio(all[i], all[j]);
-                    Say(d > 0.02, @"弹药库 变形态下风格 %lu 与 %lu 差 %.2f%%（外观真的切过去了）",
-                        (unsigned long)i, (unsigned long)j, d * 100.0);
-                }
-            }
-        }
 
         printf("\n每种风格都必须真的把文字挂上去（防止又出现'只剩底板没字'）\n");
         for (NSInteger st = 0; st <= DeskStyleHUD; st++) {
@@ -1132,20 +1017,12 @@ int main(int argc, const char *argv[]) {
         // 出过事故：视图是翻转坐标（左上原点），屏幕坐标是左下原点，
         // 曾经把 view 坐标和屏幕坐标直接相减，组件在拖动第一帧就瞬移到按下点的坐标。
         // 这里钉死"光标走多远，窗口就走多远"这条不变量。
-        printf("\n弹药库库根目录：不跟 App 残留走\n");
-        // 2026-10-21 事故：清理工具按「应用残留」把 Application Support/DeskBoard 整目录删了，
-        // 库文件一起没。根目录只能由 home 决定，不能再回到 Application Support。
-        Say([DeskVaultRootForHome(@"/Users/x") isEqualToString:@"/Users/x/DeskBoard Vault"],
-            @"库根目录 = home/DeskBoard Vault（%@）", DeskVaultRootForHome(@"/Users/x"));
-        Say([DeskVaultRootForHome(@"/Users/x") rangeOfString:@"Application Support"].location == NSNotFound,
-            @"库根目录不在 Application Support 下");
-
-        printf("\n弹药库拖动位移\n");
+        printf("\n窗口拖动位移\n");
         NSRect dStart = NSMakeRect(171, 344, 560, 380);
         NSPoint dMouse0 = NSMakePoint(396, 617);
-        NSRect d0 = VaultDragFrame(dStart, dMouse0, dMouse0);
-        NSRect d1 = VaultDragFrame(dStart, dMouse0, NSMakePoint(489, 633));
-        NSRect d2 = VaultDragFrame(dStart, dMouse0, NSMakePoint(104, 201));
+        NSRect d0 = DeskDragFrame(dStart, dMouse0, dMouse0);
+        NSRect d1 = DeskDragFrame(dStart, dMouse0, NSMakePoint(489, 633));
+        NSRect d2 = DeskDragFrame(dStart, dMouse0, NSMakePoint(104, 201));
         printf("  窗口起点(171,344)，鼠标按下(396,617)\n");
         Say(NSEqualPoints(d0.origin, dStart.origin), @"光标没动，窗口也不动");
         Say(fabs((d1.origin.x - dStart.origin.x) - 93) < 0.5 &&
@@ -1165,74 +1042,6 @@ int main(int argc, const char *argv[]) {
         CGFloat py1 = d1.origin.y + (294 - pressFromTop);
         Say(fabs((px1 - px0) - 93) < 0.5 && fabs((py1 - py0) - 16) < 0.5,
             @"按下点跟着光标一起走，没有和光标错开");
-
-        printf("\n弹药库动画循环：该停就停、该醒就醒（能耗回归）\n");
-        // 实测过反面：这张表常开 + "空闲也每 3 帧重画"，DeskBoard 稳定 39% CPU、
-        // 活动监视器能耗影响 88.5。下面四条守住"没得动就一帧都不画"这件事。
-        NSArray *evItems = @[FakeVaultItem(@"能耗探针", 1.2e9, 42, 0.31, 0),
-                              FakeVaultItem(@"两个卡片", 8.0e8, 17, 0.62, 0)];
-        DeskVaultView *ev = [[DeskVaultView alloc] initWithItems:evItems];
-        [ev setStandInScreenRect:NSMakeRect(150, 60, kVaultViewWidth, kVaultViewHeight)];
-        ev.style = DeskStylePlate;
-        __block int wakes = 0;
-        ev.onNeedFrames = ^{ wakes++; };
-        Say([ev needsRedraw], @"刚入库的卡片动画在跑，此时不许停表");
-        Say([ev currentSweep] > -1.0, @"有动画在跑时扫描带才活（它绝不能再单独把组件吊着）");
-        int settled = -1;
-        for (int i = 1; i <= 600; i++) { [ev tick:1.0 / 60.0]; if (![ev needsRedraw]) { settled = i; break; } }
-        Say(settled > 0 && settled <= 90, @"入库缓动在 %d 帧（%.2fs）内收敛到终态", settled, settled / 60.0);
-        int afterSettle = wakes;
-        for (int i = 0; i < 120; i++) [ev tick:1.0 / 60.0];   // 静置两秒
-        Say(![ev needsRedraw] && [ev currentSweep] < -0.5,
-            @"静置 2 秒后仍然一帧都不欠：扫描带已关、没有东西在动");
-        Say(wakes == afterSettle, @"静置期间没人自己把表叫回来（唤醒 %d→%d 次）", afterSettle, wakes);
-        [ev applyPreviewHoverCard:0 dock:-1 dropHot:0.5 dropCount:0 scroll:0];
-        Say([ev needsRedraw] && [ev currentSweep] > -1.0, @"鼠标一悬停，动画立刻重新有活干");
-
-        printf("\n弹药库滚动方向：和原生 NSScrollView 同向\n");
-        // 组件的 _scroll 扮演的就是原生可视区 origin.y 的角色（翻转坐标，越大越往文档下方），
-        // 原生是 origin.y -= scrollingDeltaY。写反一次，鼠标和触控板会同时反掉。
-        NSMutableArray<DeskVaultItem *> *scrollItems = [NSMutableArray array];
-        for (int i = 0; i < 12; i++) {
-            DeskVaultItem *it = [[DeskVaultItem alloc] init];
-            it.name = [NSString stringWithFormat:@"滚动探针%02d", i];
-            it.kind = VaultItemFolder;
-            [scrollItems addObject:it];
-        }
-        DeskVaultView *sv = [[DeskVaultView alloc] initWithItems:scrollItems];
-        [sv setStandInScreenRect:NSMakeRect(0, 0, kVaultViewWidth, kVaultViewHeight)];
-        CGFloat midScroll = [sv maxScroll] / 2.0;
-        Say(midScroll > 0, @"12 个库位时 maxScroll=%.0f，从中段起步才测得出正负两个方向", midScroll);
-
-        // expect 是 _scroll（即原生 origin.y）该变的量：原生做减法，所以它恒等于 -增量
-        struct { NSString *tag; CGFloat dy; BOOL precise; CGFloat expect; } scrollCases[] = {
-            { @"触控板", 10.0, YES, -10.0 },
-            { @"触控板", -10.0, YES, 10.0 },
-            { @"滚轮一格", 1.0, NO, 0 },   // 一格走的是"手感放大"，只查方向
-            { @"滚轮一格", -1.0, NO, 0 },
-        };
-        for (size_t i = 0; i < sizeof(scrollCases) / sizeof(scrollCases[0]); i++) {
-            NSEvent *e = ScrollProbeEvent(scrollCases[i].dy, scrollCases[i].precise);
-            if (!e) { Say(NO, @"%@：造不出滚动事件", scrollCases[i].tag); continue; }
-            [sv applyPreviewHoverCard:-1 dock:-1 dropHot:0 dropCount:0 scroll:midScroll];
-            NSRect before = [sv cardRectAtIndex:0 in:sv.bounds];
-            [sv scrollWheel:e];
-            CGFloat moved = [[sv valueForKey:@"_scrollTarget"] floatValue] - midScroll;
-            for (int k = 0; k < 200; k++) [sv tick:1.0 / 60.0];   // 等缓动收敛再量像素位移
-            NSRect after = [sv cardRectAtIndex:0 in:sv.bounds];
-            CGFloat cardShift = after.origin.y - before.origin.y;   // 翻转坐标里正 = 屏幕上往下
-            CGFloat dy = e.scrollingDeltaY;
-            Say(cardShift * dy > 0,
-                @"%@：scrollingDeltaY=%+.0f 时卡片往%@移了 %.1fpt（原生同向）",
-                scrollCases[i].tag, dy, cardShift > 0 ? @"下" : @"上", fabs(cardShift));
-            Say(moved != 0, @"%@：偏移确实变了 %+.1f，没被夹死也没原地不动",
-                scrollCases[i].tag, moved);
-            if (scrollCases[i].expect != 0)
-                Say(fabs(moved - scrollCases[i].expect) < 0.01,
-                    @"触控板精确增量按 pt 原样走（%+.1f → %+.1f）", scrollCases[i].expect, moved);
-            CGFloat s = [[sv valueForKey:@"_scrollTarget"] floatValue];
-            Say(s >= 0 && s <= [sv maxScroll], @"偏移仍在 [0, %.0f] 内，没滚出边界", [sv maxScroll]);
-        }
 
         printf("\n活动监视器：几何、排序与刻度换算\n");
         DeskMonitorView *mv = [[DeskMonitorView alloc] initWithRows:@[]];
@@ -1383,6 +1192,68 @@ int main(int argc, const char *argv[]) {
             Say([[mv aggregateTextForMetric:DeskMonitorMetricNetwork] isEqualToString:@"—"],
                 @"系统流量未知时榜头印「—」");
             mv.totalNetRecv = 2.5e6; mv.totalNetSend = 1.2e6;
+            // ---- 卡面内置总量临界条：默认值/三态边界/哨兵/刻线换算/存档往返/几何/夹取/三档状态色 ----
+            {
+                DeskTotalConfig d = DeskTotalConfigDefault();
+                Say(d.cpu.high == 70 && d.cpu.crit == 90 && d.mem.high == 75 && d.mem.crit == 90
+                    && d.energy.high == 60 && d.energy.crit == 85 && d.net.high == 60 && d.net.crit == 85,
+                    @"默认临界 CPU 70/90 · 内存 75/90 · 能耗 60/85 · 网络 60/85");
+                Say(d.refPower == 30 && fabs(d.refBandwidth - 12.5e6) < 1,
+                    @"默认参考分母：功率 30W · 带宽 100Mbps=12.5MB/s");
+                Say(DeskTotalStateForFraction(DeskMonitorMetricCPU, 0.50, d) == DeskTotalNormal
+                    && DeskTotalStateForFraction(DeskMonitorMetricCPU, 0.70, d) == DeskTotalHigh
+                    && DeskTotalStateForFraction(DeskMonitorMetricCPU, 0.90, d) == DeskTotalVeryHigh
+                    && DeskTotalStateForFraction(DeskMonitorMetricCPU, -1, d) == DeskTotalUnknown,
+                    @"CPU 三态 + 哨兵：50%%正常 / 70%%过高 / 90%%很高 / -1未知");
+                Say(DeskTotalStateForFraction(DeskMonitorMetricMemory, 0.74, d) == DeskTotalNormal
+                    && DeskTotalStateForFraction(DeskMonitorMetricMemory, 0.75, d) == DeskTotalHigh
+                    && DeskTotalStateForFraction(DeskMonitorMetricMemory, 0.90, d) == DeskTotalVeryHigh,
+                    @"内存临界 75/90 边界含等号");
+                Say(DeskTotalStateForFraction(DeskMonitorMetricCPU, 1.5, d) == DeskTotalVeryHigh,
+                    @"超 100%% 仍是很高（绘制夹到满条，状态不越界）");
+                Say([DeskTotalStateText(DeskTotalNormal) isEqualToString:@"正常"]
+                    && [DeskTotalStateText(DeskTotalHigh) isEqualToString:@"过高"]
+                    && [DeskTotalStateText(DeskTotalVeryHigh) isEqualToString:@"很高"]
+                    && [DeskTotalStateText(DeskTotalUnknown) isEqualToString:@"未知"],
+                    @"状态文案：正常 / 过高 / 很高 / 未知");
+                Say([DeskTotalTickText(DeskMonitorMetricCPU, 70, d) isEqualToString:@"70%"]
+                    && [DeskTotalTickText(DeskMonitorMetricEnergy, 60, d) isEqualToString:@"18W"]
+                    && [DeskTotalTickText(DeskMonitorMetricEnergy, 85, d) isEqualToString:@"25.5W"]
+                    && [DeskTotalTickText(DeskMonitorMetricNetwork, 60, d) isEqualToString:@"7.5M"]
+                    && [DeskTotalTickText(DeskMonitorMetricNetwork, 85, d) isEqualToString:@"10.6M"],
+                    @"刻线数字随分母换算：CPU 70%% · 能耗 18W/25.5W · 网络 7.5M/10.6M");
+                DeskTotalConfig rt = DeskTotalConfigFromString(DeskTotalConfigString(d));
+                Say(rt.cpu.high == d.cpu.high && rt.net.crit == d.net.crit
+                    && rt.refPower == d.refPower && fabs(rt.refBandwidth - d.refBandwidth) < 1,
+                    @"配置存档往返一致（字符串编解码不丢值）");
+                Say(DeskTotalConfigFromString(@"垃圾").refPower == 30,
+                    @"坏存档退回默认，不崩");
+                DeskMonitorView *tv = [[DeskMonitorView alloc] initWithRows:@[]];
+                Say(tv.showTotals == YES, @"临界条默认开");
+                tv.totalCPU = 76; tv.totalMemUsed = 21.8 * 1073741824.0; tv.totalMemPhys = 24.0 * 1073741824.0;
+                tv.totalEnergy = 12.4; tv.totalNetRecv = 7.0e6; tv.totalNetSend = 1.9e6;
+                Say([tv totalStateForMetric:DeskMonitorMetricCPU] == DeskTotalHigh
+                    && [tv totalStateForMetric:DeskMonitorMetricMemory] == DeskTotalVeryHigh
+                    && [tv totalStateForMetric:DeskMonitorMetricEnergy] == DeskTotalNormal
+                    && [tv totalStateForMetric:DeskMonitorMetricNetwork] == DeskTotalHigh,
+                    @"卡面状态：CPU 76%%过高 · 内存 91%%很高 · 能耗 12.4W正常 · 网络 8.9M过高");
+                tv.totalCPU = -1; tv.totalNetRecv = -1; tv.totalNetSend = -1;
+                Say([tv totalFractionForMetric:DeskMonitorMetricCPU] < 0
+                    && [tv totalStateForMetric:DeskMonitorMetricCPU] == DeskTotalUnknown
+                    && [tv totalStateForMetric:DeskMonitorMetricNetwork] == DeskTotalUnknown,
+                    @"哨兵 -1 → 占比负、状态未知（不印假 0）");
+                NSRect tq = MonitorQuadFor(tv, 0);
+                NSRect tb = [tv totalBarRectInQuad:tq];
+                Say(fabs(NSHeight(tb) - 6.0) < 0.01 && fabs(NSWidth(tb) - (NSWidth(tq) - 20.0)) < 0.01
+                    && NSContainsRect(tq, tb),
+                    @"临界条几何：高 6pt · 宽=格宽-2×10 · 落在格内");
+                DeskPalette pd = DeskPaletteFor(DeskStylePlate, YES);
+                DeskPalette pl = DeskPaletteFor(DeskStylePlate, NO);
+                DeskPalette ph = DeskPaletteFor(DeskStyleHUD, YES);
+                Say(pd.high && pd.crit && pd.unknown && pl.high && pl.crit && pl.unknown
+                    && ph.high && ph.crit && ph.unknown,
+                    @"深色 / 浅色 / HUD 三档状态色齐全（过高/很高/未知）");
+            }
             // 榜内每行也得自带单位、而且和榜头同一把尺：CPU 行印的是占整机的百分比
             // （单核百分点 ÷ 核数），这样"总数 ≤ 100%"在每一行都成立
             NSString *cpuRow = cpuRow0;
@@ -1863,7 +1734,7 @@ int main(int argc, const char *argv[]) {
                 [dv mouseUp:up];
             }
             // 模式陷阱：调角模式里 mouseDown 原来无条件 return，整块组件一点都拖不动，
-            // 而同样开着调角的卡片面板、弹药库一直拖得动。**注意这不是用户那次的已证原因**
+            // 而同样开着调角的卡片面板一直拖得动。**注意这不是用户那次的已证原因**
             // —— 日志里从来没有一条活动监视器的调角开关，他没进过这个模式。遮挡那条也已用
             // A/B 证伪（tools/probe_clickcatcher.m 量到三块组件被同一批窗口压着）。
             {
@@ -2118,7 +1989,118 @@ int main(int argc, const char *argv[]) {
                 @"v3 的能耗估算分不混进 v4 的瓦数口径：旧历史整份丢弃（%.0fs）", OH.recordedSeconds);
             [[NSFileManager defaultManager] removeItemAtPath:oldPath error:NULL];
         }
+        // 形状损坏的 v4 桶（文件是外部边界：可能损坏/被手改）：坏桶整桶丢、坏条目单条丢，
+        // 好桶保留。修复前这些会在 load 或下一拍 noteSampleAt 里越界/不识别 selector 直接崩。
+        {
+            NSString *badPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                                 [NSString stringWithFormat:@"deskboard-hist-shape-%@.plist", NSUUID.UUID.UUIDString]];
+            long long bucket = (long long)floor([NSDate date].timeIntervalSince1970 / 60.0);
+            NSString *bk = [NSString stringWithFormat:@"%lld", bucket];
+            NSDictionary *bad = @{
+                @"v": @4,
+                @"b": @{
+                    [NSString stringWithFormat:@"%lld", bucket - 1]: @{
+                        @"s": @60.0, @"sys": @[@1.0, @2.0],          // sys 短数组 → 整桶丢
+                        @"p": @{ @"1": @[@60.0, @1.0, @2.0, @3.0, @4.0] } },
+                    [NSString stringWithFormat:@"%lld", bucket - 2]: @{
+                        @"s": @60.0, @"sys": @[@1.0, @2.0, @3.0, @4.0],
+                        @"p": @"不是字典" },                          // p 坏 → 桶留、条目清空
+                    bk: @{
+                        @"s": @60.0, @"sys": @[@10.0, @20.0, @30.0, @40.0],
+                        @"p": @{ @"555": @[@60.0, @6000.0, @1.0, @2.0, @3.0],  // 好条目：CPU和6000/窗口120s=50%
+                                 @"666": @[@60.0, @1.0] } },                  // e 短 → 单条丢
+                    [NSString stringWithFormat:@"%lld", bucket - 3]: @{
+                        @"s": @"六十", @"sys": @[@1.0, @2.0, @3.0, @4.0], @"p": @{} },  // s 坏 → 丢
+                    [NSString stringWithFormat:@"%lld", bucket - 4]: @{
+                        @"s": @60.0, @"sys": @[@1.0, @"坏", @3.0, @4.0], @"p": @{} },  // 元素类型坏 → 丢
+                }
+            };
+            NSData *bd = [NSPropertyListSerialization dataWithPropertyList:bad
+                                                                     format:NSPropertyListBinaryFormat_v1_0
+                                                                    options:0 error:NULL];
+            Say(bd != nil && [bd writeToFile:badPath atomically:YES], @"坏形状测试文件写盘成功");
+            DeskHistory *SH = [[DeskHistory alloc] initWithPath:badPath];
+            Say([SH load], @"形状损坏的 v4 文件：load 不崩");
+            Say(fabs(SH.recordedSeconds - 120.0) < 1e-6,
+                @"坏桶整桶丢、p 坏的桶清空条目保留：只剩 2 个好桶 120s（实得 %.0f）", SH.recordedSeconds);
+            Say(SH.trackedPids == 1, @"短 e 条目单条丢：只跟踪好条目 pid 555（实得 %lu）",
+                (unsigned long)SH.trackedPids);
+            double scov = -1;
+            double savg = [SH averageForPid:555 metric:DeskHistCPU now:[NSDate date].timeIntervalSince1970
+                                     window:kDeskHistoryWindow covered:&scov];
+            Say(fabs(savg - 50.0) < 1e-6, @"好条目读回口径不变：50%%（实得 %.2f）", savg);
+            // 修复前的必崩路径：读回的桶里同 pid 再攒一拍（短数组/不可变容器都在这炸）
+            DeskProc *again = [DeskProc new];
+            again.pid = 555; again.name = @"再来一拍"; again.cpu = 80.0; again.mem = 1e6;
+            again.wakeups = 1; again.energy = 1.0; again.netInRate = 10; again.netOutRate = 10;
+            double t4[4] = { 1, 1, 1, 1 };
+            [SH noteSampleAt:bucket * 60.0 + 30.0 seconds:5.0 rows:@[again] totals:t4];
+            Say(fabs(SH.recordedSeconds - 125.0) < 1e-6,
+                @"坏形状文件读回后同桶再攒一拍不崩：120+5=125s（实得 %.0f）", SH.recordedSeconds);
+            [[NSFileManager defaultManager] removeItemAtPath:badPath error:NULL];
+        }
         [[NSFileManager defaultManager] removeItemAtPath:hp error:NULL];
+
+        printf("\n网卡计数器缓冲解析：畸形消息不许带崩组件\n");
+        {
+            struct if_msghdr2 m;
+            memset(&m, 0, sizeof(m));
+            m.ifm_msglen = sizeof(m);
+            m.ifm_version = RTM_VERSION;
+            m.ifm_type = RTM_IFINFO2;
+            m.ifm_index = 7;
+            m.ifm_data.ifi_ibytes = 123456;
+            m.ifm_data.ifi_obytes = 654321;
+            unsigned long long r = 0, s = 0;
+            Say(DeskSysmonParseIfList2(&m, sizeof(m), 7, &r, &s) && r == 123456 && s == 654321,
+                @"良构 IFINFO2：取到网卡 7 的收发（%llu/%llu）", r, s);
+            r = s = 0;
+            Say(!DeskSysmonParseIfList2(&m, sizeof(struct if_msghdr) - 1, 7, &r, &s),
+                @"header 截断：拒绝而不是越界读");
+            struct if_msghdr2 z = m; z.ifm_msglen = 0;
+            Say(!DeskSysmonParseIfList2(&z, sizeof(z), 7, &r, &s),
+                @"msglen=0：拒绝而不是死循环");
+            struct if_msghdr2 big = m; big.ifm_msglen = sizeof(big) + 100;
+            Say(!DeskSysmonParseIfList2(&big, sizeof(big), 7, &r, &s),
+                @"msglen 越过缓冲尾：拒绝");
+            struct if_msghdr2 cut = m; cut.ifm_msglen = sizeof(struct if_msghdr);
+            Say(!DeskSysmonParseIfList2(&cut, sizeof(struct if_msghdr), 7, &r, &s),
+                @"IFINFO2 头在但 if_data64 截断：跳过不读");
+            struct { struct if_msghdr2 a, b; } two;
+            memset(&two, 0, sizeof(two));
+            two.a = m; two.a.ifm_index = 3;
+            two.b = m; two.b.ifm_index = 7;
+            r = s = 0;
+            Say(DeskSysmonParseIfList2(&two, sizeof(two), 7, &r, &s) && r == 123456,
+                @"多消息遍历：跳过网卡 3 找到网卡 7");
+            // 真实缓冲里混着比 if_msghdr 短的 NEWADDR 消息（实测 msglen=60）：
+            // 按 if_msghdr 卡下限会把它们当坏数据，整个解析提前返回 NO —— 实测踩过
+            unsigned char mix[60 + sizeof(struct if_msghdr2)];
+            memset(mix, 0, sizeof(mix));
+            struct if_msghdr *h = (struct if_msghdr *)mix;
+            h->ifm_msglen = 60;
+            h->ifm_type = RTM_NEWADDR;
+            memcpy(mix + 60, &m, sizeof(m));
+            r = s = 0;
+            Say(DeskSysmonParseIfList2(mix, sizeof(mix), 7, &r, &s) && r == 123456,
+                @"短 NEWADDR 消息不误杀：跳过它接着找到 IFINFO2");
+        }
+
+        printf("\n外部 JSON 的 NSNull 字段：按缺省处理，不许崩\n");
+        {
+            DeskModel *dm = [DeskModel modelFromDictionary:@{ @"demo": [NSNull null],
+                                                               @"price": @8.85,
+                                                               @"lastAdjust": @"2026-11-10" }];
+            Say(dm && ![dm.footer containsString:@"演示数据"],
+                @"demo=NSNull 按非演示处理（footer：%@）", dm.footer);
+            DeskOilFeed *feed = [DeskOilFeed new];
+            NSMutableDictionary *facts = [NSMutableDictionary dictionary];
+            NSString *e1 = nil;
+            NSData *nullSuccess = [NSJSONSerialization dataWithJSONObject:@{ @"success": [NSNull null] }
+                                                                  options:0 error:NULL];
+            Say([feed bodyFromResponseData:nullSuccess facts:facts error:&e1] == nil && e1.length > 0,
+                @"油价接口 success=NSNull：报解析失败而不是崩（%@）", e1);
+        }
         // 实机抓到过一次：素材源自己不"变形"，所以 updateRows: 里那句按 isWarped 的
         // 缓动吸附没跑，烘出来的位图只有灰轨道、没有进度条。这条守住换拍后条子仍然满。
         mv.quadOffsets = mo;                      // 进变形态
@@ -2163,7 +2145,7 @@ int main(int argc, const char *argv[]) {
             Say([liveRow isEqualToString:flatRow] && [liveRow hasSuffix:@"%"],
                 @"同一行在正形态和变形态里读数一致：%@ / %@", liveRow, flatRow);
         }
-        // 弹药库踩过这个坑：变形态画的是素材源烘出来的位图，setStyle: 不转给素材源的话
+        // 这里踩过这个坑：变形态画的是素材源烘出来的位图，setStyle: 不转给素材源的话
         // "一进调角，无论选哪种外观都退回默认样式"。这里换两次外观各烘一张，比像素。
         NSUInteger diff = 0;
         {
@@ -2266,9 +2248,8 @@ int main(int argc, const char *argv[]) {
         // 三张的字缘暗像素都是 0.000%，亮像素完全相等 —— 图层根本不是"字带阴影"的原因。
         // 既然没差别，就跟着另外两块组件保持非 layer-backed，别单独开。
         Say(!mv.wantsLayer, @"活动监视器不是 layer-backed（实机测过：开图层不会改变字缘，纯跟着另两块走）");
-        DeskVaultView *vv = [[DeskVaultView alloc] initWithItems:@[]];
         DeskPanelView *pv = [DeskPanelView new];
-        Say(!vv.wantsLayer && !pv.wantsLayer, @"对照组：弹药库 / 卡片面板同样不是 layer-backed");
+        Say(!mv.wantsLayer && !pv.wantsLayer, @"对照组：活动监视器 / 卡片面板同样不是 layer-backed");
         DeskMonitorHoverView *hv = [DeskMonitorHoverView new];
         Say(!hv.wantsLayer, @"悬停浮层也不开图层");
 
@@ -2288,8 +2269,6 @@ int main(int argc, const char *argv[]) {
                 @"气泡里那条入口提示还在");
             Say([src rangeOfString:@"SYSTEM CPU"].location == NSNotFound,
                 @"活动监视器没有 SYSTEM CPU 大读数");
-            Say([src rangeOfString:@"VaultDrawRing"].location == NSNotFound,
-                @"活动监视器没有整机 CPU 环");
         }
         {
             // 悬停里那行 12h 内存也必须和行内/榜头同一进制：都用 1024³ 并写明单位。
@@ -2456,32 +2435,42 @@ int main(int argc, const char *argv[]) {
             [card mouseUp:up];
             [pw orderOut:nil];
 
-            // 弹药库：空白处按下被锁定拦住；解锁后恢复
-            NSWindow *vw = [[NSWindow alloc] initWithContentRect:
-                            NSMakeRect(200, 200, kVaultViewWidth, kVaultViewHeight)
-                                                      styleMask:NSWindowStyleMaskBorderless
-                                                        backing:NSBackingStoreBuffered defer:NO];
-            DeskVaultView *vv = [[DeskVaultView alloc] initWithItems:@[]];
-            vw.contentView = vv;
-            NSPoint blank = NSMakePoint(NSMidX(vv.bounds), NSMidY(vv.bounds));
-            NSEvent *vdown = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:blank
-                                               modifierFlags:0 timestamp:[NSDate date].timeIntervalSince1970
-                                            windowNumber:vw.windowNumber context:nil
-                                             eventNumber:33 clickCount:1 pressure:1.0];
-            NSEvent *vup = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:blank
-                                             modifierFlags:0 timestamp:[NSDate date].timeIntervalSince1970
-                                          windowNumber:vw.windowNumber context:nil
-                                           eventNumber:34 clickCount:1 pressure:0.0];
-            vv.locked = YES;
-            [vv mouseDown:vdown];
-            Say(![vv isDragging], @"锁定后按住弹药库空白处不进入拖窗态");
-            [vv mouseUp:vup];
-            vv.locked = NO;
-            [vv mouseDown:vdown];
-            Say([vv isDragging], @"解锁后按住弹药库空白处恢复拖窗态");
-            [vv mouseUp:vup];
-            [vw orderOut:nil];
         }
+
+        printf("\n一键全显/全隐：源码闸（main.m 不进这套 CLI 的链接，只能读源码守结构）\n");
+        NSString *allSrc = [NSString stringWithContentsOfFile:
+                            [root stringByAppendingPathComponent:@"main.m"]
+                                                      encoding:NSUTF8StringEncoding error:nil];
+        Say(allSrc.length > 0, @"读到了 main.m 源码（一键显隐断言的前提）");
+        Say([allSrc containsString:@"- (void)setAllWidgetsHidden:(BOOL)hidden"]
+            && [allSrc containsString:@"_hidden = hidden;"]
+            && [allSrc containsString:@"_monitorHidden = hidden;"]
+            && [allSrc containsString:@"_creditsHidden = hidden;"]
+            && [allSrc containsString:@"_payHidden = hidden;"],
+            @"一键显隐一次性改四块状态（不是连着调四个单块 setter 留中间态）");
+        Say([allSrc containsString:@"全部隐藏（四块）"] && [allSrc containsString:@"全部显示（四块）"]
+            && [allSrc containsString:@"hideAllWidgets:"] && [allSrc containsString:@"showAllWidgets:"],
+            @"全局组两个动作各有菜单项，并绑到各自 selector");
+
+        printf("\n外观统一：源码闸（只留一个全局外观菜单，不再有单块外观入口）\n");
+        Say([allSrc containsString:@"外观（四块组件统一）"],
+            @"全局外观子菜单存在");
+        Say([allSrc containsString:@"GlobalStyle"],
+            @"外观只存一份 GlobalStyle（不再写 Style/MonitorStyle/CreditsStyle/PayStyle）");
+        Say(![allSrc containsString:@"chooseMonitorStyle"]
+            && ![allSrc containsString:@"chooseCreditsStyle"]
+            && ![allSrc containsString:@"choosePayStyle"],
+            @"单块组件的外观切换处理器已移除");
+        Say([allSrc containsString:@"统一外观改为"] && [allSrc containsString:@"四块组件一起切"],
+            @"chooseStyle 一次作用四块（日志口径）");
+        Say([allSrc containsString:@"_hideAllItem.enabled = !allHidden;"]
+            && [allSrc containsString:@"_showAllItem.enabled = !allShown;"],
+            @"全隐/全显时对应项置灰，单块切换后 syncMenu 自动改回来");
+        Say([allSrc containsString:@"applyAllWidgetVisibility"]
+            && [allSrc containsString:@"[self applyMonitorVisibility];"]
+            && [allSrc containsString:@"[self applyCreditsVisibility];"]
+            && [allSrc containsString:@"[self applyPayVisibility];"],
+            @"一键显隐走唯一出口，四块窗口各自落显示状态");
 
         printf("\n%d 项通过，%d 项失败\n", gPass, gFail);
         return gFail == 0 ? 0 : 1;

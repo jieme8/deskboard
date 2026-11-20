@@ -137,14 +137,14 @@ int main(int argc, const char *argv[]) {
         // 位置存档按"屏 × 分辨率"分档，期望位置要跟窗口所在的那块屏对齐
         DeskPlaceStore *store = [[DeskPlaceStore alloc] initWithDictionary:PrefDict(@"DeskBoardPlaces")
                                                               defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindPanel)];
-        DeskPlaceStore *vstore = [[DeskPlaceStore alloc] initWithDictionary:PrefDict(@"DeskBoardVaultPlaces")
-                                                               defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindVault)];
         DeskPlaceStore *mstore = [[DeskPlaceStore alloc] initWithDictionary:PrefDict(@"DeskBoardMonitorPlaces")
                                                                defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindMonitor)];
         DeskPlaceStore *cstore = [[DeskPlaceStore alloc] initWithDictionary:PrefDict(@"DeskBoardCreditsPlaces")
                                                                defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindCredits)];
-        printf("配置：位置存档 卡片 %lu 档 / 弹药库 %lu 档 / 签到 %lu 档（按屏 × 点分辨率分键）\n",
-               (unsigned long)store.count, (unsigned long)vstore.count, (unsigned long)cstore.count);
+        DeskPlaceStore *pstore = [[DeskPlaceStore alloc] initWithDictionary:PrefDict(@"DeskBoardPayPlaces")
+                                                               defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindPay)];
+        printf("配置：位置存档 卡片 %lu 档 / 签到 %lu 档 / 金钱 %lu 档（按屏 × 点分辨率分键）\n",
+               (unsigned long)store.count, (unsigned long)cstore.count, (unsigned long)pstore.count);
 
         NSArray<NSDictionary *> *mine;
         if (expectHidden) {
@@ -199,14 +199,16 @@ int main(int argc, const char *argv[]) {
             return 1;
         }
 
-        // 卡片 272、弹药库 432、监视器 560（简略 272）、签到 700。
+        // 卡片 272、监视器 560（简略 272）、签到 700。
         // 简略监视器和卡片同尺寸，宽度不能再分家：先看窗口标题，再按两块各自的位置存档对距离。
         const NSSize kCardSize = { 272.0, 142.0 };
-        const NSSize kVaultSize = { 432.0, 294.0 };
         BOOL monitorCompact = [Pref(@"DeskBoardMonitorCompact") boolValue];
+        // 完整监视器 560×374：卡面内置总量临界条后从 330 长高，须与 monitor_view.m kMonitorViewHeight 一致。
         const NSSize kMonitorSize = monitorCompact ? (NSSize){ 272.0, 142.0 }
-                                                   : (NSSize){ 560.0, 330.0 };
+                                                   : (NSSize){ 560.0, 374.0 };
         const NSSize kCreditsSize = { 700.0, 132.0 };
+        // 金钱卡 2026-11-20 从 142 长到 152（上下各让出 10pt 边距），须与 pay_view.m kPayViewHeight 一致。
+        const NSSize kPaySize = { 272.0, 152.0 };
         const double kWarpPad = 60.0;
 
         NSScreen *(^hostOf)(NSRect) = ^NSScreen *(NSRect b) {
@@ -237,8 +239,8 @@ int main(int argc, const char *argv[]) {
 
         NSMutableArray *cards = [NSMutableArray array];
         NSMutableArray *credits = [NSMutableArray array];
-        NSMutableArray *vaults = [NSMutableArray array];
         NSMutableArray *mons = [NSMutableArray array];
+        NSMutableArray *pays = [NSMutableArray array];
         for (NSDictionary *d in mine) {
             NSRect r = RectOf(d[@"kCGWindowBounds"]);
             double w = r.size.width;
@@ -249,9 +251,6 @@ int main(int argc, const char *argv[]) {
                              || fabs(w - (kMonitorSize.width + kWarpPad * 2)) <= 2.0;
             if (fabs(w - kCreditsSize.width) <= 2.0) {
                 [credits addObject:d];
-            } else if (fabs(w - kVaultSize.width) <= 2.0 ||
-                       fabs(w - (kVaultSize.width + kWarpPad * 2)) <= 2.0) {
-                [vaults addObject:d];
             } else if (monitorDistinct && monitorSized) {
                 [mons addObject:d];
             } else if (cardSized) {
@@ -259,13 +258,18 @@ int main(int argc, const char *argv[]) {
                 // 用两块各自的摆位存档算落点，谁近算谁 —— 宽度这条路在这时已经完全失效。
                 NSString *wn = d[@"kCGWindowName"];
                 BOOL isMonitor = [wn isKindOfClass:[NSString class]] && [wn containsString:@"活动监视器"];
+                BOOL isPay = [wn isKindOfClass:[NSString class]] && [wn containsString:@"金钱计数器"];
                 NSScreen *host = hostOf(r);
-                if (!isMonitor && host) {
+                if (!isMonitor && !isPay && host) {
                     double dc = distToPlace(store, kCardSize, r, host);
                     double dm = distToPlace(mstore, kMonitorSize, r, host);
-                    if (dm + 1.0 < dc) isMonitor = YES;
+                    double dp = distToPlace(pstore, kPaySize, r, host);
+                    if (dp + 1.0 < MIN(dc, dm)) isPay = YES;
+                    else if (dm + 1.0 < dc) isMonitor = YES;
                 }
-                if (isMonitor) [mons addObject:d]; else [cards addObject:d];
+                if (isPay) [pays addObject:d];
+                else if (isMonitor) [mons addObject:d];
+                else [cards addObject:d];
             } else {
                 printf("⚠ 未知宽度的桌面层窗口 %.0fx%.0f\n", w, r.size.height);
             }
@@ -280,15 +284,6 @@ int main(int argc, const char *argv[]) {
             Say(vlayer == kLayerDesktop, @"%@层级=%ld（必须是桌面图标层，盖不到任何窗口上）",
                 name, (long)vlayer);
             Say([d[@"kCGWindowIsOnscreen"] boolValue], @"%@处于上屏状态", name);
-            if (checkAlpha) {
-                id alphaKey = d[@"kCGWindowAlpha"];
-                if (alphaKey) {
-                    double want = [Pref(@"DeskBoardVaultAlpha") doubleValue];
-                    if (want <= 0) want = 1.0;
-                    Say(fabs([alphaKey doubleValue] - want) <= 0.02,
-                        @"%@透明度 实测 %.2f（存档期望 %.2f）", name, [alphaKey doubleValue], want);
-                }
-            }
             BOOL warped = allowWarp &&
                 fabs(b.size.width - (card.width + kWarpPad * 2)) <= 2.0 &&
                 fabs(b.size.height - (card.height + kWarpPad * 2)) <= 2.0;
@@ -315,14 +310,6 @@ int main(int argc, const char *argv[]) {
                 body.origin.x, gotY, body.origin.x - x, gotY - edgeY);
         };
 
-        if (vaults.count == 0) {
-            BOOL userHidden = [Pref(@"DeskBoardVaultHidden") boolValue];
-            printf("⚠ 弹药库位置校验本轮未执行：没有可检的窗口（%s）\n",
-                   userHidden ? "用户已隐藏" : "多半是被别的窗口盖住触发了自动收起");
-        } else {
-            printf("弹药库窗口检出 %lu 个\n", (unsigned long)vaults.count);
-            for (NSDictionary *d in vaults) checkWidget(@"弹药库", vstore, d, kVaultSize, YES, YES);
-        }
         if (mons.count == 0) {
             BOOL userHidden = [Pref(@"DeskBoardMonitorHidden") boolValue];
             printf("⚠ 活动监视器位置校验本轮未执行：没有可检的窗口（%s）\n",
@@ -337,6 +324,14 @@ int main(int argc, const char *argv[]) {
             Say(credits.count == screens.count, @"每屏一个签到窗口：检出 %lu / 屏幕 %lu",
                 (unsigned long)credits.count, (unsigned long)screens.count);
             for (NSDictionary *d in credits) checkWidget(@"签到", cstore, d, kCreditsSize, NO, NO);
+        }
+
+        if ([Pref(@"DeskBoardPayHidden") boolValue]) {
+            printf("⚠ 金钱计数器用户已隐藏，跳过位置校验\n");
+        } else {
+            Say(pays.count == screens.count, @"每屏一个金钱计数器窗口：检出 %lu / 屏幕 %lu",
+                (unsigned long)pays.count, (unsigned long)screens.count);
+            for (NSDictionary *d in pays) checkWidget(@"金钱计数器", pstore, d, kPaySize, NO, NO);
         }
 
         Say(cards.count == screens.count, @"每屏一个卡片窗口：检出 %lu / 屏幕 %lu",
@@ -365,9 +360,9 @@ int main(int argc, const char *argv[]) {
 
             // 期望位置从"这块屏这个分辨率"的存档里取（含同屏兜底），和 App 同一套规则。
             // 注意是"比该对齐的那条横边"，不是照抄 App 的还原公式：b 和 vis 已经是
-            // 左上原点，y 轴和 App 的左下原点相反。理由同弹药库那段注释。
+            // 左上原点，y 轴和 App 的左下原点相反。
             DeskPlace p = [store placeForScreen:host];
-            double cardW = 272.0;   // panel_view.m 的 kDeskPanelWidth（弹药库式卡片）
+            double cardW = 272.0;   // panel_view.m 的 kDeskPanelWidth
             CGFloat x = (p.corner == 1 || p.corner == 3) ? NSMaxX(vis) - cardW - p.dx : vis.origin.x + p.dx;
             CGFloat edgeY = (p.corner >= 2) ? NSMaxY(vis) - p.dy : vis.origin.y + p.dy;   // 该对齐的那条横边
             CGFloat gotY  = (p.corner >= 2) ? NSMaxY(cb) : cb.origin.y;

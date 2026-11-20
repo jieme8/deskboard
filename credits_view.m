@@ -3,7 +3,7 @@
 #import "qoder_credits.h"
 #import "workbuddy_credits.h"
 #import "backdrop.h"
-#import "vault_art.h"
+#import "desk_art.h"
 
 const CGFloat kCreditsViewWidth = 700.0;
 const CGFloat kCreditsViewHeight = 132.0;
@@ -14,13 +14,19 @@ static const CGFloat kPadBottom = 8.0;
 static const CGFloat kTileGap = 10.0;
 static const CGFloat kTilePadX = 9.0;
 static const CGFloat kTilePadTop = 7.0;
+// 顶行 20pt：平台名 + 右侧 54×20「打开」；签到胶囊下沉到状态行右侧
+static const CGFloat kHeadHeight = 20.0;
+static const CGFloat kOpenButtonWidth = 54.0;
+static const CGFloat kOpenButtonHeight = 20.0;
+static const CGFloat kStatusRowTop = 56.0;   // 相对 top 的偏移；胶囊 13pt 高
+static NSString *const kOpenButtonText = @"打开";
 static const NSInteger kSlotCount = 4;
 
 static NSColor *CreditsRed(void) {
     return [NSColor colorWithSRGBRed:1.0 green:0.42 blue:0.42 alpha:1.0];
 }
 
-// 和卡片面板的 PanelAmber 同一支琥珀；VaultWarn 是珊瑚红，不能拿来当“待签”
+// 和卡片面板的 PanelAmber 同一支琥珀；DeskWarn 是珊瑚红，不能拿来当“待签”
 static NSColor *CreditsAmber(void) {
     return [NSColor colorWithSRGBRed:1.0 green:0.77 blue:0.42 alpha:1.0];
 }
@@ -29,7 +35,7 @@ static NSColor *SlotStatusColor(DeskCreditsSlot *s) {
     switch (s.kind) {
         case DeskCreditsSlotKindSigned:
         case DeskCreditsSlotKindClaimed:
-            return VaultCyan();
+            return DeskCyan();
         case DeskCreditsSlotKindPending:
         case DeskCreditsSlotKindWorking:
             return CreditsAmber();
@@ -37,7 +43,7 @@ static NSColor *SlotStatusColor(DeskCreditsSlot *s) {
         case DeskCreditsSlotKindError:
             return CreditsRed();
         default:
-            return VaultMuted();
+            return DeskMuted();
     }
 }
 
@@ -80,9 +86,9 @@ static DeskCreditsPillTone SlotPillTone(DeskCreditsSlot *s) {
 static NSColor *SlotPillColor(DeskCreditsSlot *s) {
     switch (SlotPillTone(s)) {
         case DeskCreditsPillToneAmber: return CreditsAmber();
-        case DeskCreditsPillToneCyan: return VaultCyan();
+        case DeskCreditsPillToneCyan: return DeskCyan();
         case DeskCreditsPillToneRed: return CreditsRed();
-        default: return VaultMuted();
+        default: return DeskMuted();
     }
 }
 
@@ -144,12 +150,19 @@ static void DrawTextIn(NSString *text, NSRect rect, NSFont *font, NSColor *color
     [text drawInRect:rect withAttributes:a];
 }
 
+
 static NSFont *Mono(CGFloat size, NSFontWeight weight) {
     return [NSFont monospacedSystemFontOfSize:size weight:weight];
 }
 
 static NSFont *MonoDigits(CGFloat size, NSFontWeight weight) {
     return [NSFont monospacedDigitSystemFontOfSize:size weight:weight];
+}
+
+static CGFloat CreditsPillWidth(DeskCreditsSlot *s) {
+    NSFont *font = Mono(7.5, PillActionable(s) ? NSFontWeightBold : NSFontWeightSemibold);
+    CGFloat tw = [SlotPillText(s) sizeWithAttributes:CreditsAttrs(font, DeskPaper(), NO)].width;
+    return MAX(34.0, tw + 11.0);
 }
 
 static NSString *CreditsShortDay(NSString *key) {
@@ -189,11 +202,8 @@ static NSString *CreditsEventVerb(DeskCreditsSlot *s) {
 }
 
 static NSString *CreditsLastEventText(DeskCreditsSlot *s) {
-    if (!s.lastCheckInDayKey.length) {
-        return [NSString stringWithFormat:@"最近%@ —", CreditsEventVerb(s)];
-    }
-    return [NSString stringWithFormat:@"最近%@ %@",
-            CreditsEventVerb(s), CreditsShortDay(s.lastCheckInDayKey)];
+    if (!s.lastCheckInDayKey.length) return @"上次 —";
+    return [NSString stringWithFormat:@"上次 %@", CreditsShortDay(s.lastCheckInDayKey)];
 }
 
 static NSString *CreditsLastEventFullText(DeskCreditsSlot *s) {
@@ -243,6 +253,7 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
 - (void)drawStreak:(DeskCreditsSlot *)s at:(NSPoint)p;
 - (void)drawClaim:(DeskCreditsSlot *)s at:(NSPoint)p color:(NSColor *)color;
 - (void)drawPlanLine:(NSString *)line in:(NSRect)rect shadow:(BOOL)shadow;
+- (void)drawOpenButtonInRect:(NSRect)r;
 - (void)drawPill:(NSString *)text color:(NSColor *)color right:(CGFloat)right y:(CGFloat)y
       actionable:(BOOL)actionable;
 @end
@@ -257,6 +268,7 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     BOOL _dragging;
     BOOL _pressMoved;      // 按下后位移过阈值（锁定时不挪窗，但仍要吃掉这次点击）
     BOOL _pressPill;
+    BOOL _pressOpen;
     NSInteger _pressSlot;
 }
 
@@ -265,6 +277,7 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
 - (instancetype)initWithFrame:(NSRect)frameRect {
     if ((self = [super initWithFrame:frameRect])) {
         _pressSlot = -1;
+        _pressOpen = NO;
     }
     return self;
 }
@@ -289,6 +302,7 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     [super resetCursorRects];
     for (NSInteger i = 0; i < (NSInteger)self.center.slots.count && i < kSlotCount; i++) {
         DeskCreditsSlot *s = self.center.slots[(NSUInteger)i];
+        [self addCursorRect:[self openRectForVerify:i] cursor:[NSCursor pointingHandCursor]];
         if (PillActionable(s)) {
             [self addCursorRect:[self pillRectForVerify:i] cursor:[NSCursor pointingHandCursor]];
         }
@@ -311,16 +325,23 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     return NSMakeRect(kPadX + index * (tileW + kTileGap), top, tileW, h);
 }
 
+- (NSRect)openRectForVerify:(NSInteger)index {
+    if (index < 0 || index >= kSlotCount) return NSZeroRect;
+    NSRect tile = [self slotRectForVerify:index];
+    CGFloat right = NSMaxX(tile) - kTilePadX;
+    return NSMakeRect(right - kOpenButtonWidth, NSMinY(tile) + kTilePadTop,
+                      kOpenButtonWidth, kOpenButtonHeight);
+}
+
+- (NSString *)openTextForVerify { return kOpenButtonText; }
+
 - (NSRect)pillRectForVerify:(NSInteger)index {
     if (index < 0 || index >= (NSInteger)self.center.slots.count) return NSZeroRect;
     DeskCreditsSlot *s = self.center.slots[(NSUInteger)index];
-    NSString *text = SlotPillText(s);
-    NSFont *font = Mono(7.0, PillActionable(s) ? NSFontWeightBold : NSFontWeightSemibold);
-    CGFloat tw = [text sizeWithAttributes:CreditsAttrs(font, VaultPaper(), NO)].width;
-    CGFloat w = MAX(34.0, tw + 11.0);
+    CGFloat w = CreditsPillWidth(s);
     NSRect tile = [self slotRectForVerify:index];
     CGFloat right = NSMaxX(tile) - kTilePadX;
-    CGFloat y = NSMinY(tile) + kTilePadTop - 1.0;
+    CGFloat y = NSMinY(tile) + kTilePadTop + kStatusRowTop;
     return NSMakeRect(right - w, y, w, 13.0);
 }
 
@@ -431,7 +452,18 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
                 if (tr.total >= 0) [t appendFormat:@" / %@", DeskCreditsFormatPoints(tr.total)];
                 if (tr.consumed >= 0) [t appendFormat:@" · 已用 %@", DeskCreditsFormatPoints(tr.consumed)];
             }
-            [t appendString:@"\n不自动续期（刷新会踢掉 IDE）"];
+            [t appendString:@"\n自动续期：IDE 关闭时剩 <3 天自动换新"];
+            if (tr.renewedAt > 0) {
+                NSDateFormatter *rf = [[NSDateFormatter alloc] init];
+                rf.dateFormat = @"MM-dd HH:mm";
+                [t appendFormat:@"\n上次续期 %@", [rf stringFromDate:[NSDate dateWithTimeIntervalSince1970:tr.renewedAt]]];
+            }
+            if (tr.refreshExpiresAt > 0) {
+                NSDateFormatter *rf = [[NSDateFormatter alloc] init];
+                rf.dateFormat = @"yyyy-MM-dd";
+                [t appendFormat:@"\nrefreshToken 有效至 %@",
+                 [rf stringFromDate:[NSDate dateWithTimeIntervalSince1970:tr.refreshExpiresAt]]];
+            }
             [t appendFormat:@"\n上次同步 %@", DeskCreditsSyncText(tr.lastSyncAt, now)];
         }
         if (s.platform == DeskCreditsPlatformQoder && c.qoder) {
@@ -487,8 +519,9 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
             [t appendString:s.platform == DeskCreditsPlatformTrae
                 ? @"\n点一下这一格打开 Trae" : @"\n点一下这一格发起授权"];
         }
+        [t appendFormat:@"\n点顶行右侧「打开」启动 %@", s.name];
         if (s.kind != DeskCreditsSlotKindUnconnected && s.kind != DeskCreditsSlotKindWorking) {
-            [t appendString:@"\n点右上角「签到」可手动补签"];
+            [t appendString:@"\n点状态行右侧「签到」可手动补签"];
         }
         if (s.hint.length) [t appendFormat:@"\n%@", s.hint];
     }
@@ -591,10 +624,10 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     [clip addClip];
     switch (self.style) {
         case DeskStylePlate:
-            VaultDrawPlatePlate(b, [self sampledWallpaper], -1, 0);
+            DeskDrawPlatePlate(b, [self sampledWallpaper], -1, 0);
             break;
         case DeskStyleFeather:
-            VaultDrawPlateFeather(b);
+            DeskDrawPlateFeather(b);
             break;
         case DeskStyleHUD:
         case DeskStyleBare:
@@ -607,10 +640,10 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
                                                             xRadius:14.0
                                                             yRadius:14.0];
         edge.lineWidth = 1.0;
-        [[VaultCyan() colorWithAlphaComponent:0.16] setStroke];
+        [[DeskCyan() colorWithAlphaComponent:0.16] setStroke];
         [edge stroke];
     }
-    if (!glass) VaultDrawReticle(b, 6.0, 13.0, VaultCyan(), 0.45, 1.2);
+    if (!glass) DeskDrawReticle(b, 6.0, 13.0, DeskCyan(), 0.45, 1.2);
 
     // 四个槽：整块只有槽，没有抬头和表尾
     for (NSInteger i = 0; i < kSlotCount; i++) {
@@ -628,7 +661,7 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     CGFloat w = MAX(34.0, tw + 11.0);
     NSRect r = NSMakeRect(right - w, y, w, 13.0);
     NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:6.5 yRadius:6.5];
-    [[VaultInk() colorWithAlphaComponent:actionable ? 0.72 : 0.55] setFill];
+    [[DeskInk() colorWithAlphaComponent:actionable ? 0.72 : 0.55] setFill];
     [p fill];
     [[color colorWithAlphaComponent:actionable ? 0.18 : 0.10] setFill];
     [p fill];
@@ -640,28 +673,27 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
         withAttributes:a];
 }
 
+- (void)drawOpenButtonInRect:(NSRect)r {
+    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:6.0 yRadius:6.0];
+    [[DeskPaper() colorWithAlphaComponent:0.035] setFill];
+    [p fill];
+    [[DeskPaper() colorWithAlphaComponent:0.22] setStroke];
+    p.lineWidth = 1.0;
+    [p stroke];
+
+    NSFont *font = [NSFont systemFontOfSize:9.0 weight:NSFontWeightSemibold];
+    NSMutableAttributedString *as = [[NSMutableAttributedString alloc] initWithString:kOpenButtonText
+        attributes:CreditsAttrs(font, [DeskPaper() colorWithAlphaComponent:0.86], NO)];
+    [as appendAttributedString:[[NSAttributedString alloc] initWithString:@"  ↗"
+        attributes:CreditsAttrs(font, [DeskCyan() colorWithAlphaComponent:0.72], NO)]];
+    NSSize sz = [as size];
+    [as drawAtPoint:NSMakePoint(NSMidX(r) - sz.width / 2.0, NSMidY(r) - sz.height / 2.0)];
+}
+
 - (void)drawPlanLine:(NSString *)line in:(NSRect)rect shadow:(BOOL)shadow {
     NSFont *font = Mono(7.4, NSFontWeightRegular);
-    NSColor *base = [VaultPaper() colorWithAlphaComponent:0.72];
-    NSDictionary *a = CreditsAttrs(font, base, NO);
-    BOOL warn = [line containsString:@"不自动续期"];
-    if (!warn) {
-        DrawTextIn(line, rect, font, base, NO, NSTextAlignmentLeft);
-        return;
-    }
-    NSRange sep = [line rangeOfString:@" · " options:NSBackwardsSearch];
-    if (sep.location == NSNotFound) {
-        DrawTextIn(line, rect, font, base, NO, NSTextAlignmentLeft);
-        return;
-    }
-    NSString *head = [line substringToIndex:sep.location];
-    NSString *tail = [line substringFromIndex:NSMaxRange(sep)];
-    NSString *prefix = [head stringByAppendingString:@" · "];
-    CGFloat pw = [prefix sizeWithAttributes:a].width;
-    [prefix drawAtPoint:rect.origin withAttributes:a];
-    NSRect tr = NSMakeRect(rect.origin.x + pw, rect.origin.y,
-                           MAX(0, NSWidth(rect) - pw), NSHeight(rect));
-    DrawTextIn(tail, tr, font, CreditsAmber(), NO, NSTextAlignmentLeft);
+    NSColor *base = [DeskPaper() colorWithAlphaComponent:0.72];
+    DrawTextIn(line, rect, font, base, NO, NSTextAlignmentLeft);
 }
 
 - (void)drawRecord:(DeskCreditsSlot *)s atX:(CGFloat)x right:(CGFloat)right top:(CGFloat)y {
@@ -675,13 +707,13 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     BOOL showDate = CreditsRecordShowsDate(s);
     NSString *date = showDate ? CreditsRecordDateText(s) : @"";
     NSColor *valueColor = s.recordMax < 0
-        ? [VaultPaper() colorWithAlphaComponent:0.45]
-        : (s.recordNewHigh ? VaultCyanBright() : VaultPaper());
-    NSColor *dateColor = s.recordNewHigh ? VaultCyanBright()
-                                         : [VaultPaper() colorWithAlphaComponent:0.72];
-    NSDictionary *la = CreditsAttrs(labelFont, [VaultPaper() colorWithAlphaComponent:0.70], NO);
+        ? [DeskPaper() colorWithAlphaComponent:0.45]
+        : (s.recordNewHigh ? DeskCyanBright() : DeskPaper());
+    NSColor *dateColor = s.recordNewHigh ? DeskCyanBright()
+                                         : [DeskPaper() colorWithAlphaComponent:0.72];
+    NSDictionary *la = CreditsAttrs(labelFont, [DeskPaper() colorWithAlphaComponent:0.70], NO);
     NSDictionary *va = CreditsAttrs(valueFont, valueColor, NO);
-    NSDictionary *ua = CreditsAttrs(unitFont, [VaultPaper() colorWithAlphaComponent:0.68], NO);
+    NSDictionary *ua = CreditsAttrs(unitFont, [DeskPaper() colorWithAlphaComponent:0.68], NO);
     NSDictionary *da = CreditsAttrs(dateFont, dateColor, NO);
     NSSize ls = [label sizeWithAttributes:la];
     NSSize vs = [value sizeWithAttributes:va];
@@ -714,7 +746,7 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
             [tri lineToPoint:NSMakePoint(tx + 3.2, ty + 4.0)];
             [tri lineToPoint:NSMakePoint(tx + 1.6, ty)];
             [tri closePath];
-            [VaultCyanBright() setFill];
+            [DeskCyanBright() setFill];
             [tri fill];
         }
     }
@@ -731,28 +763,29 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     const CGFloat railH = 4.0;
     CGFloat width = right - x;
     if (width <= 0) return;
-    CGFloat pitch = width / 90.0;
-    CGFloat tickW = MAX(0.6, pitch - 0.45);
-    // 全宽轨道：只有 3 天数据时，90 个空格不会缩成右侧一撮几乎看不见的点。
-    // 轨道只表示“90 天窗口”，不代表有采样；有采样的天再画短柱。
-    [[VaultMuted() colorWithAlphaComponent:0.12] setFill];
+    // 全宽轨道：只有几天数据时，空格不会缩成右侧一撮几乎看不见的点。
+    // 轨道只表示窗口长度，不代表有采样；有采样的天再画短柱。
+    [[DeskMuted() colorWithAlphaComponent:0.12] setFill];
     NSRectFill(NSMakeRect(x, y + railH - 1.0, width, 1.0));
-    for (NSInteger i = 0; i < 90; i++) {
-        NSInteger flags = i < (NSInteger)s.recordRail.count
-            ? s.recordRail[(NSUInteger)i].integerValue : DeskCreditsRecordRailMissing;
+    NSInteger n = (NSInteger)s.recordRail.count;
+    if (n <= 0) return;
+    CGFloat pitch = width / (CGFloat)n;
+    CGFloat tickW = MAX(0.6, pitch - 0.45);
+    for (NSInteger i = 0; i < n; i++) {
+        NSInteger flags = s.recordRail[(NSUInteger)i].integerValue;
         BOOL sampled = (flags & DeskCreditsRecordRailSampled) != 0;
         if (!sampled) continue;
         BOOL peak = (flags & DeskCreditsRecordRailPeak) != 0;
         BOOL today = (flags & DeskCreditsRecordRailToday) != 0;
         CGFloat h = 2.0;
-        NSColor *c = [VaultCyan() colorWithAlphaComponent:0.30];
+        NSColor *c = [DeskCyan() colorWithAlphaComponent:0.30];
         if (today) {
             h = 3.0;
             c = CreditsAmber();
         }
         if (peak) {
             h = railH;
-            c = VaultCyanBright();
+            c = DeskCyanBright();
         }
         CGFloat ty = y + (railH - h);
         [c setFill];
@@ -765,15 +798,15 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
 }
 
 - (void)drawCycle:(DeskCreditsSlot *)s at:(NSPoint)p {
-    NSColor *dim = [VaultMuted() colorWithAlphaComponent:0.22];
+    NSColor *dim = [DeskMuted() colorWithAlphaComponent:0.22];
     for (NSInteger i = 0; i < 7; i++) {
         NSInteger st = i < (NSInteger)s.cycleStates.count
             ? s.cycleStates[(NSUInteger)i].integerValue : 0;
         BOOL bonus = i < (NSInteger)s.cycleBonuses.count
             && s.cycleBonuses[(NSUInteger)i].boolValue;
         NSColor *c = dim;
-        if (st == 1) c = bonus ? VaultCyanBright() : VaultCyan();
-        if (st == 2) c = VaultCyanBright();
+        if (st == 1) c = bonus ? DeskCyanBright() : DeskCyan();
+        if (st == 2) c = DeskCyanBright();
         if (st == 3) c = CreditsAmber();
         [c setFill];
         NSRectFill(NSMakeRect(p.x + i * 6.0, p.y, 4.0, 4.0));
@@ -789,12 +822,12 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
 
 - (void)drawLoginLife:(DeskCreditsSlot *)s at:(NSPoint)p {
     NSRect track = NSMakeRect(p.x, p.y + 3.0, 40.0, 3.0);
-    [[VaultMuted() colorWithAlphaComponent:0.16] setFill];
+    [[DeskMuted() colorWithAlphaComponent:0.16] setFill];
     NSRectFill(track);
     double total = s.loginTotalDays > 0 ? s.loginTotalDays : 30.0;
     double frac = s.loginTotalDays > 0 ? MIN(1.0, MAX(0.0, s.loginDays / total)) : 0.0;
     if (frac > 0) {
-        NSColor *c = s.loginWarn ? CreditsAmber() : VaultCyan();
+        NSColor *c = s.loginWarn ? CreditsAmber() : DeskCyan();
         [c setFill];
         NSRectFill(NSMakeRect(track.origin.x, track.origin.y,
                               MAX(1.0, NSWidth(track) * frac), 3.0));
@@ -804,7 +837,7 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
 - (void)drawStreak:(DeskCreditsSlot *)s at:(NSPoint)p {
     NSInteger lit = MAX(0, MIN(s.streakCount, 7));
     for (NSInteger i = 0; i < 7; i++) {
-        NSColor *c = i < lit ? VaultCyan() : [VaultMuted() colorWithAlphaComponent:0.22];
+        NSColor *c = i < lit ? DeskCyan() : [DeskMuted() colorWithAlphaComponent:0.22];
         [c setFill];
         NSRectFill(NSMakeRect(p.x + i * 6.0, p.y, 4.0, 4.0));
     }
@@ -815,7 +848,7 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
         ? [NSString stringWithFormat:@"%ld 项活动", (long)s.claimCount]
         : @"可领 —";
     NSFont *font = Mono(6.8, NSFontWeightMedium);
-    NSColor *chipColor = s.claimCount >= 0 ? VaultCyan() : VaultMuted();
+    NSColor *chipColor = s.claimCount >= 0 ? DeskCyan() : DeskMuted();
     NSDictionary *a = CreditsAttrs(font, chipColor, NO);
     CGFloat tw = [txt sizeWithAttributes:a].width;
     NSRect chip = NSMakeRect(p.x, p.y - 4.0, tw + 7.0, 10.0);
@@ -829,12 +862,12 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     CGFloat dx = NSMaxX(chip) + 3.0;
     NSRect dot = NSMakeRect(dx, p.y - 1.0, 4.0, 4.0);
     if (s.deviceReady) {
-        [VaultCyan() setFill];
+        [DeskCyan() setFill];
         NSRectFill(dot);
     } else {
         NSBezierPath *ring = [NSBezierPath bezierPathWithRect:NSInsetRect(dot, 0.5, 0.5)];
         ring.lineWidth = 1.0;
-        [[VaultMuted() colorWithAlphaComponent:0.55] setStroke];
+        [[DeskMuted() colorWithAlphaComponent:0.55] setStroke];
         [ring stroke];
     }
     (void)color;
@@ -845,85 +878,114 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     BOOL off = (s.kind == DeskCreditsSlotKindUnconnected);
     NSColor *statusColor = SlotStatusColor(s);
     NSRect body = NSInsetRect(tile, 0.5, 0.5);
-    VaultDrawInkPlate(body, 9.0, off ? 0.42 : 0.56, off ? 0.10 : 0.14);
+    DeskDrawInkPlate(body, 9.0, off ? 0.42 : 0.56, off ? 0.10 : 0.14);
 
     CGFloat x = NSMinX(tile) + kTilePadX;
     CGFloat right = NSMaxX(tile) - kTilePadX;
     CGFloat top = NSMinY(tile) + kTilePadTop;
 
-    // 状态灯 + 平台名 + 胶囊
+    // 顶行：状态灯 + 平台名 + 右侧「打开」按钮
     NSColor *ledColor = statusColor;
+    CGFloat ledY = top + (kHeadHeight - 5.0) / 2.0;
     if (off) {
-        NSBezierPath *ring = [NSBezierPath bezierPathWithRect:NSInsetRect(NSMakeRect(x, top + 4.0, 5.0, 5.0), 0.5, 0.5)];
+        NSBezierPath *ring = [NSBezierPath bezierPathWithRect:NSInsetRect(NSMakeRect(x, ledY, 5.0, 5.0), 0.5, 0.5)];
         ring.lineWidth = 1.0;
-        [[VaultMuted() colorWithAlphaComponent:0.55] setStroke];
+        [[DeskMuted() colorWithAlphaComponent:0.55] setStroke];
         [ring stroke];
     } else {
         [ledColor setFill];
-        NSRectFill(NSMakeRect(x, top + 4.0, 5.0, 5.0));
+        NSRectFill(NSMakeRect(x, ledY, 5.0, 5.0));
     }
     NSFont *nameFont = [NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold];
-    NSColor *nameColor = off ? [VaultPaper() colorWithAlphaComponent:0.68] : VaultPaper();
-    [s.name drawAtPoint:NSMakePoint(x + 9.0, top)
+    NSColor *nameColor = off ? [DeskPaper() colorWithAlphaComponent:0.68] : DeskPaper();
+    CGFloat nameH = nameFont.ascender - nameFont.descender;
+    [s.name drawAtPoint:NSMakePoint(x + 9.0, top + MAX(0.0, (kHeadHeight - nameH) / 2.0))
          withAttributes:CreditsAttrs(nameFont, nameColor, NO)];
-    [self drawPill:SlotPillText(s) color:SlotPillColor(s)
-              right:right y:top - 1.0 actionable:PillActionable(s)];
+    NSRect openRect = NSMakeRect(right - kOpenButtonWidth, top,
+                                 kOpenButtonWidth, kOpenButtonHeight);
+    [self drawOpenButtonInRect:openRect];
 
     // 副行：套餐 / 版本 / 接入方式
     [self drawPlanLine:s.planLine
-                    in:NSMakeRect(x, top + 15.0, right - x, 10.0)
+                    in:NSMakeRect(x, top + 21.0, right - x, 10.0)
                 shadow:NO];
 
     // 主读数
     NSFont *bigFont = MonoDigits(22.0, NSFontWeightBold);
+    CGFloat balanceY = top + 31.0;
     if (off) {
-        [@"待接入" drawAtPoint:NSMakePoint(x, top + 30.0)
+        [@"待接入" drawAtPoint:NSMakePoint(x, balanceY)
                  withAttributes:CreditsAttrs([NSFont systemFontOfSize:13.0 weight:NSFontWeightSemibold],
-                                             VaultMuted(), NO)];
+                                             DeskMuted(), NO)];
     } else if (s.balance < 0) {
-        [@"—" drawAtPoint:NSMakePoint(x, top + 28.0)
-            withAttributes:CreditsAttrs(bigFont, [VaultPaper() colorWithAlphaComponent:0.45], NO)];
+        [@"—" drawAtPoint:NSMakePoint(x, balanceY)
+            withAttributes:CreditsAttrs(bigFont, [DeskPaper() colorWithAlphaComponent:0.45], NO)];
     } else {
         NSString *bal = DeskCreditsFormatPoints(s.balance);
-        NSDictionary *ba = CreditsAttrs(bigFont, VaultPaper(), NO);
-        [bal drawAtPoint:NSMakePoint(x, top + 28.0) withAttributes:ba];
+        NSDictionary *ba = CreditsAttrs(bigFont, DeskPaper(), NO);
+        [bal drawAtPoint:NSMakePoint(x, balanceY) withAttributes:ba];
         NSSize bs = [bal sizeWithAttributes:ba];
         NSFont *unitFont = Mono(7.5, NSFontWeightRegular);
         [s.unit drawAtPoint:NSMakePoint(x + bs.width + 4.0,
-                                        top + 28.0 + (bs.height - [unitFont ascender] - 1.0))
+                                        balanceY + (bs.height - [unitFont ascender] - 1.0))
              withAttributes:CreditsAttrs(unitFont,
-                                         [VaultPaper() colorWithAlphaComponent:0.72], NO)];
+                                         [DeskPaper() colorWithAlphaComponent:0.72], NO)];
     }
 
-    // 今日结果 + 最近签到（状态行右侧）
+    // 状态行：今日结果 + 上次日期 + 右侧签到胶囊
+    CGFloat statusY = top + kStatusRowTop;
     NSFont *statusFont = [NSFont systemFontOfSize:9.5 weight:NSFontWeightSemibold];
-    NSColor *statusTextColor = off ? VaultMuted() : statusColor;
+    NSColor *statusTextColor = off ? DeskMuted() : statusColor;
     NSString *eventText = CreditsLastEventVisible(s) ? CreditsLastEventText(s) : nil;
     NSFont *eventFont = Mono(7.8, NSFontWeightMedium);
     NSDictionary *eventAttrs = CreditsAttrs(eventFont,
-        [VaultPaper() colorWithAlphaComponent:0.78], NO);
+        [DeskPaper() colorWithAlphaComponent:0.78], NO);
     CGFloat eventW = eventText ? [eventText sizeWithAttributes:eventAttrs].width : 0;
-    CGFloat statusMax = right - x;
+    CGFloat statusW = [s.statusText sizeWithAttributes:CreditsAttrs(statusFont, statusTextColor, NO)].width;
+    CGFloat pillW = CreditsPillWidth(s);
+    CGFloat pillX = right - pillW;
+    CGFloat statusMax = pillX - 6.0 - x;
+    CGFloat eventX = 0;
     if (eventText) {
-        CGFloat room = statusMax - eventW - 6.0;
-        if (room < 36.0) {
-            eventText = nil;
-            eventW = 0;
+        CGFloat fullX = pillX - 6.0 - eventW;
+        if (fullX - 6.0 - x >= statusW + 2.0) {
+            eventX = fullX;
+            statusMax = fullX - 6.0 - x;
         } else {
-            statusMax = room;
+            // 状态文案太长（如「已签 +1,000」）时，先把「上次 11/10」缩成「11/10」
+            NSString *shortEvent = s.lastCheckInDayKey.length
+                ? CreditsShortDay(s.lastCheckInDayKey) : @"";
+            CGFloat shortW = shortEvent.length
+                ? [shortEvent sizeWithAttributes:eventAttrs].width : 0;
+            CGFloat shortX = pillX - 6.0 - shortW;
+            if (shortW > 0 && shortX - 6.0 - x >= statusW + 2.0) {
+                eventText = shortEvent;
+                eventW = shortW;
+                eventX = shortX;
+                statusMax = shortX - 6.0 - x;
+            } else {
+                eventText = nil;
+                eventW = 0;
+                statusMax = pillX - 6.0 - x;
+            }
         }
     }
-    DrawTextIn(s.statusText, NSMakeRect(x, top + 57.0, statusMax, 11.0),
+    CGFloat statusTextH = statusFont.ascender - statusFont.descender;
+    DrawTextIn(s.statusText,
+               NSMakeRect(x, statusY + MAX(0.0, (13.0 - statusTextH) / 2.0), MAX(0, statusMax), 13.0),
                statusFont, statusTextColor, NO, NSTextAlignmentLeft);
     if (eventText) {
-        [eventText drawAtPoint:NSMakePoint(right - eventW, top + 57.8)
+        CGFloat eventH = eventFont.ascender - eventFont.descender;
+        [eventText drawAtPoint:NSMakePoint(eventX, statusY + MAX(0.0, (13.0 - eventH) / 2.0))
                withAttributes:eventAttrs];
     }
+    [self drawPill:SlotPillText(s) color:SlotPillColor(s)
+              right:right y:statusY actionable:PillActionable(s)];
 
-    // 底部：已接入槽用 90 天记录行 + 记录尺替代原来的 1pt 分隔线
+    // 底部：已接入槽用记录行 + 记录尺替代原来的 1pt 分隔线
     CGFloat footY = NSMaxY(tile) - 17.0;
     if (off) {
-        [[VaultCyan() colorWithAlphaComponent:0.08] setFill];
+        [[DeskCyan() colorWithAlphaComponent:0.08] setFill];
         NSRectFill(NSMakeRect(x, footY - 5.0, right - x, 1.0));
     } else {
         [self drawRecord:s atX:x right:right top:footY - 19.0];
@@ -950,10 +1012,10 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
         default:
             break;
     }
-    NSColor *footColor = VaultPaper();
-    if (off) footColor = VaultMuted();
+    NSColor *footColor = DeskPaper();
+    if (off) footColor = DeskMuted();
     else if (s.visual == DeskCreditsVisualLoginLife && s.loginWarn) footColor = CreditsAmber();
-    else if (s.visual == DeskCreditsVisualClaim) footColor = VaultMuted();
+    else if (s.visual == DeskCreditsVisualClaim) footColor = DeskMuted();
     NSFont *footFont = Mono(8.0, NSFontWeightMedium);
     DrawTextIn(s.footerText,
                NSMakeRect(vx, footY, MAX(0, right - vx), 10.0),
@@ -966,16 +1028,22 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     NSInteger idx = [self slotIndexAtPoint:p];
     _pressSlot = idx;
-    _pressPill = (idx >= 0 && idx < (NSInteger)self.center.slots.count
+    BOOL valid = (idx >= 0 && idx < (NSInteger)self.center.slots.count);
+    _pressOpen = (valid && NSPointInRect(p, [self openRectForVerify:idx]));
+    _pressPill = (valid && !_pressOpen
                   && NSPointInRect(p, [self pillRectForVerify:idx])
                   && PillActionable(self.center.slots[(NSUInteger)idx]));
-    if (event.clickCount == 2 && idx >= 0 && idx < (NSInteger)self.center.slots.count) {
+    if (event.clickCount == 2 && valid) {
         DeskCreditsPlatform platform = self.center.slots[(NSUInteger)idx].platform;
+        BOOL open = _pressOpen;
         BOOL pill = _pressPill;
         _pressSlot = -1;
+        _pressOpen = NO;
         _pressPill = NO;
         _dragging = NO;
-        if (pill) {
+        if (open) {
+            if (self.onSlotOpenApp) self.onSlotOpenApp(platform);
+        } else if (pill) {
             if (self.onSlotCheckNow) self.onSlotCheckNow(platform);
         } else if (self.onSlotDoubleClick) {
             self.onSlotDoubleClick(platform);
@@ -1014,8 +1082,10 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
 - (void)mouseUp:(NSEvent *)event {
     (void)event;
     NSInteger idx = _pressSlot;
+    BOOL open = _pressOpen;
     BOOL pill = _pressPill;
     _pressSlot = -1;
+    _pressOpen = NO;
     _pressPill = NO;
     BOOL moved = _pressMoved;
     _pressMoved = NO;
@@ -1026,7 +1096,9 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     }
     if (idx >= 0 && idx < (NSInteger)self.center.slots.count) {
         DeskCreditsPlatform platform = self.center.slots[(NSUInteger)idx].platform;
-        if (pill) {
+        if (open) {
+            if (self.onSlotOpenApp) self.onSlotOpenApp(platform);
+        } else if (pill) {
             if (self.onSlotCheckNow) self.onSlotCheckNow(platform);
         } else if (self.onSlotActivate) {
             self.onSlotActivate(platform);

@@ -37,7 +37,7 @@ DeskPanelLevel DeskPanelIPv4Level(NSString *address);
 @interface DeskPanelView : NSView
 @property (nonatomic, strong) DeskModel *model;
 @property (nonatomic, assign) DeskStyle style;
-// 视图要播动效了：把停掉的 60fps 动画表叫回来（和弹药库/活动监视器同一条路）
+// 视图要播动效了：把停掉的 60fps 动画表叫回来（和活动监视器同一条路）
 @property (nonatomic, copy) void (^onNeedFrames)(void);
 + (NSSize)sizeForModel:(DeskModel *)model;
 // 系统状态是单列表格：每行都占满内容宽度。几何只在这里算一次，

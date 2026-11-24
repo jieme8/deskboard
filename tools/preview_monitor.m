@@ -1,6 +1,6 @@
 // 活动监视器离线预览：读这台机器的真实进程数据，离屏渲染成 PNG。
 // 这台机器的 CLI 没有屏幕录制权限、看不见桌面，视觉效果只能靠这几张图判断。
-// 用法：preview_monitor <输出目录> [放大倍数，默认2] [compact]
+// 用法：preview_monitor <输出目录> [放大倍数，默认2] [compact|vertical|vertical-compact]
 #import <AppKit/AppKit.h>
 #import "monitor_view.h"
 #import "procs.h"
@@ -52,11 +52,20 @@ static NSArray<DeskProc *> *LiveRows(DeskProcsMonitor *m) {
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        if (argc < 2) { fprintf(stderr, "用法：preview_monitor <输出目录> [放大倍数] [compact]\n"); return 2; }
+        if (argc < 2) { fprintf(stderr, "用法：preview_monitor <输出目录> [放大倍数] [compact|vertical|vertical-compact]\n"); return 2; }
         NSString *out = @(argv[1]);
         NSInteger scale = argc > 2 ? atoi(argv[2]) : 2;
-        BOOL compact = argc > 3 && strcmp(argv[3], "compact") == 0;
-        NSSize card = [DeskMonitorView cardSizeCompact:compact];
+        NSString *mode = argc > 3 ? @(argv[3]) : @"";
+        BOOL compact = [mode isEqualToString:@"compact"] || [mode isEqualToString:@"vertical-compact"];
+        BOOL vertical = [mode hasPrefix:@"vertical"];
+        BOOL gpu = vertical && !compact;
+        NSString *suf = vertical
+            ? (compact ? @"-vertical-compact" : @"-vertical")
+            : (compact ? @"-compact" : @"");
+        NSSize card = [DeskMonitorView cardSizeCompact:compact vertical:vertical gpu:gpu];
+        printf("版面：%s（卡片 %.0fx%.0f，每榜 %ld 名%s）\n",
+               (mode.length ? mode : @"horizontal").UTF8String, card.width, card.height,
+               (long)(compact ? 1 : (vertical ? 2 : 4)), gpu ? "，含 GPU 榜" : "");
         [[NSFileManager defaultManager] createDirectoryAtPath:out
                                   withIntermediateDirectories:YES attributes:nil error:NULL];
         NSApplicationLoad();
@@ -68,11 +77,16 @@ int main(int argc, const char *argv[]) {
         double energySum = 0;
         for (DeskProc *p in rows) if (p.energy > 0) energySum += p.energy;
 
-        DeskStyle styles[] = { DeskStylePlate, DeskStyleFeather, DeskStyleBare, DeskStyleHUD };
-        const char *names[] = { "1-plate", "2-feather", "3-bare", "4-hud" };
-        for (int i = 0; i < 4; i++) {
+        DeskStyle styles[] = { DeskStylePlate, DeskStyleFeather, DeskStyleBare, DeskStyleHUD, DeskStyleMacGlass };
+        const char *names[] = { "1-plate", "2-feather", "3-bare", "4-hud", "5-macglass" };
+        for (int i = 0; i < 5; i++) {
             DeskMonitorView *v = [[DeskMonitorView alloc] initWithRows:rows];
             v.compact = compact;
+            v.vertical = vertical;
+            v.showGPU = gpu;
+            v.totalGPU = 65;
+            v.gpuName = @"Apple M4 Pro";
+            v.gpuCores = 16;
             v.style = styles[i];
             [v setStandInScreenRect:StandIn(card)];
             v.totalCPU = 34;
@@ -89,6 +103,7 @@ int main(int argc, const char *argv[]) {
                         case DeskHistCPU: return q.cpu * 0.35;
                         case DeskHistMemory: return q.mem * 0.35;
                         case DeskHistEnergy: return q.energy * 0.35;
+                        case DeskHistGPU: return MAX(0.0, q.gpu) * 0.35;
                         default: return MAX(0.0, q.netInRate + q.netOutRate) * 0.35;
                     }
                 }
@@ -100,7 +115,7 @@ int main(int argc, const char *argv[]) {
             // 悬停态要跟着出厂那档（Bare）出一张：这一档的悬停不再藏指标条，得肉眼过一遍
             BOOL hoverThis = (i == 0 || i == 2);
             [v applyPreviewHover:(hoverThis ? 0 : -1) row:(hoverThis ? (compact ? 0 : 1) : -1)];
-            NSString *file = [NSString stringWithFormat:@"%s%s.png", names[i], compact ? "-compact" : ""];
+            NSString *file = [NSString stringWithFormat:@"%s%@.png", names[i], suf];
             NSString *p = [out stringByAppendingPathComponent:file];
             WritePNG(Render(v, scale, StandIn(card)), p);
             printf("  写了 %s\n", p.UTF8String);
@@ -117,6 +132,11 @@ int main(int argc, const char *argv[]) {
             for (int i = 0; i < 4; i++) {
                 DeskMonitorView *v = [[DeskMonitorView alloc] initWithRows:rows];
                 v.compact = compact;
+                v.vertical = vertical;
+                v.showGPU = gpu;
+                v.totalGPU = 65;
+                v.gpuName = @"Apple M4 Pro";
+                v.gpuCores = 16;
                 v.style = DeskStylePlate;
                 v.showTotals = YES;
                 [v setStandInScreenRect:StandIn(card)];
@@ -127,7 +147,7 @@ int main(int argc, const char *argv[]) {
                 v.totalNetRecv = states[i].recv; v.totalNetSend = states[i].send;
                 [v updateRows:rows];
                 for (int k = 0; k < 60; k++) [v tick:1.0 / 60.0];
-                NSString *file = [NSString stringWithFormat:@"%s%s.png", states[i].name, compact ? "-compact" : ""];
+                NSString *file = [NSString stringWithFormat:@"%s%@.png", states[i].name, suf];
                 WritePNG(Render(v, scale, StandIn(card)), [out stringByAppendingPathComponent:file]);
                 printf("  写了 %s\n", file.UTF8String);
             }
@@ -136,10 +156,15 @@ int main(int argc, const char *argv[]) {
         // 空数据：只有一拍基线时该长什么样（榜不能空成白块）
         DeskMonitorView *empty = [[DeskMonitorView alloc] initWithRows:@[]];
         empty.compact = compact;
+        empty.vertical = vertical;
+        empty.showGPU = gpu;
+        empty.totalGPU = 65;
+        empty.gpuName = @"Apple M4 Pro";
+        empty.gpuCores = 16;
         empty.style = DeskStylePlate;
         [empty setStandInScreenRect:StandIn(card)];
         for (int k = 0; k < 60; k++) [empty tick:1.0 / 60.0];
-        NSString *emptyName = compact ? @"5-empty-compact.png" : @"5-empty.png";
+        NSString *emptyName = [NSString stringWithFormat:@"5-empty%@.png", suf];
         WritePNG(Render(empty, scale, StandIn(card)), [out stringByAppendingPathComponent:emptyName]);
         printf("  写了 %s\n", emptyName.UTF8String);
         // 悬停详情浮层单独出一张：它就是"第二根线到底是多少"的答案所在
@@ -172,6 +197,13 @@ int main(int argc, const char *argv[]) {
         hv.intro = DeskProcIntroText(hv.procName, winPath);
         hv.origin = DeskProcOriginText(winPath);
         WriteHover(hv, @"7-hover-long.png");
+        // GPU 行悬停：CPU/内存等在 root 进程上读不到，显示「—」；GPU 行和系统 GPU 内存是主角。
+        hv.cpu = -1; hv.mem = -1; hv.energy = -1; hv.sockets = -1;
+        hv.netInRate = -1; hv.netOutRate = -1; hv.gpu = 53.0;
+        hv.gpuMemInUse = 1.8e9; hv.gpuMemAlloc = 4.4e9;
+        hv.histMetric = DeskMonitorMetricGPU; hv.histAvg = 18.2;
+        hv.histCovered = 12.0 * 3600.0; hv.histTotal = -1;
+        WriteHover(hv, @"8-hover-gpu.png");
         return 0;
     }
 }

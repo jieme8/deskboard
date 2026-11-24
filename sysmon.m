@@ -72,12 +72,33 @@ typedef struct {
     BOOL _hasNetBaseline;
     CFAbsoluteTime _tempAt;       // 上一次读温度的时刻
     double _cpuTemp, _ssdTemp;    // 温度是分钟级慢变量，缓存 15 秒，别每拍去问 IOHID
+    NSString *_gpuName;           // GPU 型号 / 核心数：静态，开机读一次
+    NSInteger _gpuCores;
 }
 
 - (instancetype)init {
     if ((self = [super init])) {
         _host = mach_host_self();
         _accel = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOAccelerator"));
+        if (_accel) {
+            CFTypeRef model = IORegistryEntryCreateCFProperty(_accel, CFSTR("model"),
+                                                             kCFAllocatorDefault, 0);
+            if (model) {
+                if (CFGetTypeID(model) == CFStringGetTypeID())
+                    _gpuName = CFBridgingRelease(CFRetain(model));
+                CFRelease(model);
+            }
+            CFTypeRef cores = IORegistryEntryCreateCFProperty(_accel, CFSTR("gpu-core-count"),
+                                                             kCFAllocatorDefault, 0);
+            if (cores) {
+                if (CFGetTypeID(cores) == CFNumberGetTypeID()) {
+                    NSInteger n = 0;
+                    CFNumberGetValue((CFNumberRef)cores, kCFNumberNSIntegerType, &n);
+                    _gpuCores = MAX(0, n);
+                }
+                CFRelease(cores);
+            }
+        }
     }
     return self;
 }
@@ -162,6 +183,31 @@ static void ReadNetwork(DeskStats *s) {
     s.netIsWiFi = s.netInterface.length > 0 && [s.netInterface isEqualToString:wifi];
 }
 
+// 解析 NET_RT_IFLIST2 缓冲区，找 idx 网卡的累计收发。单独成函数是为了让 verify
+// 能喂畸形缓冲做断言：内核数据正常时良构，但这是系统边界，截断/零长消息不能带崩组件。
+BOOL DeskSysmonParseIfList2(const void *buf, size_t len, unsigned int idx,
+                            unsigned long long *recv, unsigned long long *send) {
+    const char *end = (const char *)buf + len;
+    // 缓冲里混着多种路由消息（IFINFO2/NEWADDR/…），公共头只有 msglen+version+type
+    // 4 字节。NEWADDR 类实测 msglen=60，比 if_msghdr(112) 短——按 if_msghdr 卡下限会误杀
+    for (const char *p = buf; p + 4 <= end; ) {
+        const struct if_msghdr *ifm = (const struct if_msghdr *)p;
+        // msglen 来自缓冲区：小于公共头是坏数据，0 会死循环，越过尾部是截断
+        if (ifm->ifm_msglen < 4 || p + ifm->ifm_msglen > end) return NO;
+        if (ifm->ifm_type == RTM_IFINFO2) {
+            if (p + sizeof(struct if_msghdr2) > end) return NO;
+            const struct if_msghdr2 *if2 = (const struct if_msghdr2 *)ifm;
+            if ((unsigned int)if2->ifm_index == idx) {
+                *recv = if2->ifm_data.ifi_ibytes;
+                *send = if2->ifm_data.ifi_obytes;
+                return YES;
+            }
+        }
+        p += ifm->ifm_msglen;
+    }
+    return NO;
+}
+
 // 网卡累计收发字节。getifaddrs 给的 if_data 计数是 32 位、跑久了会绕回，
 // NET_RT_IFLIST2 返回的 if_data64 才是 64 位的，且同样是公开 sysctl，零权限。
 static BOOL ReadNetBytes(NSString *ifname, unsigned long long *recv, unsigned long long *send) {
@@ -175,19 +221,7 @@ static BOOL ReadNetBytes(NSString *ifname, unsigned long long *recv, unsigned lo
     if (!buf) return NO;
     BOOL ok = NO;
     if (sysctl(mib, 6, buf, &len, NULL, 0) >= 0) {
-        for (char *p = buf; p < (char *)buf + len; ) {
-            struct if_msghdr *ifm = (struct if_msghdr *)p;
-            if (ifm->ifm_type == RTM_IFINFO2) {
-                struct if_msghdr2 *if2 = (struct if_msghdr2 *)ifm;
-                if ((unsigned int)if2->ifm_index == idx) {
-                    *recv = if2->ifm_data.ifi_ibytes;
-                    *send = if2->ifm_data.ifi_obytes;
-                    ok = YES;
-                    break;
-                }
-            }
-            p += ifm->ifm_msglen;
-        }
+        ok = DeskSysmonParseIfList2(buf, len, idx, recv, send);
     }
     free(buf);
     return ok;
@@ -249,6 +283,9 @@ static void ReadLoad(DeskStats *s) {
     DeskStats *s = [DeskStats new];
     s.cpu = -1; s.cpuWindow = -1; s.gpu = -1; s.diskRead = -1; s.diskWrite = -1;
     s.netRecv = -1; s.netSend = -1;
+    s.gpu = -1; s.gpuMemInUse = -1; s.gpuMemAlloc = -1;
+    s.gpuRenderer = -1; s.gpuTiler = -1;
+    s.gpuName = _gpuName; s.gpuCores = _gpuCores;
     s.batteryPercent = -1; s.batteryMinutes = -1;
     s.swapUsed = -1; s.swapTotal = -1;
     s.load1 = -1;
@@ -349,6 +386,10 @@ static void ReadLoad(DeskStats *s) {
                 double v = DictNumber(stats, keys[i]);
                 if (v >= 0) { s.gpu = v; break; }
             }
+            s.gpuRenderer = DictNumber(stats, CFSTR("Renderer Utilization %"));
+            s.gpuTiler = DictNumber(stats, CFSTR("Tiler Utilization %"));
+            s.gpuMemInUse = DictNumber(stats, CFSTR("In use system memory"));
+            s.gpuMemAlloc = DictNumber(stats, CFSTR("Alloc system memory"));
             CFRelease(stats);
         }
     }
@@ -365,7 +406,9 @@ static void ReadLoad(DeskStats *s) {
     BOOL ssd = YES;
     [self readDiskCounters:&r outWrite:&w ssd:&ssd];
     s.diskIsSSD = ssd;
-    if (_hasIOBaseline && r + w > 0) {
+    // 与网络同款守卫：计数器回退（驱动重载/盘重新挂载）时只重置基准不出速率，
+    // 不然 unsigned 差值下溢成 ~2^64 的"速率"，一桶就把 12h 累计带飞
+    if (_hasIOBaseline && r + w > 0 && r >= _prevRead && w >= _prevWrite) {
         double dt = now - _prevAt;
         if (dt > 0.2) {
             s.diskRead = (double)(r - _prevRead) / dt;

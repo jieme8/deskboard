@@ -11,6 +11,12 @@
 @property (nonatomic, assign) double cpu;         // 0–100，<0 未知
 @property (nonatomic, assign) double cpuWindow;   // 这拍 CPU 读数覆盖的秒数，<0 未知
 @property (nonatomic, assign) double gpu;         // 0–100，<0 未知
+@property (nonatomic, copy)   NSString *gpuName;    // 「Apple M4 Pro」，nil = 未知
+@property (nonatomic, assign) NSInteger gpuCores;   // GPU 核心数，0 = 未知
+@property (nonatomic, assign) double gpuMemInUse;   // 字节，<0 未知
+@property (nonatomic, assign) double gpuMemAlloc;   // 字节，<0 未知
+@property (nonatomic, assign) double gpuRenderer;   // 0–100，<0 未知
+@property (nonatomic, assign) double gpuTiler;      // 0–100，<0 未知
 @property (nonatomic, assign) double memUsed;     // 字节
 @property (nonatomic, assign) double memTotal;    // 字节
 @property (nonatomic, assign) double diskFree;    // 字节
@@ -44,3 +50,7 @@
 @interface DeskSysMonitor : NSObject
 - (DeskStats *)sample;
 @end
+
+// NET_RT_IFLIST2 缓冲区解析（ReadNetBytes 的内层）。暴露给 verify 喂畸形缓冲做断言。
+BOOL DeskSysmonParseIfList2(const void *buf, size_t len, unsigned int idx,
+                            unsigned long long *recv, unsigned long long *send);

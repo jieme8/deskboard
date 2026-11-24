@@ -282,8 +282,9 @@ int main(int argc, const char *argv[]) {
 
         NSArray *corners = @[@2, @1];
         NSArray *cornerNames = @[@"左下（暗部）", @"右上（压在发光机箱上）"];
-        NSArray *styles = @[@(DeskStylePlate), @(DeskStyleFeather), @(DeskStyleBare), @(DeskStyleHUD)];
-        NSArray *names = @[@"① 实底卡", @"② 羽化暗角", @"③ 无底浮字", @"④ 无边玻璃"];
+        NSArray *styles = @[@(DeskStylePlate), @(DeskStyleFeather), @(DeskStyleBare), @(DeskStyleHUD),
+                            @(DeskStyleMacGlass)];
+        NSArray *names = @[@"① 实底卡", @"② 羽化暗角", @"③ 无底浮字", @"④ 无边玻璃", @"⑤ MAC 玻璃"];
         DeskQuadOffsets zero = DeskQuadOffsetsZero();
 
         if ([mode isEqualToString:@"hud"]) {   // 整屏合成：看 HUD 落在壁纸那扇窗上的效果

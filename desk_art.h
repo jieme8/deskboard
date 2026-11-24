@@ -20,6 +20,13 @@ extern NSColor *DeskGold(void);
 // sweep 取 0~1，是扫描带在 rect 里的相对位置；传负数表示这条不画。
 void DeskDrawPlatePlate(NSRect rect, NSImage *_Nullable wallpaper, double sweep, double hot);
 void DeskDrawPlateFeather(NSRect rect);
+// MAC 玻璃·烟熏版：wallpaper 需已按 blur4/sat1.12 采样；这里只叠纱、圆角、发丝边。
+void DeskDrawPlateMacGlass(NSRect rect, NSImage *_Nullable wallpaper, CGFloat radius);
+
+// 绘制期外观上下文：各视图 drawRect 开头设置，共用取色函数据此在 MacGlass 下换柔色。
+// 默认 Plate，未设置的调用方（浮层/工具）行为与原来完全一致。
+void DeskSetDrawStyle(DeskStyle style);
+DeskStyle DeskGetDrawStyle(void);
 // 无边玻璃 / Bare 都不画底板，由视图直接跳过（无边玻璃只保留文字和文字投影）
 
 // 卡片玻璃底在四档下的不透明度：实底卡压得实，无底那两档几乎全透

@@ -122,7 +122,7 @@ static NSString *DaysText(NSNumber *daysLeft) {
     NSMutableString *footer = [NSMutableString string];
     [footer appendString:updatedAt.length ? [NSString stringWithFormat:@"更新于 %@", updatedAt]
                                           : @"更新时间未知"];
-    if ([dict[@"demo"] boolValue]) [footer appendString:@" · 演示数据"];
+    if (NumField(dict, @"demo").boolValue) [footer appendString:@" · 演示数据"];
     // 标明这一版价是几号调出来的。价格本身不动声色的日子全靠它区分
     NSString *lastAdjust = StrField(dict, @"lastAdjust");
     if (lastAdjust.length >= 10) {

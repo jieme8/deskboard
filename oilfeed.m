@@ -269,7 +269,9 @@ static NSDate *NextWindow(NSDate *last) {
         return nil;
     }
     NSDictionary *root = json;
-    if (![root[@"success"] boolValue]) {
+    // success 可能是 NSNull（接口异常时），直接 boolValue 会 unrecognized selector
+    id success = root[@"success"];
+    if (![success isKindOfClass:[NSNumber class]] || ![success boolValue]) {
         if (err) *err = root[@"message"] ?: @"接口报告失败";
         return nil;
     }

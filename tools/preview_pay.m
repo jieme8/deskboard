@@ -108,8 +108,8 @@ int main(int argc, const char *argv[]) {
         ];
         NSArray<NSString *> *phaseNames = @[@"1-before", @"2-working", @"3-break",
                                             @"4-after", @"5-offday", @"6-holiday", @"7-swap"];
-        DeskStyle styles[] = { DeskStylePlate, DeskStyleFeather, DeskStyleBare, DeskStyleHUD };
-        const char *styleNames[] = { "plate", "feather", "bare", "hud" };
+        DeskStyle styles[] = { DeskStylePlate, DeskStyleFeather, DeskStyleBare, DeskStyleHUD, DeskStyleMacGlass };
+        const char *styleNames[] = { "plate", "feather", "bare", "hud", "macglass" };
         NSSize card = NSMakeSize(kPayViewWidth, kPayViewHeight);
         NSRect standIn = StandIn(card);
 
@@ -134,7 +134,7 @@ int main(int argc, const char *argv[]) {
             NSString *hoverPath = [out stringByAppendingPathComponent:hoverFile];
             WritePNG(RenderHover(hv, scale, standIn), hoverPath);
             printf("  %s\n", hoverPath.UTF8String);
-            for (int k = 0; k < 4; k++) {
+            for (int k = 0; k < 5; k++) {
                 DeskPayView *v = [[DeskPayView alloc] initWithFrame:NSMakeRect(0, 0, card.width, card.height)];
                 v.style = styles[k];
                 [v setStandInScreenRect:standIn];

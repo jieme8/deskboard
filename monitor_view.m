@@ -11,6 +11,12 @@ const CGFloat kMonitorViewWidth = 560.0;
 const CGFloat kMonitorViewHeight = 374.0;   // 330 + 2×22：每张卡面内置一条总量临界条
 const CGFloat kMonitorViewCompactWidth = 272.0;
 const CGFloat kMonitorViewCompactHeight = 142.0;
+// 竖排：四榜 1×4，每榜 2 名，288×534。
+const CGFloat kMonitorViewVerticalWidth = 288.0;
+const CGFloat kMonitorViewVerticalHeight = 534.0;
+const CGFloat kMonitorViewVerticalGPUHeight = 663.0;
+const CGFloat kMonitorViewVerticalCompactWidth = 272.0;
+const CGFloat kMonitorViewVerticalCompactHeight = 268.0;
 const NSInteger kMonitorRowsPerQuadrant = 4;
 
 // 上下各留 14pt：原来这 14 是抬头的上边距，现在直接就是四榜的外边距
@@ -35,18 +41,14 @@ static const CGFloat kCompactTilePadX = 10.0;
 static const CGFloat kCompactBarH = 2.0;
 static const CGFloat kCompactBarBottom = 5.0;
 
-static NSSize MonCardSize(BOOL compact) {
+static NSSize MonCardSize(BOOL compact, BOOL vertical, BOOL gpu) {
+    if (vertical) {
+        if (compact) return NSMakeSize(kMonitorViewVerticalCompactWidth, kMonitorViewVerticalCompactHeight);
+        return NSMakeSize(kMonitorViewVerticalWidth,
+                          gpu ? kMonitorViewVerticalGPUHeight : kMonitorViewVerticalHeight);
+    }
     return compact ? NSMakeSize(kMonitorViewCompactWidth, kMonitorViewCompactHeight)
                    : NSMakeSize(kMonitorViewWidth, kMonitorViewHeight);
-}
-static CGFloat MonCompactTileWidth(void) {
-    return (kMonitorViewCompactWidth - 2 * kCompactPad - kCompactGap) / 2.0;
-}
-static CGFloat MonCompactTileHeight(void) {
-    return (kMonitorViewCompactHeight - 2 * kCompactPad - kCompactGap) / 2.0;
-}
-static CGFloat MonCompactContentWidth(void) {
-    return MonCompactTileWidth() - 2 * kCompactTilePadX;
 }
 
 // 逻辑核数。CPU 每行原来印的是"占一个核的百分比"，现在整块改成占整机（见 valueTextFor:），
@@ -109,6 +111,7 @@ static NSColor *MonMetricColor(NSInteger m) {
         case DeskMonitorMetricCPU: return MC(91, 184, 255, 1.0);
         case DeskMonitorMetricMemory: return MC(134, 224, 191, 1.0);
         case DeskMonitorMetricEnergy: return MC(255, 178, 107, 1.0);
+        case DeskMonitorMetricGPU: return MC(255, 158, 181, 1.0);
         default: return MC(180, 164, 255, 1.0);
     }
 }
@@ -120,6 +123,7 @@ static NSString *MonMetricLabel(NSInteger m) {
         // 行内只放得下 G/M，单位进制在这里写全：列里所有内存数都是 1024 制的 GiB/MiB。
         case DeskMonitorMetricMemory: return @"内存 GiB";
         case DeskMonitorMetricEnergy: return @"能耗";
+        case DeskMonitorMetricGPU: return @"GPU";
         // 这一榜原来印"连接数"，用户说只看到条数、看不到流量消耗。
         // 现在榜内是每进程收发速率，连接数退到悬停气泡的 pid 行里；榜头给系统总流量。
         default: return @"网络";
@@ -133,6 +137,7 @@ static DeskMetricThreshold DeskThresholdForMetric(NSInteger m, DeskTotalConfig c
         case DeskMonitorMetricCPU: return c.cpu;
         case DeskMonitorMetricMemory: return c.mem;
         case DeskMonitorMetricEnergy: return c.energy;
+        case DeskMonitorMetricGPU: return (DeskMetricThreshold){ 70.0, 90.0 };   // GPU 固定，不进菜单
         default: return c.net;
     }
 }
@@ -181,7 +186,7 @@ NSString *DeskTotalStateText(DeskTotalState s) {
     }
 }
 NSString *DeskTotalTickText(NSInteger m, double pct, DeskTotalConfig c) {
-    if (m == DeskMonitorMetricCPU || m == DeskMonitorMetricMemory)
+    if (m == DeskMonitorMetricCPU || m == DeskMonitorMetricMemory || m == DeskMonitorMetricGPU)
         return [NSString stringWithFormat:@"%.0f%%", pct];
     if (m == DeskMonitorMetricEnergy) {
         double w = c.refPower * pct / 100.0;
@@ -244,9 +249,9 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 
 @interface DeskMonitorView () {
     // 每格 4 行 × 4 榜：存 pid 和"当前画到哪"，值本身从 _rowsByPid 现取
-    pid_t _cell[4][4];
-    double _cellFrac[4][4];         // 进度条当前长度 0~1
-    double _cellTarget[4][4];
+    pid_t _cell[5][4];
+    double _cellFrac[5][4];         // 进度条当前长度 0~1
+    double _cellTarget[5][4];
     NSArray<DeskProc *> *_all;
     NSRect _hover;                  // 空矩形 = 没悬停
     NSInteger _hoverMetric, _hoverRow;
@@ -259,12 +264,13 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     NSImage *_wallpaper;
     NSRect _wallpaperRect;
     NSDate *_wallpaperAt;
+    DeskStyle _wallpaperStyle;
     NSTrackingArea *_track;
     DeskPalette _pal;         // 每次 drawRect 按系统外观重取，和卡片面板同一个 DeskPaletteFor
-    NSString *_cellName[4][4];    // 截断在数据变更时算一次，绘制路径只贴字
-    double _cellAvg[4][4];          // 12h 平均：同样只在换拍时算一次，绘制路径只读
-    double _cellTotal[4][4];        // 网络行专用：该进程 12h 累计字节
-    double _cellCov[4][4];          // 这一格里窗口内真正记录到的秒数（数据完不完整靠它）
+    NSString *_cellName[5][4];    // 截断在数据变更时算一次，绘制路径只贴字
+    double _cellAvg[5][4];          // 12h 平均：同样只在换拍时算一次，绘制路径只读
+    double _cellTotal[5][4];        // 网络行专用：该进程 12h 累计字节
+    double _cellCov[5][4];          // 这一格里窗口内真正记录到的秒数（数据完不完整靠它）
     double _topShare;               // 能耗榜前四名占全部进程能耗的比例（0~1），换拍算一次
     double _energyTotal;            // 全部进程能耗分之和 = 上面那个比例的分母，和 _topShare 同一次循环算出来
     // 调角模式：变形时整张组件先画成正的、烘成位图，再按四角投影
@@ -287,6 +293,11 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         _style = DeskStylePlate;
         _totalConfig = DeskTotalConfigDefault();
         _showTotals = YES;
+        _showGPU = YES;
+        _totalGPU = -1;
+        _gpuCores = 0;
+        _gpuMemInUse = -1;
+        _gpuMemAlloc = -1;
         _hoverMetric = _hoverRow = -1;
         _quadOffsets = DeskQuadOffsetsZero();
         _dragCorner = -1;
@@ -303,16 +314,51 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 - (void)setCompact:(BOOL)compact {
     if (compact == _compact) return;
     _compact = compact;
+    [self layoutModeChanged];
+}
+
+- (void)setVertical:(BOOL)vertical {
+    if (vertical == _vertical) return;
+    _vertical = vertical;
+    [self layoutModeChanged];
+}
+
+- (void)setShowGPU:(BOOL)showGPU {
+    if (showGPU == _showGPU) return;
+    _showGPU = showGPU;
+    [self layoutModeChanged];
+}
+
+- (BOOL)gpuVisible { return _showGPU && _vertical && !_compact; }
+
+- (NSInteger)rowsPerBoard {
+    if (_compact) return 1;
+    return _vertical ? 2 : kMonitorRowsPerQuadrant;
+}
+
+- (NSInteger)rowsForMetric:(NSInteger)m {
+    if (m == DeskMonitorMetricGPU) return 2;
+    return [self rowsPerBoard];
+}
+
+- (NSSize)cardSize {
+    return MonCardSize(_compact, _vertical, [self gpuVisible]);
+}
+
+// 版面切换的共同路径：简略、竖排都走这里。
+// 应用里由 main.m 重建窗口；独立视图（预览/校验）自己缩到新卡片或形变画布。
+- (void)layoutModeChanged {
     _flatSource = nil; _flatHost = nil; _flatRep = nil;
     _hoverMetric = _hoverRow = -1;
     _hover = NSZeroRect;
     if (!self.window) {
-        // 独立视图自己缩；变形态要缩到「卡片 + 四角余量」那张画布
-        NSSize s = self.isWarped ? [DeskMonitorView windowSizeWarped:YES compact:compact]
-                                 : MonCardSize(compact);
+        NSSize s = self.isWarped
+                 ? [DeskMonitorView windowSizeWarped:YES compact:_compact vertical:_vertical
+                                                 gpu:[self gpuVisible]]
+                 : [self cardSize];
         self.frame = NSMakeRect(0, 0, s.width, s.height);
     }
-    [self updateRows:_all];       // 名字截断宽度和简略条份额都跟尺寸有关
+    [self updateRows:_all];       // 名字截断宽度、简略条份额和可见行数都跟尺寸有关
     if (self.isWarped) [self syncWarp];
     [self setNeedsDisplay:YES];
 }
@@ -346,8 +392,10 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     NSMutableDictionary<NSNumber *, DeskProc *> *byPid = [NSMutableDictionary dictionary];
     for (DeskProc *p in _all) byPid[@(p.pid)] = p;
 
-    // 四榜各取前 4：并列按 pid 稳定排，不然两个 0.0% 的进程会每拍互换位置，肉眼看着就是抖
-    NSArray<DeskProc *> *lists[4];
+    // 五榜各取前 4（GPU 只看前 2）：并列按 pid 稳定排，不然两个 0.0% 的进程会每拍互换位置，肉眼看着就是抖
+    BOOL gpu = [self gpuVisible];
+    NSInteger metricCount = gpu ? 5 : 4;
+    NSArray<DeskProc *> *lists[5] = { @[], @[], @[], @[], @[] };
     lists[DeskMonitorMetricCPU] = [self rank:byPid key:^double(DeskProc *p) { return p.cpu; }];
     lists[DeskMonitorMetricMemory] = [self rank:byPid key:^double(DeskProc *p) { return p.mem; }];
     lists[DeskMonitorMetricEnergy] = [self rank:byPid key:^double(DeskProc *p) { return p.energy; }];
@@ -356,6 +404,9 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         double total = p.netInRate + p.netOutRate;
         return total > 0 ? total : -1.0;   // 没流量的进程不占网络榜
     }];
+    lists[DeskMonitorMetricGPU] = gpu ? [self rank:byPid key:^double(DeskProc *p) {
+        return p.gpu;                      // <0 = 首拍/无 client，不参与 GPU 榜
+    }] : @[];
 
     // 前四名占比：换拍算一次。分子直接用已经排好的能耗榜，不再遍历一遍全部进程
     {
@@ -366,16 +417,20 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         _energyTotal = total;
     }
     // 名字截断要量字宽，每帧 16 行都量一遍就是肉眼可见的开销，所以只在数据变更时算一次
-    for (int m = 0; m < 4; m++) {
+    for (int m = 0; m < metricCount; m++) {
+        NSInteger storeRows = (m == DeskMonitorMetricGPU) ? 2 : kMonitorRowsPerQuadrant;
+        NSInteger peakRows = (m == DeskMonitorMetricGPU) ? MIN(2, (NSInteger)lists[m].count)
+                                                         : (NSInteger)lists[m].count;
         double peak = 1.0;
-        for (DeskProc *p in lists[m]) {
-            double v = [self valueOf:p metric:m];
+        for (NSInteger i = 0; i < peakRows; i++) {
+            double v = [self valueOf:lists[m][i] metric:m];
             if (v > peak) peak = v;
         }
         for (int i = 0; i < kMonitorRowsPerQuadrant; i++) {
-            if (i >= (NSInteger)lists[m].count) {
+            if (i >= storeRows || i >= (NSInteger)lists[m].count) {
                 _cell[m][i] = -1; _cellTarget[m][i] = 0;
                 _cellName[m][i] = nil;
+                _cellAvg[m][i] = 0; _cellCov[m][i] = 0; _cellTotal[m][i] = 0;
                 continue;
             }
             DeskProc *p = lists[m][i];
@@ -383,7 +438,8 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
             if (_compact) {
                 // 先按"值最小会缩到 8.5pt"留宽度，这样绘制时优先缩值、不急着截进程名。
                 CGFloat valW = MonWidth([self valueTextFor:p metric:m], MonNum(8.5, NSFontWeightMedium));
-                CGFloat nameW = MAX(12.0, MonCompactContentWidth() - valW - 4.0);
+                CGFloat contentW = NSWidth([self quadRectForMetric:m]) - 2 * kCompactTilePadX;
+                CGFloat nameW = MAX(12.0, contentW - valW - 4.0);
                 _cellName[m][i] = [self fitName:p.name width:nameW font:MonText(10.5)];
                 _cellTarget[m][i] = [self compactShareForProc:p metric:m];
             } else {
@@ -391,7 +447,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
                                            font:MonReg(10.5)];
                 _cellTarget[m][i] = MAX(0.04, MIN(1.0, [self valueOf:p metric:m] / peak));
             }
-            // 12h 平均只在换拍问一次；DeskHistMetric 和 DeskMonitorMetric 四个成员顺序一致
+            // 12h 平均只在换拍问一次；DeskHistMetric 和 DeskMonitorMetric 五个成员顺序一致
             _cellAvg[m][i] = 0; _cellTotal[m][i] = 0; _cellCov[m][i] = 0;
             if (self.historyForPid) {
                 double cov = 0;
@@ -407,7 +463,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     }
     // 数据每 5 秒才换一拍，条子缓动只是好看：从旧值长到新值要整卡重画几十帧，
     // 实测这是 App 常态 CPU 的大头。这里直接落到目标值，一拍只画一帧。
-    for (int m = 0; m < 4; m++)
+    for (int m = 0; m < metricCount; m++)
         for (int r = 0; r < kMonitorRowsPerQuadrant; r++) _cellFrac[m][r] = _cellTarget[m][r];
     if (self.isWarped) {
         // 变形态没有"长过来"这回事：一拍一跳，顺便告诉外层位图过期了
@@ -421,6 +477,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         case DeskMonitorMetricCPU: return MAX(0, p.cpu);
         case DeskMonitorMetricMemory: return MAX(0, p.mem);
         case DeskMonitorMetricEnergy: return MAX(0, p.energy);
+        case DeskMonitorMetricGPU: return p.gpu >= 0 ? MAX(0, p.gpu) : 0;
         default: {
             if (p.netInRate < 0 || p.netOutRate < 0) return 0;
             return MAX(0, p.netInRate + p.netOutRate);
@@ -471,7 +528,10 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 }
 
 - (CGFloat)nameWidthForMetric:(NSInteger)m {
-    if (_compact) return MAX(12.0, MonCompactContentWidth() - 56.0 - 4.0);
+    if (_compact) {
+        CGFloat contentW = NSWidth([self quadRectForMetric:m]) - 2 * kCompactTilePadX;
+        return MAX(12.0, contentW - 56.0 - 4.0);
+    }
     NSRect q = [self quadRectForMetric:m];
     CGFloat rowW = NSWidth(q) - 2 * kQuadPadX;
     return rowW - kNowW - kHistW - 2 * kColGap;
@@ -485,7 +545,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 }
 
 - (DeskProc *)procAtMetric:(NSInteger)m row:(NSInteger)r {
-    if (m < 0 || m > 3 || r < 0 || r >= kMonitorRowsPerQuadrant) return nil;
+    if (m < 0 || m > DeskMonitorMetricGPU || r < 0 || r >= kMonitorRowsPerQuadrant) return nil;
     pid_t pid = _cell[m][r];
     if (pid <= 0) return nil;
     for (DeskProc *p in _all) if (p.pid == pid) return p;
@@ -499,32 +559,51 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 
 #pragma mark - 几何
 
+// GPU 榜插在 CPU 与内存之间；其余榜按原顺序顺延。
+- (NSInteger)boardPositionForMetric:(NSInteger)m {
+    if (![self gpuVisible] || m == DeskMonitorMetricGPU) return m == DeskMonitorMetricGPU ? 1 : m;
+    return m == DeskMonitorMetricCPU ? 0 : m + 1;
+}
+
 - (NSRect)quadRectForMetric:(NSInteger)m {
-    int col = (int)m % 2, row = (int)m / 2;
-    NSSize card = MonCardSize(_compact);
+    if (m == DeskMonitorMetricGPU && ![self gpuVisible]) return NSZeroRect;
+    NSSize card = [self cardSize];
     CGFloat padX = _compact ? kCompactPad : kPadX;
     CGFloat padTop = _compact ? kCompactPad : kGridTop;
     CGFloat padBottom = _compact ? kCompactPad : kPadBottom;
     CGFloat gapX = _compact ? kCompactGap : kQuadGapX;
     CGFloat gapY = _compact ? kCompactGap : kQuadGapY;
-    CGFloat w = _compact ? MonCompactTileWidth() : (card.width - 2 * padX - gapX) / 2.0;
-    CGFloat h = _compact ? MonCompactTileHeight() : ((card.height - padTop - padBottom - gapY) / 2.0);
+    if (_vertical) {
+        // 1×4 或五卡 1×5；竖排简略的格子也是这条路径（248×55）。
+        NSInteger count = [self gpuVisible] ? 5 : 4;
+        NSInteger pos = [self boardPositionForMetric:m];
+        CGFloat w = card.width - 2 * padX;
+        CGFloat h = (card.height - padTop - padBottom - (count - 1) * gapY) / (CGFloat)count;
+        return NSMakeRect(padX, padTop + pos * (h + gapY), w, h);
+    }
+    int col = (int)m % 2, row = (int)m / 2;
+    CGFloat w = (card.width - 2 * padX - gapX) / 2.0;
+    CGFloat h = (card.height - padTop - padBottom - gapY) / 2.0;
     return NSMakeRect(padX + col * (w + gapX), padTop + row * (h + gapY), w, h);
 }
 
 - (NSRect)tileRectAtMetric:(NSInteger)m in:(NSRect)b {
     NSRect q = [self quadRectForMetric:m];
-    NSSize card = MonCardSize(_compact);
+    NSSize card = [self cardSize];
     return NSOffsetRect(q, NSMinX(b) - (card.width - NSWidth(b)) / 2.0, 0);
 }
 
 - (NSRect)rowRectAtMetric:(NSInteger)m row:(NSInteger)r in:(NSRect)b {
     if (_compact) return r == 0 ? [self tileRectAtMetric:m in:b] : NSZeroRect;
+    if (m == DeskMonitorMetricGPU && ![self gpuVisible]) return NSZeroRect;
+    NSInteger rows = [self rowsForMetric:m];
+    if (r < 0 || r >= rows) return NSZeroRect;
     NSRect q = [self quadRectForMetric:m];
-    q = NSOffsetRect(q, NSMinX(b) - (kMonitorViewWidth - NSWidth(b)) / 2.0, 0);
+    NSSize card = [self cardSize];
+    q = NSOffsetRect(q, NSMinX(b) - (card.width - NSWidth(b)) / 2.0, 0);
     CGFloat top = NSMinY(q) + kQuadPadY + kQuadHeaderH + 4.0;
     CGFloat area = NSHeight(q) - 2 * kQuadPadY - kQuadHeaderH - 4.0;
-    CGFloat slot = area / (CGFloat)kMonitorRowsPerQuadrant;
+    CGFloat slot = area / (CGFloat)rows;
     CGFloat y = top + r * slot + (slot - kRowH) * 0.5;
     return NSMakeRect(NSMinX(q) + kQuadPadX, y, NSWidth(q) - 2 * kQuadPadX, kRowH);
 }
@@ -558,8 +637,9 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         if (metricOut) *metricOut = -1;
         return -1;
     }
-    for (int m = 0; m < 4; m++) {
-        for (int r = 0; r < kMonitorRowsPerQuadrant; r++) {
+    NSInteger lastM = [self gpuVisible] ? DeskMonitorMetricGPU : DeskMonitorMetricNetwork;
+    for (int m = 0; m <= lastM; m++) {
+        for (int r = 0; r < [self rowsForMetric:m]; r++) {
             if (_cell[m][r] <= 0) continue;
             if (NSPointInRect(p, NSInsetRect([self rowRectAtMetric:m row:r in:b], -2, -1))) {
                 if (metricOut) *metricOut = m;
@@ -572,7 +652,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 }
 
 - (double)barFractionAtMetric:(NSInteger)m row:(NSInteger)r {
-    if (m < 0 || m > 3 || r < 0 || r >= kMonitorRowsPerQuadrant) return 0;
+    if (m < 0 || m > DeskMonitorMetricGPU || r < 0 || r >= kMonitorRowsPerQuadrant) return 0;
     return MAX(0.0, MIN(1.0, _cellFrac[m][r]));
 }
 
@@ -587,7 +667,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 - (void)tick:(double)dt {
     if (self.isWarped) return;   // 变形时整张是位图，逐帧重烘太贵，换拍数据直接跳到位
     BOOL moving = NO;
-    for (int m = 0; m < 4; m++) {
+    for (int m = 0; m < 5; m++) {
         for (int r = 0; r < kMonitorRowsPerQuadrant; r++) {
             if (MonEaseDone(_cellFrac[m][r], _cellTarget[m][r], 0.004)) { _cellFrac[m][r] = _cellTarget[m][r]; continue; }
             // 两拍之间只差一两个百分点就不重播动画：榜要"活着"，但没必要为此每两拍全量重画
@@ -601,7 +681,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 
 - (BOOL)needsRedraw {
     if (self.isWarped) return NO;
-    for (int m = 0; m < 4; m++)
+    for (int m = 0; m < 5; m++)
         for (int r = 0; r < kMonitorRowsPerQuadrant; r++)
             if (!MonEaseDone(_cellFrac[m][r], _cellTarget[m][r], 0.004)) return YES;
     return NO;
@@ -617,7 +697,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     if (NSEqualRects(base, NSZeroRect) || !self.isWarped) return base;
     // 变形时窗口比卡片大 kDeskQuadPad 一圈，直接采会采到"画布外圈"的壁纸，
     // 底板和卡面对不上 —— 先按 pad 缩回真正那块卡片矩形
-    NSSize card = MonCardSize(_compact);
+    NSSize card = [self cardSize];
     return NSMakeRect(NSMinX(base) + kDeskQuadPad,
                       NSMinY(base) + (NSHeight(base) - kDeskQuadPad - card.height),
                       card.width, card.height);
@@ -627,14 +707,17 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 - (NSImage *)sampledWallpaper {
     NSRect r = [self cardScreenRect];
     if (NSEqualRects(r, NSZeroRect)) return nil;
-    BOOL moved = !NSEqualRects(r, _wallpaperRect);
+    BOOL moved = !NSEqualRects(r, _wallpaperRect) || _wallpaperStyle != _style;
     NSTimeInterval age = _wallpaperAt ? [[NSDate date] timeIntervalSinceDate:_wallpaperAt] : 1e9;
     // 壁纸是分钟级变量；一次 CoreImage 模糊几十毫秒，6 秒一采纯属白烧。
     // 位置没动就缓存 30 秒，换壁纸/换屏由 setStandInScreenRect 或重建窗口清掉。
     if (_wallpaper && !moved && age < 30.0) return _wallpaper;
-    NSImage *img = [[DeskBackdrop shared] imageForRect:r dark:YES];
+    NSImage *img = (_style == DeskStyleMacGlass)
+        ? [[DeskBackdrop shared] imageForRect:r blur:4.0 saturation:1.12 brightness:0.0]
+        : [[DeskBackdrop shared] imageForRect:r dark:YES];
     if (!img) return _wallpaper;
     _wallpaper = img; _wallpaperRect = r; _wallpaperAt = [NSDate date];
+    _wallpaperStyle = _style;
     return _wallpaper;
 }
 
@@ -642,6 +725,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 
 - (void)drawRect:(NSRect)dirtyRect {
     NSRect b = self.bounds;
+    DeskSetDrawStyle(_style);
     _pal = DeskPaletteFor(_style, DeskViewIsDark(self));
     if (self.isWarped) {
         // 正视图画不出透视：烘一张正的再投影。这条路上文字是位图，清晰度让给形状自由。
@@ -657,25 +741,37 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     // 上一版我给 Bare 留了 blur 7 的软外发光（理由是壁纸亮处对比度只有 1.27:1），
     // 但用户要的就是"和卡片一样"，所以这里跟着去掉；真要在亮壁纸上看得清，
     // 该走的是 Feather 那档的羽化暗底（背景层），不是往字上叠影子。
-    BOOL textShadow = (_style == DeskStyleHUD || _style == DeskStyleBare);
-    NSBezierPath *clip = [NSBezierPath bezierPathWithRoundedRect:b xRadius:14.0 yRadius:14.0];
+    BOOL textShadow = (_style == DeskStyleHUD || _style == DeskStyleBare
+                       || _style == DeskStyleMacGlass);
+    CGFloat plateR = (_style == DeskStyleMacGlass) ? 16.0 : 14.0;
+    NSBezierPath *clip = [NSBezierPath bezierPathWithRoundedRect:b xRadius:plateR yRadius:plateR];
     [NSGraphicsContext saveGraphicsState];
     [clip addClip];
     [self drawPlateIn:b];
-    for (int m = 0; m < 4; m++) {
-        if (_compact) [self drawCompactTile:m in:b textShadow:textShadow];
-        else [self drawQuadrant:m in:b textShadow:textShadow];
+    if (_compact) {
+        for (int m = 0; m < 4; m++) [self drawCompactTile:m in:b textShadow:textShadow];
+    } else {
+        int order[5] = { 0, 1, 2, 3, 4 };
+        NSInteger count = 4;
+        if ([self gpuVisible]) {
+            order[0] = DeskMonitorMetricCPU; order[1] = DeskMonitorMetricGPU;
+            order[2] = DeskMonitorMetricMemory; order[3] = DeskMonitorMetricEnergy;
+            order[4] = DeskMonitorMetricNetwork; count = 5;
+        }
+        for (NSInteger i = 0; i < count; i++)
+            [self drawQuadrant:order[i] in:b textShadow:textShadow];
     }
     [NSGraphicsContext restoreGraphicsState];
 
-    if (_style != DeskStyleBare && _style != DeskStyleHUD) {
-        NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect:b xRadius:14.0 yRadius:14.0];
+    if (_style != DeskStyleBare && _style != DeskStyleHUD && _style != DeskStyleMacGlass) {
+        NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect:b xRadius:plateR yRadius:plateR];
         edge.lineWidth = 1.0;
         CGFloat edgeA = _style == DeskStyleFeather ? 0.10 : 0.16;
         [[DeskCyan() colorWithAlphaComponent:edgeA] setStroke];
         [edge stroke];
     }
-    if (_style != DeskStyleHUD) DeskDrawReticle(b, 6.0, 13.0, DeskCyan(), 0.45, 1.2);
+    if (_style != DeskStyleHUD && _style != DeskStyleMacGlass)
+        DeskDrawReticle(b, 6.0, 13.0, DeskCyan(), 0.45, 1.2);
 }
 
 // 简略模式的一格：指标名 + 榜头总量 / 第 1 名 + 现在值 / 份额条。
@@ -683,7 +779,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 - (void)drawCompactTile:(NSInteger)m in:(NSRect)b textShadow:(BOOL)shadow {
     NSRect tile = [self tileRectAtMetric:m in:b];
     BOOL hot = (_hoverMetric == m);
-    BOOL glass = (self.style == DeskStyleHUD);
+    BOOL glass = (self.style == DeskStyleHUD || self.style == DeskStyleMacGlass);
     CGFloat tileR = 8.0;
     if (!glass) {
         NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:tile xRadius:tileR yRadius:tileR];
@@ -778,6 +874,9 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         case DeskStyleFeather:
             DeskDrawPlateFeather(b);
             break;
+        case DeskStyleMacGlass:
+            DeskDrawPlateMacGlass(b, [self sampledWallpaper], 16.0);
+            break;
         case DeskStyleHUD:
         case DeskStyleBare:
         default:
@@ -795,6 +894,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         case DeskMonitorMetricCPU: return _totalCPU;
         case DeskMonitorMetricMemory: return _totalMemUsed;
         case DeskMonitorMetricEnergy: return _totalEnergy;
+        case DeskMonitorMetricGPU: return _totalGPU;
         default: return (_totalNetRecv < 0 || _totalNetSend < 0) ? -1.0 : (_totalNetRecv + _totalNetSend);
     }
 }
@@ -804,6 +904,8 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         case DeskMonitorMetricMemory: return _totalMemPhys <= 0 ? -1.0 : _totalMemUsed / _totalMemPhys;
         case DeskMonitorMetricEnergy:
             return (_totalEnergy < 0 || _totalConfig.refPower <= 0) ? -1.0 : _totalEnergy / _totalConfig.refPower;
+        case DeskMonitorMetricGPU:
+            return _totalGPU < 0 ? -1.0 : _totalGPU / 100.0;
         default: {
             if (_totalNetRecv < 0 || _totalNetSend < 0 || _totalConfig.refBandwidth <= 0) return -1.0;
             return (_totalNetRecv + _totalNetSend) / _totalConfig.refBandwidth;
@@ -884,7 +986,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     // HUD 档原来拆掉卡片只留一条顶部分隔线，白壁纸上整片字读不出来；
     // 现在按签到槽补墨底，和其余三档一样有卡片边界（2026-11-09）。
     // 左边缘原来那根 2pt 指标色刻度已按用户要求去掉（2026-10-23），别再画回来。
-    BOOL glass = (self.style == DeskStyleHUD);
+    BOOL glass = (self.style == DeskStyleHUD || self.style == DeskStyleMacGlass);
     if (!glass) {
         NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:q xRadius:9.0 yRadius:9.0];
         [[DeskInk() colorWithAlphaComponent:DeskCardFillAlpha(self.style, 0, 0)] setFill];
@@ -905,6 +1007,14 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     NSFont *lf = MonSemibold(11.0);
     MonStr(MonMetricLabel(m), NSMakePoint(NSMinX(q) + kQuadPadX + 16, NSMinY(q) + kQuadPadY),
            lf, DeskPaper(), shadow);
+    if (m == DeskMonitorMetricGPU && _gpuName.length > 0) {
+        NSString *sub = _gpuCores > 0
+            ? [NSString stringWithFormat:@"%@ · %ld 核", _gpuName, (long)_gpuCores]
+            : _gpuName;
+        CGFloat lw = MonWidth(MonMetricLabel(m), lf);
+        MonStr(sub, NSMakePoint(NSMinX(q) + kQuadPadX + 16 + lw + 6, NSMinY(q) + kQuadPadY + 1),
+               MonReg(8.5), [DeskMuted() colorWithAlphaComponent:0.86], shadow);
+    }
 
     NSString *agg = [self aggregateFor:m];
     NSFont *af = MonNum(10.0, NSFontWeightMedium);
@@ -929,7 +1039,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     MonStr(hl, NSMakePoint(histRight - 5.0 - MonWidth(hl, hcf), colY + 0.5),
            hcf, [DeskPaper() colorWithAlphaComponent:0.98], shadow);
 
-    for (int r = 0; r < kMonitorRowsPerQuadrant; r++) {
+    for (int r = 0; r < [self rowsForMetric:m]; r++) {
         [self drawRow:m row:r in:b textShadow:shadow];
     }
 }
@@ -961,6 +1071,9 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
             // "能耗这块 61% 也没懂代表什么意思"。所以明写"占全部"（= 全部进程的能耗合计）。
             if (_topShare <= 0) return @"—";   // 守卫只看 _topShare：它和读数同源，别拿外部喂的 _totalEnergy 当第二套真相
             return [NSString stringWithFormat:@"前4名占全部 %.0f%%", MAX(0.0, MIN(100.0, _topShare * 100.0))];
+        case DeskMonitorMetricGPU:
+            if (_totalGPU < 0) return @"—";
+            return [NSString stringWithFormat:@"%.0f%%", MAX(0.0, MIN(100.0, _totalGPU))];
         default:
             // 榜头原来是"共 N 条连接"，榜内是连接数 —— 用户说只看到条数、看不到流量消耗。
             // 现在榜头是整机收发速率，榜内是每进程收发速率；连接数退到悬停气泡。
@@ -1033,24 +1146,24 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 }
 
 - (double)historyAverageAtMetric:(NSInteger)m row:(NSInteger)r {
-    if (m < 0 || m > 3 || r < 0 || r >= kMonitorRowsPerQuadrant) return 0;
+    if (m < 0 || m > DeskMonitorMetricGPU || r < 0 || r >= kMonitorRowsPerQuadrant) return 0;
     return _cellAvg[m][r];
 }
 
 - (double)historyTotalAtMetric:(NSInteger)m row:(NSInteger)r {
-    if (m < 0 || m > 3 || r < 0 || r >= kMonitorRowsPerQuadrant) return 0;
+    if (m < 0 || m > DeskMonitorMetricGPU || r < 0 || r >= kMonitorRowsPerQuadrant) return 0;
     return _cellTotal[m][r];
 }
 
 - (double)historyCoveredAtMetric:(NSInteger)m row:(NSInteger)r {
-    if (m < 0 || m > 3 || r < 0 || r >= kMonitorRowsPerQuadrant) return 0;
+    if (m < 0 || m > DeskMonitorMetricGPU || r < 0 || r >= kMonitorRowsPerQuadrant) return 0;
     return _cellCov[m][r];
 }
 
 // 第三列的文字：CPU/内存/能耗是平均，网络是该进程 12h 累计字节。
 // 没有记录就印“—”，不拿 0 冒充“不知道”。
 - (NSString *)historyTextAtMetric:(NSInteger)m row:(NSInteger)r {
-    if (m < 0 || m > 3 || r < 0 || r >= kMonitorRowsPerQuadrant) return @"—";
+    if (m < 0 || m > DeskMonitorMetricGPU || r < 0 || r >= kMonitorRowsPerQuadrant) return @"—";
     if (_cellCov[m][r] <= 0) return @"—";
     if (m == DeskMonitorMetricNetwork) return MonBytesText(_cellTotal[m][r]);
     double avg = _cellAvg[m][r];
@@ -1067,6 +1180,9 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         case DeskMonitorMetricEnergy:
             if (_energyTotal <= 0) return @"—";
             return [NSString stringWithFormat:@"%.0f%%", MonShare(avg, _energyTotal)];
+        case DeskMonitorMetricGPU:
+            if (avg > 0 && avg < 0.05) return @"<0.1%";
+            return [NSString stringWithFormat:@"%.1f%%", MAX(0.0, MIN(100.0, avg))];
         default:
             return @"—";
     }
@@ -1102,6 +1218,9 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         // p.energy < 0 是哨兵：MonShare 会把负值当 0，那就是假零 —— 印"—"。
         case DeskMonitorMetricEnergy: return p.energy < 0 ? @"—"
             : [NSString stringWithFormat:@"%.0f%%", MonShare(p.energy, _energyTotal)];
+        case DeskMonitorMetricGPU:
+            if (p.gpu < 0) return @"—";
+            return [NSString stringWithFormat:@"%.1f%%", MAX(0.0, MIN(100.0, p.gpu))];
         // 行内现在是每进程收发速率；连接数在悬停气泡的 pid 行里。
         default: {
             if (p.netInRate < 0 || p.netOutRate < 0) return @"—";
@@ -1130,6 +1249,20 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
             [MC(134, 224, 191, 0.6) setFill];
             [NSBezierPath fillRect:NSMakeRect(NSMinX(r), NSMaxY(r) - 4.2, NSWidth(r), 2.2)];
             break;
+        case DeskMonitorMetricGPU: {
+            NSRect body = NSInsetRect(r, 1.5, 1.5);
+            [[NSBezierPath bezierPathWithRoundedRect:body xRadius:2 yRadius:2] stroke];
+            [MC(255, 213, 224, 0.95) setFill];
+            [p moveToPoint:NSMakePoint(NSMidX(r) + 1, NSMinY(r) + 1)];
+            [p lineToPoint:NSMakePoint(NSMinX(r) + 3.5, NSMidY(r) + 1)];
+            [p lineToPoint:NSMakePoint(NSMidX(r) - 0.5, NSMidY(r) + 1)];
+            [p lineToPoint:NSMakePoint(NSMidX(r) - 1, NSMaxY(r) - 1)];
+            [p lineToPoint:NSMakePoint(NSMaxX(r) - 3.5, NSMidY(r) - 1)];
+            [p lineToPoint:NSMakePoint(NSMidX(r) + 0.5, NSMidY(r) - 1)];
+            [p closePath];
+            [p fill];
+            break;
+        }
         case DeskMonitorMetricEnergy: {
             [p moveToPoint:NSMakePoint(NSMinX(r) + 6, NSMinY(r))];
             [p lineToPoint:NSMakePoint(NSMaxX(r), NSMinY(r))];
@@ -1162,14 +1295,30 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 
 #pragma mark - 调角模式
 
-+ (NSSize)cardSizeCompact:(BOOL)compact { return MonCardSize(compact); }
++ (NSSize)cardSizeCompact:(BOOL)compact { return MonCardSize(compact, NO, NO); }
+
++ (NSSize)cardSizeCompact:(BOOL)compact vertical:(BOOL)vertical {
+    return MonCardSize(compact, vertical, NO);
+}
+
++ (NSSize)cardSizeCompact:(BOOL)compact vertical:(BOOL)vertical gpu:(BOOL)gpu {
+    return MonCardSize(compact, vertical, gpu);
+}
 
 + (NSSize)windowSizeWarped:(BOOL)warped {
     return [self windowSizeWarped:warped compact:NO];
 }
 
 + (NSSize)windowSizeWarped:(BOOL)warped compact:(BOOL)compact {
-    NSSize card = MonCardSize(compact);
+    return [self windowSizeWarped:warped compact:compact vertical:NO];
+}
+
++ (NSSize)windowSizeWarped:(BOOL)warped compact:(BOOL)compact vertical:(BOOL)vertical {
+    return [self windowSizeWarped:warped compact:compact vertical:vertical gpu:NO];
+}
+
++ (NSSize)windowSizeWarped:(BOOL)warped compact:(BOOL)compact vertical:(BOOL)vertical gpu:(BOOL)gpu {
+    NSSize card = MonCardSize(compact, vertical, gpu);
     return warped ? DeskQuadCanvasSize(card) : card;
 }
 
@@ -1183,12 +1332,13 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 - (void)setStyle:(DeskStyle)st {
     if (st == _style) return;
     _style = st;
+    _wallpaperAt = nil;   // 换档重采样：MacGlass 的模糊/饱和和老档不同
     if (_flatSource) { _flatSource.style = st; _flatDirty = YES; }
     [self setNeedsDisplay:YES];
 }
 
 - (DeskQuad)currentQuad {
-    return DeskQuadFromOffsets(MonCardSize(_compact), _quadOffsets);
+    return DeskQuadFromOffsets([self cardSize], _quadOffsets);
 }
 - (BOOL)isWarped { return !DeskQuadOffsetsIsZero(_quadOffsets) || _editing; }
 
@@ -1199,7 +1349,8 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         return;
     }
     if (!_flatHost) {
-        NSRect inner = NSMakeRect(0, 0, MonCardSize(_compact).width, MonCardSize(_compact).height);
+        NSSize card = [self cardSize];
+        NSRect inner = NSMakeRect(0, 0, card.width, card.height);
         _flatHost = [[NSWindow alloc] initWithContentRect:inner
                                                styleMask:NSWindowStyleMaskBorderless
                                                  backing:NSBackingStoreBuffered defer:NO];
@@ -1207,6 +1358,13 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         _flatHost.opaque = NO;
         _flatSource = [[DeskMonitorView alloc] initWithFrame:inner];
         _flatSource.compact = _compact;
+        _flatSource.vertical = _vertical;
+        _flatSource.showGPU = _showGPU;
+        _flatSource.totalGPU = _totalGPU;
+        _flatSource.gpuName = _gpuName;
+        _flatSource.gpuCores = _gpuCores;
+        _flatSource.gpuMemInUse = _gpuMemInUse;
+        _flatSource.gpuMemAlloc = _gpuMemAlloc;
         _flatSource.autoresizingMask = NSViewNotSizable;   // 别跟着宿主窗口被撑开
         _flatSource.style = _style;
         _flatHost.contentView = _flatSource;               // 从不上屏，只当渲染素材
@@ -1222,14 +1380,17 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     _style = src->_style;
     _totalCPU = src->_totalCPU; _totalMemUsed = src->_totalMemUsed; _totalMemPhys = src->_totalMemPhys;
     _totalEnergy = src->_totalEnergy;
+    _totalGPU = src->_totalGPU;
+    _gpuName = src->_gpuName; _gpuCores = src->_gpuCores;
+    _gpuMemInUse = src->_gpuMemInUse; _gpuMemAlloc = src->_gpuMemAlloc;
     // 能耗分母不在这份清单里，是故意的：下面那句 updateRows: 会拿 src->_all 重算一遍
     // _energyTotal / _topShare，再显式搬一次就是给同一个数留第二个来源。
     // 负向对照量过：把 `_energyTotal = src->_energyTotal` 加回来再删掉，215 条断言一条不动。
     [self updateRows:src->_all];
-    for (int m = 0; m < 4; m++)
+    for (int m = 0; m < 5; m++)
         for (int r = 0; r < kMonitorRowsPerQuadrant; r++) { _cellAvg[m][r] = src->_cellAvg[m][r];
                                                             _cellCov[m][r] = src->_cellCov[m][r]; }
-    for (int m = 0; m < 4; m++)
+    for (int m = 0; m < 5; m++)
         for (int r = 0; r < kMonitorRowsPerQuadrant; r++) _cellTotal[m][r] = src->_cellTotal[m][r];
     // 必须在这里显式钉一次：updateRows: 末尾那个 snap 走的是"我自己 isWarped"，而素材源
     // 自己从没变形（它就是张正的），于是条子会停在 0 —— 实机烘出来就是只有灰轨道没进度条
@@ -1244,7 +1405,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     // 宿主窗口只当"素材画板"，尺寸必须始终等于卡片本体：一旦跟外窗一样大，
     // contentView 会被自动撑开，底板铺满而内容缩在左上角
     NSRect wf = self.window.frame;
-    NSSize card = MonCardSize(_compact);
+    NSSize card = [self cardSize];
     [_flatHost setFrame:NSMakeRect(NSMidX(wf) - card.width / 2.0,
                                    NSMidY(wf) - card.height / 2.0,
                                    card.width, card.height) display:NO];
@@ -1275,7 +1436,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     DeskQuad q = self.currentQuad;
     NSPoint *pts[4] = { &q.tl, &q.tr, &q.br, &q.bl };
     *pts[corner] = p;
-    NSSize card = MonCardSize(_compact);
+    NSSize card = [self cardSize];
     _quadOffsets = DeskQuadOffsetsClamp(DeskQuadOffsetsFromQuad(q, card), card);
 }
 
@@ -1286,7 +1447,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 
 - (NSRect)resetButtonRect {
     const CGFloat w = 64, h = 22;
-    CGFloat bottom = kDeskQuadPad + MonCardSize(_compact).height;   // 翻转坐标下卡片下边缘
+    CGFloat bottom = kDeskQuadPad + [self cardSize].height;   // 翻转坐标下卡片下边缘
     return NSMakeRect(round(NSMidX(self.bounds) - w / 2.0),
                       round(bottom + (kDeskQuadPad - h) / 2.0), w, h);
 }
@@ -1542,6 +1703,16 @@ static CGFloat MonLineHeight(NSFont *f) {
         }
         return @"流量=当前收发速率 · 连接数见上行 · 双击看原生活动监视器";
     }
+    if (_histMetric == DeskMonitorMetricGPU) {
+        NSString *mem = (_gpuMemInUse >= 0 && _gpuMemAlloc > 0)
+            ? [NSString stringWithFormat:@"系统 GPU 内存 %.1f/%.1fG · ",
+                                         _gpuMemInUse / 1073741824.0, _gpuMemAlloc / 1073741824.0]
+            : @"";
+        return _histCovered > 0 && _histCovered < kDeskHistoryWindow * 0.98
+            ? [NSString stringWithFormat:@"%@12h GPU 平均基于已记录的 %.1f 小时 · 双击看原生活动监视器",
+                                          mem, _histCovered / 3600.0]
+            : [NSString stringWithFormat:@"%@12h GPU 平均 = 过去 12 小时 · 双击看原生活动监视器", mem];
+    }
     return _histCovered > 0 && _histCovered < kDeskHistoryWindow * 0.98
         ? [NSString stringWithFormat:@"12h 平均基于已记录的 %.1f 小时 · 双击看原生活动监视器",
                                       _histCovered / 3600.0]
@@ -1599,6 +1770,8 @@ static NSString *MonHistText(NSInteger metric, double avg, double covered, doubl
             if (energyTotal <= 0) return nil;
             return [NSString stringWithFormat:@"12h %.0f%%", MonShare(avg, energyTotal)];
         case DeskMonitorMetricNetwork: return [NSString stringWithFormat:@"12h %@/s", MonRateText(avg)];
+        case DeskMonitorMetricGPU:
+            return [NSString stringWithFormat:@"12h %.1f%%", MAX(0.0, MIN(100.0, avg))];
         default: return nil;
     }
 }
@@ -1615,8 +1788,9 @@ static NSString *MonHistText(NSInteger metric, double avg, double covered, doubl
     CGFloat x = 10.0, y = 9.0;
     MonStr(_procName.length ? _procName : @"—", NSMakePoint(x, y), _nameFont, MonBubbleInk(), NO);
     y += 16.0;
-    MonStr([NSString stringWithFormat:@"pid %d · uid %ld · %ld 条连接 · %@", (int)_pid, (long)_uid,
-            (long)_sockets, MonUptime(_startedAt)], NSMakePoint(x, y), _metaFont, MC(255, 255, 255, 0.55), NO);
+    MonStr([NSString stringWithFormat:@"pid %d · uid %ld · %@ · %@", (int)_pid, (long)_uid,
+            _sockets >= 0 ? [NSString stringWithFormat:@"%ld 条连接", (long)_sockets] : @"连接 —",
+            MonUptime(_startedAt)], NSMakePoint(x, y), _metaFont, MC(255, 255, 255, 0.55), NO);
     y += 16.0;
 
     // 进程介绍：这行是用户要的「这个进程是干什么的」。最多两行，多出来的用省略号收掉，
@@ -1636,28 +1810,29 @@ static NSString *MonHistText(NSInteger metric, double avg, double covered, doubl
     }
     y += 6.0;
 
-    struct { NSString *label; double v; NSInteger metric; NSString *text; } lines[] = {
-        // 气泡里的 CPU 跟榜内同一把尺（占整机），后面补一句"占单核"：
-        // 有人会拿原生活动监视器的 31.9%（那也是占一核）来对，两个数都摆着最省事。
-        // _cpu < 0 是"还没有上一拍可比"的哨兵，印百分比会变成负数，印"—"。
-        // 这里不写 "CPU 10s"：值那一行还塞了「单核 x%」，10s 再挤上去会和 12h 平均文字重叠。
-        // 窗口长度在 CPU 榜的行标题上始终可见（CPU 10s）。
-        { @"CPU", _cpu, DeskMonitorMetricCPU,
-            _cpu < 0 ? @"—"
-            : [NSString stringWithFormat:@"%.1f%%（单核 %.1f%%）", MonCpuShare(_cpu), _cpu] },
-        { @"内存", _mem, DeskMonitorMetricMemory,
-            _mem >= 1073741824.0 ? [NSString stringWithFormat:@"%.1f GiB", _mem / 1073741824.0]
-            : _mem >= 1048576.0 ? [NSString stringWithFormat:@"%.0f MiB", _mem / 1048576.0]
-                                : [NSString stringWithFormat:@"%.0f KiB", MAX(0.0, _mem) / 1024.0] },
-        // 能耗的分母是"全部进程的能耗合计"，气泡里也写出来（榜头已经写了"占全部"）。
-        // _energy < 0 是哨兵（这一拍没法算），MonShare 会把它当 0 → 假零，改印"—"。
-        { @"能耗（占全部）", _energy, DeskMonitorMetricEnergy, (self.energyTotal > 0 && _energy >= 0)
-            ? [NSString stringWithFormat:@"%.0f%%", MonShare(_energy, self.energyTotal)] : @"—" },
-        { @"网络·流量", (_netInRate + _netOutRate), DeskMonitorMetricNetwork,
+    struct { NSString *label; double v; NSInteger metric; NSString *text; } lines[5];
+    NSInteger nLines = 0;
+    if (_histMetric == DeskMonitorMetricGPU) {
+        lines[nLines++] = (typeof(lines[0])){ @"GPU", _gpu, DeskMonitorMetricGPU,
+            _gpu < 0 ? @"—" : [NSString stringWithFormat:@"%.1f%%", MAX(0.0, MIN(100.0, _gpu))] };
+    }
+    lines[nLines++] = (typeof(lines[0])){ @"CPU", _cpu, DeskMonitorMetricCPU,
+        _cpu < 0 ? @"—"
+        : [NSString stringWithFormat:@"%.1f%%（单核 %.1f%%）", MonCpuShare(_cpu), _cpu] };
+    lines[nLines++] = (typeof(lines[0])){ @"内存", _mem, DeskMonitorMetricMemory,
+        _mem < 0 ? @"—"
+        : _mem >= 1073741824.0 ? [NSString stringWithFormat:@"%.1f GiB", _mem / 1073741824.0]
+        : _mem >= 1048576.0 ? [NSString stringWithFormat:@"%.0f MiB", _mem / 1048576.0]
+                            : [NSString stringWithFormat:@"%.0f KiB", MAX(0.0, _mem) / 1024.0] };
+    lines[nLines++] = (typeof(lines[0])){ @"能耗（占全部）", _energy, DeskMonitorMetricEnergy,
+        (self.energyTotal > 0 && _energy >= 0)
+        ? [NSString stringWithFormat:@"%.0f%%", MonShare(_energy, self.energyTotal)] : @"—" };
+    if (_histMetric != DeskMonitorMetricGPU) {
+        lines[nLines++] = (typeof(lines[0])){ @"网络·流量", (_netInRate + _netOutRate), DeskMonitorMetricNetwork,
             (_netInRate < 0 || _netOutRate < 0) ? @"—"
-            : [NSString stringWithFormat:@"↓%@ ↑%@", MonRateText(_netInRate), MonRateText(_netOutRate)] },
-    };
-    for (int i = 0; i < 4; i++) {
+            : [NSString stringWithFormat:@"↓%@ ↑%@", MonRateText(_netInRate), MonRateText(_netOutRate)] };
+    }
+    for (NSInteger i = 0; i < nLines; i++) {
         y += 6.0;
         [[NSColor colorWithSRGBRed:0 green:0 blue:0 alpha:0] set];
         NSBezierPath *dot = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x, y + 2, 7, 7)

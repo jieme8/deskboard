@@ -13,10 +13,17 @@ extern const CGFloat kPayViewHeight;   // 152
 // 材质与活动监视器的悬停气泡同一套（深墨 86% + 白 14% 描边、圆角 11）。
 extern const NSSize kDeskPayHoverSize;   // 260×98
 
+// 本月与今日金额的隐藏掩码：等宽圆点，隐藏时只换金额文本，卡面其它坐标不动。
+extern NSString * const DeskPayMaskedAmountText;   // @"¥ ••••••••"
+
 @interface DeskPayView : NSView
 @property (nonatomic, assign) DeskStyle style;
 @property (nonatomic, assign) BOOL locked;          // 全局锁定：不可拖动
 @property (nonatomic, assign) BOOL drawSuppressed;  // 被应用窗口盖住：更新数据但不重画
+// 本月累计与今日金额是否隐藏（今年/费率/进度/日期照常显示）
+@property (nonatomic, assign) BOOL amountHidden;
+// 点击卡面右上角眼睛按钮：翻转 amountHidden，宿主据此记录当日手动覆盖
+@property (nonatomic, copy, nullable) void (^onToggleAmountVisibility)(void);
 @property (nonatomic, copy, nullable) void (^onUserMove)(void);
 // 指针进出卡片：YES 显示费率明细浮层，NO 收起。浮层位置由宿主按当前鼠标取。
 @property (nonatomic, copy, nullable) void (^onHover)(BOOL inside);
@@ -38,6 +45,11 @@ extern const NSSize kDeskPayHoverSize;   // 260×98
 - (NSString *)remainingTextForVerify;
 - (NSString *)monthWorkdayTextForVerify;
 - (NSString *)yearWorkdayTextForVerify;
+// 薪资隐藏校验口
+- (NSString *)currentPrimaryTextForVerify;   // 实际绘制的本月金额（掩码或真实）
+- (NSString *)currentTodayTextForVerify;     // 实际绘制的今日金额（掩码或真实）
+- (BOOL)isAmountMaskedForVerify;
+- (NSRect)eyeButtonRectForVerify;
 @end
 
 @interface DeskPayHoverView : NSView

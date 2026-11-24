@@ -27,6 +27,8 @@ static int gFail = 0;
 // 万一两边漂了这条断言会立刻红
 extern const CGFloat kMonitorViewWidth, kMonitorViewHeight;
 extern const CGFloat kMonitorViewCompactWidth, kMonitorViewCompactHeight;
+extern const CGFloat kMonitorViewVerticalWidth, kMonitorViewVerticalHeight;
+extern const CGFloat kMonitorViewVerticalCompactWidth, kMonitorViewVerticalCompactHeight;
 static const CGFloat kMonitorPadXForVerify = 16.0;
 static const CGFloat kCompactPadForVerify = 12.0;
 static const CGFloat kCompactGapForVerify = 8.0;
@@ -36,15 +38,15 @@ static const CGFloat kMonitorPadBottomForVerify = 14.0;
 static const CGFloat kMonitorHistWForVerify = 64.0;
 static const CGFloat kMonitorColGapForVerify = 6.0;
 
-// panel_view.m 的玻璃卡片：10pt 上边、16pt 下边（顶行字内留白由行高吃掉一半，
-// 底部补回来，上下文字留白才对称）、4 行、8pt 瓷砖上下内边距、24pt 表尾。
+// panel_view.m 的玻璃卡片：9pt 上边、7pt 下边（和签到卡的 10/8 同一档节奏）、4 行、
+// 瓷砖内首行留 2pt、表尾 30pt 收在瓷砖里（行底到瓷砖底）。卡高 132，与签到卡同高。
 // 抬头已删，断言里按同一套常量复算，两边一漂就红。
-static const CGFloat kPanelPadTopForVerify = 10.0;
-static const CGFloat kPanelPadBottomForVerify = 16.0;
+static const CGFloat kPanelPadTopForVerify = 9.0;
+static const CGFloat kPanelPadBottomForVerify = 7.0;
 static const CGFloat kPanelSidePadForVerify = 14.0;
 static const CGFloat kPanelRowHForVerify = 21.0;
-static const CGFloat kPanelTilePadForVerify = 8.0;
-static const CGFloat kPanelFooterHForVerify = 24.0;
+static const CGFloat kPanelTilePadForVerify = 2.0;
+static const CGFloat kPanelFooterHForVerify = 30.0;
 static NSRect MonitorGridInnerFor(NSRect b) {
     return NSMakeRect(NSMinX(b) + kMonitorPadXForVerify, kMonitorPadTopForVerify,
                       NSWidth(b) - 2 * kMonitorPadXForVerify,
@@ -57,6 +59,15 @@ static NSRect MonitorQuadFor(DeskMonitorView *v, NSInteger m) {
     int col = (int)m % 2, row = (int)m / 2;
     return NSMakeRect(NSMinX(inner) + col * (w + kMonitorQuadGapX),
                       NSMinY(inner) + row * (h + kMonitorQuadGapY), w, h);
+}
+
+// 竖排完整的 1×4 榜位：上下 14、左右 16、四榜三缝各 10，和 monitor_view.m 同一套常数。
+static NSRect MonitorVerticalBoardFor(DeskMonitorView *v, NSInteger m) {
+    NSRect b = v.bounds;
+    CGFloat w = NSWidth(b) - 2 * kMonitorPadXForVerify;
+    CGFloat h = (NSHeight(b) - 2 * kMonitorPadTopForVerify - 3 * kMonitorQuadGapY) / 4.0;
+    return NSMakeRect(kMonitorPadXForVerify,
+                      kMonitorPadTopForVerify + m * (h + kMonitorQuadGapY), w, h);
 }
 
 static int gPass = 0;
@@ -924,7 +935,7 @@ int main(int argc, const char *argv[]) {
             (long)dropped.corner, dropped.dx, dropped.dy);
 
         printf("\n每种风格都必须真的把文字挂上去（防止又出现'只剩底板没字'）\n");
-        for (NSInteger st = 0; st <= DeskStyleHUD; st++) {
+        for (NSInteger st = 0; st <= DeskStyleMacGlass; st++) {
             DeskCardView *c = [[DeskCardView alloc] initWithModel:withStats style:(DeskStyle)st];
             Say([[c subviews] containsObject:c.panel], @"风格 %ld 的面板挂载正确", (long)st);
             DeskQuadOffsets wq = DeskQuadOffsetsZero();
@@ -1007,8 +1018,13 @@ int main(int argc, const char *argv[]) {
         Say(near == bg, @"位移在阈值内复用同一张（缓存只留一条，不重复做模糊）");
         NSImage *far = [bd imageForRect:posB dark:YES];
         Say(far != bg && far != nil, @"换到另一个位置会重新采样");
-        double dA = MeanLuma(bg), dB = MeanLuma(far);
-        double delta = MaxPixelDelta(bg, far);
+        // 位置差异门用中性 grade 比：老档的 -0.05 亮度在极暗壁纸上会把两个采样点
+        // 一起夹到纯黑（差 0），那是壁纸亮度事实、不是采样映射缺陷。中性 grade 不夹黑，
+        // 仍然严查"换位置真的换内容"。产品渲染常数不变。
+        NSImage *na = [bd imageForRect:posA blur:13 saturation:1.0 brightness:0.0];
+        NSImage *nb = [bd imageForRect:posB blur:13 saturation:1.0 brightness:0.0];
+        double dA = MeanLuma(na), dB = MeanLuma(nb);
+        double delta = MaxPixelDelta(na, nb);
         Say(delta > 0.05, @"两个位置采到的壁纸确实不同（最优点 RGB 差 %.3f，亮度 %.3f vs %.3f）",
             delta, dA, dB);
         }
@@ -1524,6 +1540,288 @@ int main(int argc, const char *argv[]) {
                 kMonitorViewWidth, kMonitorViewHeight);
         }
 
+        printf("\n活动监视器：竖排模式（1×4，每榜 2 名）\n");
+        {
+            NSMutableArray<DeskProc *> *vp = [NSMutableArray array];
+            for (int i = 0; i < 8; i++) {
+                DeskProc *p = [DeskProc new];
+                p.pid = (pid_t)(9200 + i);
+                p.name = [NSString stringWithFormat:@"vertical%d", i];
+                p.cpu = 18.0 - i * 1.5;
+                p.mem = (2.4 - i * 0.2) * 1073741824.0;
+                p.energy = 32.0 - i * 2.0;
+                p.wakeups = 3; p.sockets = 2;
+                p.netInRate = 1.8e6 - i * 0.1e6;
+                p.netOutRate = 0.9e6 - i * 0.05e6;
+                [vp addObject:p];
+            }
+
+            DeskMonitorView *v2 = [[DeskMonitorView alloc] initWithRows:vp];
+            v2.showGPU = NO;            // 这一组先守住原四卡竖排；GPU 五卡另起一组
+            v2.vertical = YES;
+            Say(NSWidth(v2.bounds) == kMonitorViewVerticalWidth
+                && NSHeight(v2.bounds) == kMonitorViewVerticalHeight,
+                @"竖排本体 %.0fx%.0fpt",
+                kMonitorViewVerticalWidth, kMonitorViewVerticalHeight);
+            Say([v2 rowsPerBoard] == 2, @"竖排：每榜画 2 行");
+            NSSize s2 = [DeskMonitorView cardSizeCompact:NO vertical:YES];
+            Say(s2.width == kMonitorViewVerticalWidth && s2.height == kMonitorViewVerticalHeight,
+                @"尺寸口：竖排 = %.0fx%.0f", s2.width, s2.height);
+
+            BOOL vOverlap = NO, vGeoBad = NO;
+            NSRect vu = NSZeroRect;
+            for (int m = 0; m < 4; m++) {
+                NSRect q = [v2 tileRectAtMetric:m in:v2.bounds];
+                NSRect want = MonitorVerticalBoardFor(v2, m);
+                if (!NSEqualRects(q, want)) vGeoBad = YES;
+                for (int k = 0; k < m; k++) {
+                    NSRect both = NSIntersectionRect([v2 tileRectAtMetric:k in:v2.bounds], q);
+                    if (NSWidth(both) > 1.0 && NSHeight(both) > 1.0) vOverlap = YES;
+                }
+                vu = NSUnionRect(vu, q);
+            }
+            Say(!vOverlap, @"竖排四榜互不重叠");
+            Say(!vGeoBad, @"四榜都是 256×119，从 y=14 起每 129pt 一榜");
+            Say(fabs(NSMinX(vu) - 16.0) < 0.6 && fabs(NSMaxX(vu) - 272.0) < 0.6
+                && fabs(NSMinY(vu) - 14.0) < 0.6 && fabs(NSMaxY(vu) - 520.0) < 0.6,
+                @"四榜铺满 16..272 × 14..520");
+
+            BOOL vRowBad = NO;
+            for (int m = 0; m < 4; m++) {
+                NSRect q = [v2 tileRectAtMetric:m in:v2.bounds];
+                for (int r = 0; r < 2; r++) {
+                    NSRect row = [v2 rowRectAtMetric:m row:r in:v2.bounds];
+                    if (!NSContainsRect(q, NSInsetRect(row, -4, -2)) ||
+                        fabs(NSHeight(row) - 24.0) > 0.01 ||
+                        fabs(NSWidth(row) - 236.0) > 0.6) vRowBad = YES;
+                    NSRect bar = [DeskMonitorView barRectInRow:row];
+                    if (!NSContainsRect(row, bar) || fabs(NSHeight(bar) - 2.5) > 0.001) vRowBad = YES;
+                }
+                if (!NSIsEmptyRect([v2 rowRectAtMetric:m row:2 in:v2.bounds])
+                    || !NSIsEmptyRect([v2 rowRectAtMetric:m row:3 in:v2.bounds])) vRowBad = YES;
+            }
+            Say(!vRowBad, @"每榜 2 行都落在榜内，第 3/4 行不存在（不画也不命中）");
+
+            v2.totalCPU = 30;
+            v2.totalMemUsed = 15.0 * 1073741824.0;
+            v2.totalMemPhys = 24.0 * 1073741824.0;
+            v2.totalEnergy = 120.0;
+            v2.totalNetRecv = 2.0e6; v2.totalNetSend = 1.0e6;
+            [v2 updateRows:vp];
+
+            NSInteger hm = -1;
+            NSRect cpu0 = [v2 rowRectAtMetric:0 row:0 in:v2.bounds];
+            NSRect mem1 = [v2 rowRectAtMetric:1 row:1 in:v2.bounds];
+            Say([v2 hitTestRowAt:NSMakePoint(NSMidX(cpu0), NSMidY(cpu0)) in:v2.bounds metric:&hm] == 0
+                && hm == 0,
+                @"竖排命中：CPU 第 1 行 → 榜 0 行 0");
+            Say([v2 hitTestRowAt:NSMakePoint(NSMidX(mem1), NSMidY(mem1)) in:v2.bounds metric:&hm] == 1
+                && hm == 1,
+                @"竖排命中：内存第 2 行 → 榜 1 行 1");
+            Say([v2 hitTestRowAt:NSMakePoint(NSMidX(cpu0), NSMaxY(cpu0) + 30.0) in:v2.bounds metric:&hm] == -1
+                && hm == -1,
+                @"第 2 行以下的空带不命中，不会误开悬停");
+
+            __block int histCalls = 0;
+            v2.historyForPid = ^double(pid_t pid, DeskHistMetric hm2, double *covered) {
+                (void)pid; (void)hm2;
+                if (covered) *covered = 12.0 * 3600.0;
+                histCalls++;
+                return 5.0;
+            };
+            [v2 updateRows:vp];
+            Say(histCalls >= 16 && ![[v2 historyTextAtMetric:2 row:1] isEqualToString:@"—"],
+                @"竖排 2 名仍算好可见两行的 12h：%@", [v2 historyTextAtMetric:2 row:1]);
+            v2.historyForPid = nil;
+
+            NSSize f2 = [DeskMonitorView windowSizeWarped:NO compact:NO vertical:YES];
+            NSSize w2 = [DeskMonitorView windowSizeWarped:YES compact:NO vertical:YES];
+            Say(f2.width == kMonitorViewVerticalWidth && f2.height == kMonitorViewVerticalHeight,
+                @"竖排未变形窗口 == 288×534");
+            Say(w2.width == kMonitorViewVerticalWidth + 120.0
+                && w2.height == kMonitorViewVerticalHeight + 120.0,
+                @"竖排变形窗口各边外扩 60pt = %.0fx%.0f", w2.width, w2.height);
+
+            DeskQuadOffsets vo = DeskQuadOffsetsZero();
+            vo.tl = NSMakeSize(-10, 8); vo.br = NSMakeSize(12, -6);
+            v2.quadOffsets = vo;
+            DeskQuad vq = [v2 currentQuad];
+            Say(fabs(vq.tl.x - (kDeskQuadPad - 10)) < 1e-3
+                && fabs(vq.tl.y - (kDeskQuadPad + kMonitorViewVerticalHeight + 8)) < 1e-3,
+                @"竖排角点换算用 288×534：左上 (%.1f,%.1f)", vq.tl.x, vq.tl.y);
+            DeskMonitorView *vsrc = [v2 flatSourceForVerify];
+            Say(vsrc != nil && vsrc.isVertical && [vsrc rowsPerBoard] == 2 && !vsrc.isCompact
+                && fabs(NSWidth(vsrc.bounds) - kMonitorViewVerticalWidth) < 1e-3
+                && fabs(NSHeight(vsrc.bounds) - kMonitorViewVerticalHeight) < 1e-3,
+                @"竖排变形态素材源也是 288×534（带着 vertical）");
+            v2.quadOffsets = DeskQuadOffsetsZero();
+
+            DeskMonitorView *vc = [[DeskMonitorView alloc] initWithRows:vp];
+            vc.vertical = YES;
+            vc.compact = YES;
+            Say(NSWidth(vc.bounds) == kMonitorViewVerticalCompactWidth
+                && NSHeight(vc.bounds) == kMonitorViewVerticalCompactHeight,
+                @"竖排 + 简略本体 %.0fx%.0fpt",
+                kMonitorViewVerticalCompactWidth, kMonitorViewVerticalCompactHeight);
+            Say([vc rowsPerBoard] == 1, @"竖排简略：每榜只画 1 行");
+            BOOL c4Bad = NO;
+            for (int m = 0; m < 4; m++) {
+                NSRect tile = [vc tileRectAtMetric:m in:vc.bounds];
+                CGFloat wantX = 12.0;
+                CGFloat wantY = 12.0 + m * 63.0;
+                if (fabs(NSMinX(tile) - wantX) > 0.6 || fabs(NSMinY(tile) - wantY) > 0.6
+                    || fabs(NSWidth(tile) - 248.0) > 0.6 || fabs(NSHeight(tile) - 55.0) > 0.6)
+                    c4Bad = YES;
+                if (!NSEqualRects([vc rowRectAtMetric:m row:0 in:vc.bounds], tile)
+                    || !NSIsEmptyRect([vc rowRectAtMetric:m row:1 in:vc.bounds])) c4Bad = YES;
+            }
+            Say(!c4Bad, @"竖排简略：四格 248×55，从 y=12 起每 63pt 一格，整格就是第 0 行");
+            vc.totalCPU = 30;
+            vc.totalMemUsed = 15.0 * 1073741824.0;
+            vc.totalMemPhys = 24.0 * 1073741824.0;
+            vc.totalEnergy = 120.0;
+            vc.totalNetRecv = 2.0e6; vc.totalNetSend = 1.0e6;
+            [vc updateRows:vp];
+            NSRect tile3 = [vc tileRectAtMetric:3 in:vc.bounds];
+            Say([vc hitTestRowAt:NSMakePoint(NSMidX(tile3), NSMidY(tile3)) in:vc.bounds metric:&hm] == 0
+                && hm == 3,
+                @"竖排简略整格命中：网络格中心 → 榜 3 行 0");
+            NSSize fvc = [DeskMonitorView windowSizeWarped:NO compact:YES vertical:YES];
+            Say(fvc.width == kMonitorViewVerticalCompactWidth
+                && fvc.height == kMonitorViewVerticalCompactHeight,
+                @"竖排简略窗口 == 272×268");
+            vc.vertical = NO;
+            Say(NSWidth(vc.bounds) == kMonitorViewCompactWidth
+                && NSHeight(vc.bounds) == kMonitorViewCompactHeight,
+                @"竖排关掉回到横排简略 272×142");
+            vc.compact = NO;
+            Say(NSWidth(vc.bounds) == kMonitorViewWidth && NSHeight(vc.bounds) == kMonitorViewHeight,
+                @"再关简略回到横排完整 560×374");
+        }
+
+        printf("\n活动监视器：竖排 GPU 榜（五卡 288×663）\n");
+        {
+            NSMutableArray<DeskProc *> *gp = [NSMutableArray array];
+            for (int i = 0; i < 8; i++) {
+                DeskProc *p = [DeskProc new];
+                p.pid = (pid_t)(9500 + i);
+                p.name = [NSString stringWithFormat:@"gpu%d", i];
+                p.cpu = 10.0 - i * 0.8;
+                p.mem = (2.0 - i * 0.2) * 1073741824.0;
+                p.energy = 20.0 - i * 2.0;
+                p.wakeups = 2; p.sockets = 1;
+                p.netInRate = 1.0e6; p.netOutRate = 0.5e6;
+                p.gpu = i < 4 ? (53.0 - i * 16.0) : -1;   // 53 / 37 / 21 / 5，后四个未知
+                [gp addObject:p];
+            }
+            DeskMonitorView *vg = [[DeskMonitorView alloc] initWithRows:gp];
+            vg.vertical = YES;
+            vg.showGPU = YES;
+            vg.totalGPU = 65.0;
+            vg.gpuName = @"Apple M4 Pro";
+            vg.gpuCores = 16;
+            [vg updateRows:gp];
+
+            Say(NSWidth(vg.bounds) == kMonitorViewVerticalWidth
+                && NSHeight(vg.bounds) == kMonitorViewVerticalGPUHeight,
+                @"五卡竖排本体 %.0fx%.0fpt", kMonitorViewVerticalWidth, kMonitorViewVerticalGPUHeight);
+            Say([vg gpuVisible] && [vg rowsPerBoard] == 2 && [vg rowsForMetric:DeskMonitorMetricGPU] == 2,
+                @"GPU 榜可见；四榜和 GPU 榜都画 2 行");
+            NSSize s5 = [DeskMonitorView cardSizeCompact:NO vertical:YES gpu:YES];
+            Say(s5.width == kMonitorViewVerticalWidth && s5.height == kMonitorViewVerticalGPUHeight,
+                @"尺寸口：五卡 = %.0fx%.0f", s5.width, s5.height);
+
+            BOOL gGeo = NO;
+            int order[5] = { DeskMonitorMetricCPU, DeskMonitorMetricGPU, DeskMonitorMetricMemory,
+                             DeskMonitorMetricEnergy, DeskMonitorMetricNetwork };
+            for (int i = 0; i < 5; i++) {
+                NSRect q = [vg tileRectAtMetric:order[i] in:vg.bounds];
+                CGFloat wantY = 14.0 + i * 129.0;
+                if (fabs(NSMinX(q) - 16.0) > 0.6 || fabs(NSMinY(q) - wantY) > 0.6 ||
+                    fabs(NSWidth(q) - 256.0) > 0.6 || fabs(NSHeight(q) - 119.0) > 0.6)
+                    gGeo = YES;
+            }
+            Say(!gGeo, @"五卡都是 256×119，GPU 插在 CPU 与内存之间（y=143）");
+
+            NSRect gq = [vg tileRectAtMetric:DeskMonitorMetricGPU in:vg.bounds];
+            NSRect g0 = [vg rowRectAtMetric:DeskMonitorMetricGPU row:0 in:vg.bounds];
+            NSRect g1 = [vg rowRectAtMetric:DeskMonitorMetricGPU row:1 in:vg.bounds];
+            Say(NSContainsRect(gq, NSInsetRect(g0, -4, -2)) && NSContainsRect(gq, NSInsetRect(g1, -4, -2))
+                && NSIsEmptyRect([vg rowRectAtMetric:DeskMonitorMetricGPU row:2 in:vg.bounds]),
+                @"GPU 榜两行在榜内，第三行不存在");
+
+            Say([vg pidAtMetric:DeskMonitorMetricGPU row:0] == gp[0].pid
+                && [vg pidAtMetric:DeskMonitorMetricGPU row:1] == gp[1].pid,
+                @"GPU 榜按 p.gpu 降序取前 2（%.0f%% / %.0f%%）", gp[0].gpu, gp[1].gpu);
+            Say([[vg valueTextFor:gp[0] metric:DeskMonitorMetricGPU] isEqualToString:@"53.0%"],
+                @"GPU 行读数：%@", [vg valueTextFor:gp[0] metric:DeskMonitorMetricGPU]);
+            Say([[vg aggregateTextForMetric:DeskMonitorMetricGPU] isEqualToString:@"65%"],
+                @"GPU 榜头读数：%@", [vg aggregateTextForMetric:DeskMonitorMetricGPU]);
+            Say(fabs([vg barFractionAtMetric:DeskMonitorMetricGPU row:0] - 1.0) < 1e-6
+                && fabs([vg barFractionAtMetric:DeskMonitorMetricGPU row:1] - 37.0 / 53.0) < 1e-6,
+                @"GPU 行条按榜首归一：%.4f / %.4f",
+                [vg barFractionAtMetric:DeskMonitorMetricGPU row:0],
+                [vg barFractionAtMetric:DeskMonitorMetricGPU row:1]);
+
+            NSInteger hm = -1;
+            Say([vg hitTestRowAt:NSMakePoint(NSMidX(g0), NSMidY(g0)) in:vg.bounds metric:&hm] == 0
+                && hm == DeskMonitorMetricGPU,
+                @"GPU 第 1 行命中 → 榜 GPU 行 0");
+            Say([vg hitTestRowAt:NSMakePoint(NSMidX(g1), NSMidY(g1)) in:vg.bounds metric:&hm] == 1
+                && hm == DeskMonitorMetricGPU,
+                @"GPU 第 2 行命中 → 榜 GPU 行 1");
+
+            __block int gpuHistCalls = 0;
+            vg.historyForPid = ^double(pid_t pid, DeskHistMetric m, double *covered) {
+                (void)pid;
+                if (m == DeskHistGPU) gpuHistCalls++;
+                if (covered) *covered = 12.0 * 3600.0;
+                return 5.0;
+            };
+            [vg updateRows:gp];
+            Say(gpuHistCalls >= 2 && ![[vg historyTextAtMetric:DeskMonitorMetricGPU row:0] isEqualToString:@"—"],
+                @"GPU 榜仍算 12h：%@", [vg historyTextAtMetric:DeskMonitorMetricGPU row:0]);
+            vg.historyForPid = nil;
+
+            vg.totalGPU = 75.0;
+            Say([vg totalStateForMetric:DeskMonitorMetricGPU] == DeskTotalHigh,
+                @"GPU 临界条 70/90：75%% → 过高");
+            vg.totalGPU = 95.0;
+            Say([vg totalStateForMetric:DeskMonitorMetricGPU] == DeskTotalVeryHigh,
+                @"GPU 临界条 70/90：95%% → 很高");
+            vg.totalGPU = -1;
+            Say([vg totalStateForMetric:DeskMonitorMetricGPU] == DeskTotalUnknown,
+                @"GPU 总量未知 → 未知");
+
+            NSSize gf = [DeskMonitorView windowSizeWarped:NO compact:NO vertical:YES gpu:YES];
+            NSSize gw = [DeskMonitorView windowSizeWarped:YES compact:NO vertical:YES gpu:YES];
+            Say(gf.width == kMonitorViewVerticalWidth && gf.height == kMonitorViewVerticalGPUHeight,
+                @"五卡未变形窗口 == 288×663");
+            Say(gw.width == kMonitorViewVerticalWidth + 120.0
+                && gw.height == kMonitorViewVerticalGPUHeight + 120.0,
+                @"五卡变形窗口各边外扩 60pt = %.0fx%.0f", gw.width, gw.height);
+            DeskQuadOffsets go = DeskQuadOffsetsZero();
+            go.tl = NSMakeSize(-10, 8); go.br = NSMakeSize(12, -6);
+            vg.quadOffsets = go;
+            DeskMonitorView *gsrc = [vg flatSourceForVerify];
+            Say(gsrc != nil && gsrc.isVertical && gsrc.isGPUShown && [gsrc rowsForMetric:DeskMonitorMetricGPU] == 2
+                && fabs(NSHeight(gsrc.bounds) - kMonitorViewVerticalGPUHeight) < 1e-3,
+                @"五卡变形态素材源也是 288×663（带 GPU）");
+            Say(gsrc != nil && gsrc.totalGPU == -1 && gsrc.gpuCores == 16
+                && [gsrc.gpuName isEqualToString:@"Apple M4 Pro"],
+                @"素材源带上 GPU 榜头数据（总量 / 型号 / 核心数）");
+            vg.quadOffsets = DeskQuadOffsetsZero();
+
+            vg.showGPU = NO;
+            Say(NSHeight(vg.bounds) == kMonitorViewVerticalHeight && ![vg gpuVisible]
+                && NSIsEmptyRect([vg tileRectAtMetric:DeskMonitorMetricGPU in:vg.bounds]),
+                @"关掉 GPU 卡回到 288×534，GPU 位不存在");
+            vg.showGPU = YES;
+            vg.compact = YES;
+            Say(NSHeight(vg.bounds) == kMonitorViewVerticalCompactHeight && ![vg gpuVisible],
+                @"竖排简略固定 272×268，不插 GPU");
+        }
+
         printf("\n活动监视器：12h 文字列（每行各自的值）\n");
         {
             // 偶数 pid 有 12h 记录、奇数没有；网络行还要各自拿到累计字节。
@@ -1862,7 +2160,7 @@ int main(int argc, const char *argv[]) {
         one.pid = 4242; one.name = @"跑满一核一分钟"; one.cpu = 100.0; one.mem = 50e6;
         one.wakeups = 10.0; one.sockets = 3; one.energy = 100.8;
         one.netInRate = 1000.0; one.netOutRate = 500.0;
-        double sys0[4] = { 30.0, 19e9, 160.0, 5.0 };
+        double sys0[5] = { 30.0, 19e9, 160.0, 5.0, 13.0 };
         [H noteSampleAt:T - 30 seconds:60.0 rows:@[one] totals:sys0];
         double c1 = -1;
         double avg = [H averageForPid:4242 metric:DeskHistCPU now:T window:kDeskHistoryWindow covered:&c1];
@@ -1938,6 +2236,32 @@ int main(int argc, const char *argv[]) {
         Say(H2.trackedPids <= 40, @"一拍 300 个进程也只跟四榜前几名：trackedPids=%lu（文件不会无限长）",
             (unsigned long)H2.trackedPids);
 
+        // GPU 历史：root/系统进程（WindowServer）proc_pid_rusage 读不到，只能记 GPU 列；
+        // 普通进程的 GPU 列也按同一口径记。两条都要能取回 12h 平均。
+        {
+            NSString *gpath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                               [NSString stringWithFormat:@"deskboard-hist-gpu-%@.plist", NSUUID.UUID.UUIDString]];
+            DeskHistory *GH = [[DeskHistory alloc] initWithPath:gpath];
+            DeskProc *root = [DeskProc new];
+            root.pid = 9999; root.name = @"WindowServer";
+            root.cpu = -1; root.mem = -1; root.energy = -1; root.wakeups = -1;
+            root.netInRate = -1; root.netOutRate = -1; root.gpu = 40;
+            DeskProc *user = [DeskProc new];
+            user.pid = 9998; user.name = @"Qoder";
+            user.cpu = 10; user.mem = 1e8; user.energy = 1; user.wakeups = 1;
+            user.netInRate = 1; user.netOutRate = 1; user.gpu = 20;
+            double gt[5] = { 30, 19e9, 100, 2, 60 };
+            [GH noteSampleAt:T - 30 seconds:60.0 rows:@[root, user] totals:gt];
+            double gcov = -1, gcpu = -1;
+            double ga = [GH averageForPid:9999 metric:DeskHistGPU now:T window:kDeskHistoryWindow covered:&gcov];
+            [GH averageForPid:9999 metric:DeskHistCPU now:T window:kDeskHistoryWindow covered:&gcpu];
+            Say(fabs(ga - 40.0) < 1e-6 && fabs(gcov - 60.0) < 1e-6,
+                @"GPU-only 系统进程（读不到 CPU）仍记 GPU 12h：%.1f%% / covered %.0fs", ga, gcov);
+            Say(fabs([GH averageForPid:9998 metric:DeskHistGPU now:T window:kDeskHistoryWindow covered:NULL] - 20.0) < 1e-6,
+                @"普通进程 GPU 列同一口径：20.0%%");
+            [[NSFileManager defaultManager] removeItemAtPath:gpath error:NULL];
+        }
+
         // 实机历史里抓到过 9e19 的网络桶（网卡计数器回绕），它会把 12h 累计带成 1e20。
         // 读回时用该桶的进程累计修复；不能让这个脏样本继续上屏。
         {
@@ -1945,11 +2269,11 @@ int main(int argc, const char *argv[]) {
                                  [NSString stringWithFormat:@"deskboard-hist-bad-%@.plist", NSUUID.UUID.UUIDString]];
             long long bucket = (long long)floor([NSDate date].timeIntervalSince1970 / 60.0);
             NSDictionary *bad = @{
-                @"v": @4,
+                @"v": @5,
                 @"b": @{ [NSString stringWithFormat:@"%lld", bucket]: @{
                     @"s": @60.0,
-                    @"sys": @[@0.0, @0.0, @0.0, @1e20],
-                    @"p": @{ @"4242": @[@60.0, @0.0, @0.0, @0.0, @90000.0] }
+                    @"sys": @[@0.0, @0.0, @0.0, @1e20, @0.0],
+                    @"p": @{ @"4242": @[@60.0, @0.0, @0.0, @0.0, @90000.0, @0.0] }
                 }}
             };
             NSData *bd = [NSPropertyListSerialization dataWithPropertyList:bad
@@ -1997,22 +2321,22 @@ int main(int argc, const char *argv[]) {
             long long bucket = (long long)floor([NSDate date].timeIntervalSince1970 / 60.0);
             NSString *bk = [NSString stringWithFormat:@"%lld", bucket];
             NSDictionary *bad = @{
-                @"v": @4,
+                @"v": @5,
                 @"b": @{
                     [NSString stringWithFormat:@"%lld", bucket - 1]: @{
                         @"s": @60.0, @"sys": @[@1.0, @2.0],          // sys 短数组 → 整桶丢
                         @"p": @{ @"1": @[@60.0, @1.0, @2.0, @3.0, @4.0] } },
                     [NSString stringWithFormat:@"%lld", bucket - 2]: @{
-                        @"s": @60.0, @"sys": @[@1.0, @2.0, @3.0, @4.0],
+                        @"s": @60.0, @"sys": @[@1.0, @2.0, @3.0, @4.0, @5.0],
                         @"p": @"不是字典" },                          // p 坏 → 桶留、条目清空
                     bk: @{
-                        @"s": @60.0, @"sys": @[@10.0, @20.0, @30.0, @40.0],
-                        @"p": @{ @"555": @[@60.0, @6000.0, @1.0, @2.0, @3.0],  // 好条目：CPU和6000/窗口120s=50%
+                        @"s": @60.0, @"sys": @[@10.0, @20.0, @30.0, @40.0, @50.0],
+                        @"p": @{ @"555": @[@60.0, @6000.0, @1.0, @2.0, @3.0, @0.0],  // 好条目：CPU和6000/窗口120s=50%
                                  @"666": @[@60.0, @1.0] } },                  // e 短 → 单条丢
                     [NSString stringWithFormat:@"%lld", bucket - 3]: @{
-                        @"s": @"六十", @"sys": @[@1.0, @2.0, @3.0, @4.0], @"p": @{} },  // s 坏 → 丢
+                        @"s": @"六十", @"sys": @[@1.0, @2.0, @3.0, @4.0, @5.0], @"p": @{} },  // s 坏 → 丢
                     [NSString stringWithFormat:@"%lld", bucket - 4]: @{
-                        @"s": @60.0, @"sys": @[@1.0, @"坏", @3.0, @4.0], @"p": @{} },  // 元素类型坏 → 丢
+                        @"s": @60.0, @"sys": @[@1.0, @"坏", @3.0, @4.0, @5.0], @"p": @{} },  // 元素类型坏 → 丢
                 }
             };
             NSData *bd = [NSPropertyListSerialization dataWithPropertyList:bad
@@ -2020,7 +2344,7 @@ int main(int argc, const char *argv[]) {
                                                                     options:0 error:NULL];
             Say(bd != nil && [bd writeToFile:badPath atomically:YES], @"坏形状测试文件写盘成功");
             DeskHistory *SH = [[DeskHistory alloc] initWithPath:badPath];
-            Say([SH load], @"形状损坏的 v4 文件：load 不崩");
+            Say([SH load], @"形状损坏的 v5 文件：load 不崩");
             Say(fabs(SH.recordedSeconds - 120.0) < 1e-6,
                 @"坏桶整桶丢、p 坏的桶清空条目保留：只剩 2 个好桶 120s（实得 %.0f）", SH.recordedSeconds);
             Say(SH.trackedPids == 1, @"短 e 条目单条丢：只跟踪好条目 pid 555（实得 %lu）",
@@ -2033,8 +2357,8 @@ int main(int argc, const char *argv[]) {
             DeskProc *again = [DeskProc new];
             again.pid = 555; again.name = @"再来一拍"; again.cpu = 80.0; again.mem = 1e6;
             again.wakeups = 1; again.energy = 1.0; again.netInRate = 10; again.netOutRate = 10;
-            double t4[4] = { 1, 1, 1, 1 };
-            [SH noteSampleAt:bucket * 60.0 + 30.0 seconds:5.0 rows:@[again] totals:t4];
+            double t5[5] = { 1, 1, 1, 1, 0 };
+            [SH noteSampleAt:bucket * 60.0 + 30.0 seconds:5.0 rows:@[again] totals:t5];
             Say(fabs(SH.recordedSeconds - 125.0) < 1e-6,
                 @"坏形状文件读回后同桶再攒一拍不崩：120+5=125s（实得 %.0f）", SH.recordedSeconds);
             [[NSFileManager defaultManager] removeItemAtPath:badPath error:NULL];
@@ -2285,6 +2609,13 @@ int main(int argc, const char *argv[]) {
             h.histAvg = 1.5e6;
             Say([[h historyText] isEqualToString:@"12h 1.5M/s"],
                 @"悬停 12h 网络是速率不是连接数：「%@」", [h historyText]);
+            h.histMetric = DeskMonitorMetricGPU;
+            h.histAvg = 18.2; h.histCovered = 12.0 * 3600.0; h.gpu = 53.0;
+            Say([[h historyText] isEqualToString:@"12h 18.2%"],
+                @"悬停 12h GPU 用百分比：「%@」", [h historyText]);
+            Say([[h historyFoot] containsString:@"GPU"],
+                @"悬停 GPU 底行走 GPU 口径：「%@」", [h historyFoot]);
+            h.histMetric = DeskMonitorMetricNetwork;
             h.histTotal = 3.4e9;
             Say([[h historyFoot] containsString:@"12h 累计 3.4G"],
                 @"悬停网络底行给出 12h 累计：「%@」", [h historyFoot]);

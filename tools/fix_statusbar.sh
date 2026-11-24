@@ -16,7 +16,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 BUNDLE_ID="${DESKBOARD_BUNDLE_ID:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \
-    "$HOME/Applications/DeskBoard.app/Contents/Info.plist" 2>/dev/null || echo com.hujie.deskboard.widget)}"
+    "$HOME/Applications/DeskBoard.app/Contents/Info.plist" 2>/dev/null || echo com.hujie.deskboard.widget.v2)}"
 export DESKBOARD_APP_PATH="${INSTALL_DIR:-$HOME/Applications}/DeskBoard.app"
 
 if [ "${1:-}" = "--list" ]; then

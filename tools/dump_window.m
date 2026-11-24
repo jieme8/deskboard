@@ -199,13 +199,22 @@ int main(int argc, const char *argv[]) {
             return 1;
         }
 
-        // 卡片 272、监视器 560（简略 272）、签到 700。
+        // 卡片 272、监视器 560（简略 272；竖排 288×534，带 GPU 榜 288×663）。
         // 简略监视器和卡片同尺寸，宽度不能再分家：先看窗口标题，再按两块各自的位置存档对距离。
         const NSSize kCardSize = { 272.0, 142.0 };
         BOOL monitorCompact = [Pref(@"DeskBoardMonitorCompact") boolValue];
-        // 完整监视器 560×374：卡面内置总量临界条后从 330 长高，须与 monitor_view.m kMonitorViewHeight 一致。
-        const NSSize kMonitorSize = monitorCompact ? (NSSize){ 272.0, 142.0 }
-                                                   : (NSSize){ 560.0, 374.0 };
+        BOOL monitorVertical = [Pref(@"DeskBoardMonitorVertical") boolValue];
+        id monitorGPUPref = Pref(@"DeskBoardMonitorGPU");
+        BOOL monitorGPU = monitorGPUPref ? [monitorGPUPref boolValue] : YES;
+        // 完整监视器 560×374：卡面内置总量临界条后从 330 长高，须与 monitor_view.m 的卡片尺寸一致。
+        NSSize kMonitorSize;
+        if (monitorCompact) {
+            kMonitorSize = monitorVertical ? (NSSize){ 272.0, 268.0 } : (NSSize){ 272.0, 142.0 };
+        } else if (monitorVertical) {
+            kMonitorSize = (NSSize){ 288.0, monitorGPU ? 663.0 : 534.0 };
+        } else {
+            kMonitorSize = (NSSize){ 560.0, 374.0 };
+        }
         const NSSize kCreditsSize = { 700.0, 132.0 };
         // 金钱卡 2026-11-20 从 142 长到 152（上下各让出 10pt 边距），须与 pay_view.m kPayViewHeight 一致。
         const NSSize kPaySize = { 272.0, 152.0 };

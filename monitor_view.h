@@ -13,6 +13,13 @@ extern const CGFloat kMonitorViewHeight;
 // 简略模式：和系统状态卡同尺寸，2×2 四格、每榜只留第 1 名。
 extern const CGFloat kMonitorViewCompactWidth;
 extern const CGFloat kMonitorViewCompactHeight;
+// 竖排模式：四榜 1×4，每榜 2 名，288×534；加 GPU 榜是五卡 288×663；
+// 竖排 + 简略是 272×268 的四格 1×4。
+extern const CGFloat kMonitorViewVerticalWidth;
+extern const CGFloat kMonitorViewVerticalHeight;
+extern const CGFloat kMonitorViewVerticalGPUHeight;
+extern const CGFloat kMonitorViewVerticalCompactWidth;
+extern const CGFloat kMonitorViewVerticalCompactHeight;
 extern const NSInteger kMonitorRowsPerQuadrant;
 
 typedef NS_ENUM(NSInteger, DeskMonitorMetric) {
@@ -20,6 +27,7 @@ typedef NS_ENUM(NSInteger, DeskMonitorMetric) {
     DeskMonitorMetricMemory,
     DeskMonitorMetricEnergy,
     DeskMonitorMetricNetwork,
+    DeskMonitorMetricGPU,      // 竖排第五张榜：只有 GPU 总量 + 前 2 名进程
 };
 
 // 总量临界条配置：每指标两道临界（占分母百分比 0~100）+ 能耗/网络的参考分母。
@@ -53,6 +61,11 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 @property (nonatomic, assign) double totalEnergy;
 @property (nonatomic, assign) double totalNetRecv;   // 系统接收字节/秒，<0 未知
 @property (nonatomic, assign) double totalNetSend;   // 系统发送字节/秒，<0 未知
+@property (nonatomic, assign) double totalGPU;       // 0–100，<0 未知
+@property (nonatomic, copy, nullable) NSString *gpuName;   // 「Apple M4 Pro」
+@property (nonatomic, assign) NSInteger gpuCores;          // 0 = 未知
+@property (nonatomic, assign) double gpuMemInUse;          // 字节，<0 未知（悬停用）
+@property (nonatomic, assign) double gpuMemAlloc;          // 字节，<0 未知（悬停用）
 @property (nonatomic, assign) DeskTotalConfig totalConfig;   // 临界阈值 + 参考分母（菜单可调、存档）
 @property (nonatomic, assign) BOOL showTotals;               // 卡面内置临界条开关，默认开
 // 总量临界条（卡面内置）：值/占比/状态/几何。校验直接断言这些口。
@@ -63,6 +76,13 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 @property (nonatomic, assign) BOOL drawSuppressed;    // 被应用窗口完全盖住：照收数据，但不画、不启帧表
 @property (nonatomic, assign) DeskStyle style;
 @property (nonatomic, assign, getter=isCompact) BOOL compact;   // 简略模式：272×142，每榜 1 行
+@property (nonatomic, assign, getter=isVertical) BOOL vertical; // 竖排模式：四榜 1×4，每榜 2 名
+@property (nonatomic, assign, getter=isGPUShown) BOOL showGPU;     // 竖排 2 名时是否插 GPU 榜（默认 YES）
+// 当前板内实际画几行（简略 1 / 竖排 2 / 横排完整 4 / GPU 2）。命中测试和校验共用。
+- (NSInteger)rowsPerBoard;
+- (NSInteger)rowsForMetric:(NSInteger)m;
+- (BOOL)gpuVisible;
+- (NSSize)cardSize;
 @property (nonatomic, assign) BOOL locked;           // 全局锁定：整块不吃拖动，双击/悬停照旧
 @property (nonatomic, copy) void (^onLog)(NSString *message);
 @property (nonatomic, copy) void (^onUserMove)(void);
@@ -123,8 +143,12 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 @property (nonatomic, copy) void (^onQuadEdit)(DeskQuadOffsets);
 @property (nonatomic, copy) void (^onGeometryChange)(void);
 + (NSSize)cardSizeCompact:(BOOL)compact;
++ (NSSize)cardSizeCompact:(BOOL)compact vertical:(BOOL)vertical;
++ (NSSize)cardSizeCompact:(BOOL)compact vertical:(BOOL)vertical gpu:(BOOL)gpu;
 + (NSSize)windowSizeWarped:(BOOL)warped;   // 完整模式，旧调用口
 + (NSSize)windowSizeWarped:(BOOL)warped compact:(BOOL)compact;
++ (NSSize)windowSizeWarped:(BOOL)warped compact:(BOOL)compact vertical:(BOOL)vertical;
++ (NSSize)windowSizeWarped:(BOOL)warped compact:(BOOL)compact vertical:(BOOL)vertical gpu:(BOOL)gpu;
 - (DeskQuad)currentQuad;
 - (BOOL)isWarped;
 - (NSRect)resetButtonRect;
@@ -154,6 +178,9 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 @property (nonatomic, assign) double cpu;
 @property (nonatomic, assign) double mem;
 @property (nonatomic, assign) double energy;
+@property (nonatomic, assign) double gpu;            // GPU 占用 %，<0 未知
+@property (nonatomic, assign) double gpuMemInUse;     // 系统 GPU 内存在用字节，<0 未知（气泡脚注）
+@property (nonatomic, assign) double gpuMemAlloc;     // 系统 GPU 内存分配字节，<0 未知
 @property (nonatomic, assign) NSInteger sockets;
 @property (nonatomic, assign) double netInRate;   // 字节/秒；<0 未知
 @property (nonatomic, assign) double netOutRate;  // 字节/秒；<0 未知

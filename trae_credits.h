@@ -1,5 +1,6 @@
-// Trae（国内版）每日签到：只读本机 Trae CN 的 storage.json 登录态，直连官方 checkin_credits 接口。
-// 刻意不续期：ExchangeToken 会轮换 refreshToken，把正开着的 IDE 踢下线。
+// Trae（国内版）每日签到：本机 Trae CN 的 storage.json 登录态，直连官方 checkin_credits 接口。
+// 自动续期：IDE 没运行时，令牌剩 <3 天（含已过期）就自己 ExchangeToken 并把新凭据写回
+// storage.json；IDE 开着绝不碰（续期轮换 refreshToken，会踢掉正开着的 IDE）。
 #import <Foundation/Foundation.h>
 #import "credits.h"
 
@@ -21,6 +22,8 @@ typedef NS_ENUM(NSInteger, DeskTraePhase) {
 @property (nonatomic, copy)   NSString *deviceId;
 @property (nonatomic, assign) NSTimeInterval tokenExpiresAt;
 @property (nonatomic, assign) double tokenSpanDays;  // 令牌签发到过期的天数，登录态条满格
+@property (nonatomic, assign) NSTimeInterval refreshExpiresAt;  // refreshToken 到期（约 180 天）
+@property (nonatomic, assign) NSTimeInterval renewedAt;         // 上次自动续期成功，0 = 没有
 @property (nonatomic, assign) BOOL hasStatus;
 @property (nonatomic, assign) BOOL enabled;          // 服务端的签到活动开关
 @property (nonatomic, assign) BOOL checkedIn;
@@ -44,9 +47,45 @@ typedef NS_ENUM(NSInteger, DeskTraePhase) {
 
 // 解密 storage.json 里的 dGMFEAAA… 信封；测试可喂合成 fixture。
 NSData *_Nullable DeskTraeDecryptStorageValue(NSString *base64, NSError *_Nullable *_Nullable err);
+// 加密（解密逆过程）：JSON 明文 → base64 信封。写回 storage.json 用。
+NSString *_Nullable DeskTraeEncryptStorageValue(NSData *body, NSError *_Nullable *_Nullable err);
 // 从 storage.json 解析 token / uid / nickname / deviceId / planTier，不联网。
 NSDictionary *_Nullable DeskTraeStorageCredentials(NSDictionary *storage,
                                                    NSError *_Nullable *_Nullable err);
+// —— 自动续期协议（纯函数，校验可复算）——
+// 设备密钥对（iCubeAuthInfo://icube-dc:<deviceId> 条目）；deviceIdOut 回 15 位设备号。
+NSDictionary *_Nullable DeskTraeDeviceKeyPair(NSDictionary *storage,
+                                              NSString *_Nullable *_Nullable deviceIdOut,
+                                              NSError *_Nullable *_Nullable err);
+// ClientID：读 product.json 的 authConfig；读不到回 Trae CN stable 兜底值。
+NSString *DeskTraeClientID(NSDictionary *_Nullable product, BOOL *_Nullable soloOut);
+// DeviceInfo：与 IDE _buildDeviceInfo 同字段。
+NSDictionary *DeskTraeDeviceInfo(NSString *deviceId, NSString *_Nullable machineId,
+                                 NSString *publicKeyPEM, NSString *clientVersion, BOOL solo);
+// DeviceProof 签名：ECDSA-SHA256("POST\n路径\nClientID\nRefreshToken\n时间戳\nnonce")，base64。
+NSString *_Nullable DeskTraeRenewSignature(NSString *path, NSString *clientID, NSString *refreshToken,
+                                           NSString *privPEM, NSString *pubPEM,
+                                           NSInteger timestamp, NSString *nonce,
+                                           NSError *_Nullable *_Nullable err);
+// 续期请求体（与 IDE exchangeTokenByRefreshToken 同构）。
+NSDictionary *_Nullable DeskTraeRenewRequestBody(NSString *clientID, NSString *ideVersion,
+                                                 NSString *refreshToken, NSDictionary *deviceInfo,
+                                                 NSString *privPEM, NSString *pubPEM,
+                                                 NSInteger timestamp, NSString *nonce,
+                                                 NSError *_Nullable *_Nullable err);
+// 续期结果写进 auth 字典：只换 token/refreshToken/三个时间戳，其余键保留。
+NSDictionary *_Nullable DeskTraeAuthByApplyingRenewResult(NSDictionary *auth, NSDictionary *result,
+                                                          NSTimeInterval now,
+                                                          NSError *_Nullable *_Nullable err);
+// 续期策略：剩 <3 天（含已过期）且 IDE 没运行；到期时间未知不续。
+BOOL DeskTraeShouldAutoRenew(NSTimeInterval expiresAt, NSTimeInterval now, BOOL ideRunning);
+// refreshToken 被服务器判死的错误码（命中就别再拿同一个 RT 重试）。
+BOOL DeskTraeRenewErrorIsFatal(NSString *_Nullable code);
+// IDE 是否在运行（bundle id 前缀 cn.trae 或进程名 Trae 开头）。
+BOOL DeskTraeIDERunning(void);
+// 写回校验口：重读 storage.json → 只换 auth 信封 → 备份原件（0600）→ 原子写、保留权限。
+BOOL DeskTraeWriteBackRenew(NSString *storagePath, NSDictionary *newAuth,
+                            NSString *_Nullable backupPath, NSError *_Nullable *_Nullable err);
 // 领取响应 → 统一结果（0 = 成功；9074/9095/9004 = 设备校验；含“已签” = 今日已签）
 DeskCreditsClaimResult *DeskTraeClaimResultFromResponse(NSDictionary *json);
 // 自动签到窗口：北京时间 00:05 后，活动开启、拿到状态、今天还没签、也不在领取中
@@ -74,6 +113,8 @@ NSString *_Nullable DeskTraeDefaultStoragePath(void);
 // 同步口：命令行走这条
 - (BOOL)refreshSyncWithBalance:(BOOL)withBalance error:(NSError *_Nullable *_Nullable)err;
 - (DeskCreditsClaimResult *)claimSync:(NSError *_Nullable *_Nullable)err;
+// 强制续期（不看剩余天数，但仍守 IDE 没运行 / RT 没被判死）；成功写回 storage.json 并重读。
+- (BOOL)renewLoginForceSync:(NSError *_Nullable *_Nullable)err;
 
 // 校验用：把测试 JSON 直接喂进来，不联网
 - (BOOL)ingestStatusForVerify:(NSDictionary *)json error:(NSError *_Nullable *_Nullable)err;

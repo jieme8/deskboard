@@ -255,6 +255,51 @@ int main(int argc, const char *argv[]) {
                   pair[0], ss.secondsToNextPhase, pair[1], expect);
         }
 
+        // 金额显隐：主金额与今日金额同步遮罩；原始快照文本及其它行保持不变。
+        NSDate *maskDay = [df dateFromString:@"2026-11-19 10:00:00"];
+        DeskPaySnapshot maskSnap = DeskPayComputeWithHolidays(maskDay, salary, cal, nil);
+        [view setAmountHidden:NO];
+        [view updateSnapshot:maskSnap];
+        NSString *realAmount = [view currentPrimaryTextForVerify];
+        NSString *realYear = [view yearTextForVerify];
+        NSString *realToday = [view todayTextForVerify];
+        NSString *realTodayPct = [view todayPctTextForVerify];
+        NSString *realMonthWorkday = [view monthWorkdayTextForVerify];
+        NSString *realYearWorkday = [view yearWorkdayTextForVerify];
+        Check(![view isAmountMaskedForVerify], @"默认态：金额未隐藏");
+        Check([realAmount hasPrefix:@"¥ "] && [realAmount rangeOfString:@"•"].location == NSNotFound,
+              @"默认态：本月金额为真实金额 %@", realAmount);
+        Check([realToday hasPrefix:@"¥ "] && [realToday rangeOfString:@"•"].location == NSNotFound,
+              @"默认态：今日金额为真实金额 %@", realToday);
+        Check([[view currentTodayTextForVerify] isEqualToString:realToday],
+              @"默认态：今日实际绘制文本为真实金额 %@", realToday);
+        [view setAmountHidden:YES];
+        Check([view isAmountMaskedForVerify], @"隐藏态：mask 标记置位");
+        Check([[view currentPrimaryTextForVerify] isEqualToString:DeskPayMaskedAmountText],
+              @"隐藏态：主金额为等宽掩码 %@", [view currentPrimaryTextForVerify]);
+        Check([[view currentTodayTextForVerify] isEqualToString:DeskPayMaskedAmountText],
+              @"隐藏态：今日金额为等宽掩码 %@", [view currentTodayTextForVerify]);
+        Check([[view todayTextForVerify] isEqualToString:realToday],
+              @"隐藏态：今日原始快照文本不变");
+        Check([[view yearTextForVerify] isEqualToString:realYear], @"隐藏态：今年金额不变");
+        Check([[view todayPctTextForVerify] isEqualToString:realTodayPct], @"隐藏态：今日百分比不变");
+        Check([[view monthWorkdayTextForVerify] isEqualToString:realMonthWorkday],
+              @"隐藏态：本月工作日行不变");
+        Check([[view yearWorkdayTextForVerify] isEqualToString:realYearWorkday],
+              @"隐藏态：今年工作日行不变");
+        NSRect eye = [view eyeButtonRectForVerify];
+        Check(eye.origin.x >= 0 && NSMaxX(eye) <= kPayViewWidth &&
+              eye.origin.y >= 0 && NSMaxY(eye) <= kPayViewHeight,
+              @"眼睛按钮在卡内：%@", NSStringFromRect(eye));
+        NSRect pill = NSMakeRect(kPayViewWidth - 14 - 34, 10, 34, 13);  // 最窄胶囊
+        Check(NSMaxX(eye) <= pill.origin.x, @"眼睛按钮不与状态胶囊重叠");
+        [view setAmountHidden:NO];
+        Check(![view isAmountMaskedForVerify] &&
+              [[view currentPrimaryTextForVerify] isEqualToString:realAmount],
+              @"切回显示态：主金额恢复 %@", [view currentPrimaryTextForVerify]);
+        Check([[view currentTodayTextForVerify] isEqualToString:realToday],
+              @"切回显示态：今日金额恢复 %@", [view currentTodayTextForVerify]);
+
         // 悬停明细：日薪/时薪/每秒不上卡面，四行与工时口径在这里对账
         Check(kDeskPayHoverSize.width == 260.0 && kDeskPayHoverSize.height == 98.0,
               @"无日历明细尺寸 260×98");

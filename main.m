@@ -154,6 +154,8 @@ static const CGFloat kDeskCoveredShare = 0.25;
     NSTimeInterval _histLastAt;     // 上一拍的真实时刻，dt 由它算
     BOOL _monitorHidden;
     BOOL _monitorCompact;           // 简略模式：272×142，每榜只留第 1 名
+    BOOL _monitorVertical;          // 竖排模式：四榜 1×4，每榜 2 名
+    BOOL _monitorShowGPU;           // 竖排时是否插 GPU 榜（默认开）
     BOOL _monitorShowTotals;        // 卡面内置总量临界条开关，默认开
     DeskTotalConfig _monitorTotals; // 临界阈值 + 参考分母（菜单可调、存档）
     NSMenuItem *_monitorTotalsItem;
@@ -163,6 +165,8 @@ static const CGFloat kDeskCoveredShare = 0.25;
     NSString *_screenSig;         // 上一次见过的屏幕配置指纹（屏数 + 每屏 displayID/点尺寸/原点）
     NSMenuItem *_monitorItem;
     NSMenuItem *_monitorCompactItem;
+    NSMenuItem *_monitorVerticalItem;
+    NSMenuItem *_monitorGPUItem;
     DeskQuadOffsets _monitorQuad;   // 活动监视器自己的四角位移，三块组件各调各的
     BOOL _monitorEditing;
     NSMenuItem *_monitorEditItem;
@@ -209,6 +213,10 @@ static const CGFloat kDeskCoveredShare = 0.25;
     DeskPlaceStore *_payPlaces;
     BOOL _payHidden;
     double _paySalary;
+    // 本月金额显隐：手动覆盖只在当日有效；dayKey 不符即回落到「工作日显示/非工作日隐藏」。
+    // 纯内存态，不落 plist：跨日自动复位，重启也回到自动规则。
+    BOOL _payAmountMaskOverride;
+    NSInteger _payAmountMaskDay;
     NSMenuItem *_payItem;
     NSMenuItem *_paySalaryItem;
     NSMenuItem *_paySalaryStatusItem;
@@ -266,6 +274,8 @@ static const CGFloat kDeskCoveredShare = 0.25;
     _layoutLocked = [ud boolForKey:K(@"LayoutLocked")];
     _monitorHidden = [ud boolForKey:K(@"MonitorHidden")];
     _monitorCompact = [ud boolForKey:K(@"MonitorCompact")];
+    _monitorVertical = [ud boolForKey:K(@"MonitorVertical")];
+    _monitorShowGPU = [ud objectForKey:K(@"MonitorGPU")] ? [ud boolForKey:K(@"MonitorGPU")] : YES;
     _monitorShowTotals = [ud objectForKey:K(@"MonitorTotals")] ? [ud boolForKey:K(@"MonitorTotals")] : YES;
     _monitorTotals = DeskTotalConfigFromString([ud stringForKey:K(@"MonitorTotalConfig")]);
     _monitorQuad = DeskQuadOffsetsFromString([ud stringForKey:K(@"MonitorQuad")]);
@@ -519,11 +529,11 @@ static const CGFloat kDeskCoveredShare = 0.25;
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:K(@"GlobalStyle")]) {
         NSInteger v = [ud integerForKey:K(@"GlobalStyle")];
-        NSInteger clamped = MIN(MAX(v, 0), (NSInteger)DeskStyleHUD);
+        NSInteger clamped = MIN(MAX(v, 0), (NSInteger)DeskStyleMacGlass);
         if (clamped != v) {
-            // 终端档（4）已撤销：存档回落成无边玻璃并写回，之后不再反复夹取
+            // 超出当前档数（历史终端档等）回落写回，之后不再反复夹取
             [ud setInteger:clamped forKey:K(@"GlobalStyle")];
-            DeskLog(@"外观档 %ld 已回落为 %ld（终端档已撤销）", (long)v, (long)clamped);
+            DeskLog(@"外观档 %ld 已回落为 %ld（超出范围）", (long)v, (long)clamped);
         }
         return clamped;
     }
@@ -543,7 +553,7 @@ static const CGFloat kDeskCoveredShare = 0.25;
     }
     if (allSame) style = vals.firstObject.integerValue;
     else if ([ud objectForKey:K(@"Style")]) style = [ud integerForKey:K(@"Style")];
-    style = MIN(MAX(style, 0), (NSInteger)DeskStyleHUD);
+    style = MIN(MAX(style, 0), (NSInteger)DeskStyleMacGlass);
     [ud setInteger:style forKey:K(@"GlobalStyle")];
     DeskLog(@"外观统一：迁移老存档 %@ → 全局档 %ld（四块组件从此共用一份）",
             vals, (long)style);
@@ -560,6 +570,9 @@ static const CGFloat kDeskCoveredShare = 0.25;
     [ud setObject:[_monitorPlaces dictionary] forKey:K(@"MonitorPlaces")];
     [ud setBool:_monitorHidden forKey:K(@"MonitorHidden")];
     [ud setBool:_monitorCompact forKey:K(@"MonitorCompact")];
+    [ud setBool:_monitorVertical forKey:K(@"MonitorVertical")];
+    [ud setBool:_monitorShowGPU forKey:K(@"MonitorGPU")];
+    [ud removeObjectForKey:K(@"MonitorVerticalRows")];   // 旧「每榜行数」档已撤销，竖排固定 2 名
     [ud setBool:_monitorShowTotals forKey:K(@"MonitorTotals")];
     [ud setObject:DeskTotalConfigString(_monitorTotals) forKey:K(@"MonitorTotalConfig")];
     [ud setObject:DeskQuadOffsetsString(_monitorQuad) forKey:K(@"MonitorQuad")];
@@ -811,16 +824,28 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
             f.origin.x, f.origin.y, f.size.width, f.size.height, (long)[NSScreen screens].count);
 }
 
+- (BOOL)monitorGPUShown { return _monitorShowGPU && _monitorVertical && !_monitorCompact; }
+
+- (NSSize)monitorCardSize {
+    return [DeskMonitorView cardSizeCompact:_monitorCompact vertical:_monitorVertical
+                                        gpu:[self monitorGPUShown]];
+}
+
+- (NSSize)monitorWindowSize {
+    return [DeskMonitorView windowSizeWarped:[self monitorQuadActive] compact:_monitorCompact
+                                   vertical:_monitorVertical gpu:[self monitorGPUShown]];
+}
+
 - (NSRect)monitorFrameForScreen:(NSScreen *)screen {
     NSRect vf = screen.visibleFrame;
     DeskPlace p = [_monitorPlaces effectivePlaceForScreen:screen];
-    NSSize card = [DeskMonitorView cardSizeCompact:_monitorCompact];
+    NSSize card = [self monitorCardSize];
     CGFloat x = (p.corner == 1 || p.corner == 3) ? NSMaxX(vf) - card.width - p.dx
                                                  : vf.origin.x + p.dx;
     CGFloat y = (p.corner >= 2) ? vf.origin.y + p.dy : NSMaxY(vf) - card.height - p.dy;
     // 存档里的 dx/dy 描述的是**看得见的卡片**，窗口在变形时外扩一圈余量，
     // 所以先按卡片算，再按 pad 把窗口矩形撑回去
-    NSSize win = [DeskMonitorView windowSizeWarped:[self monitorQuadActive] compact:_monitorCompact];
+    NSSize win = [self monitorWindowSize];
     CGFloat padX = (win.width - card.width) / 2.0, padY = (win.height - card.height) / 2.0;
     NSRect r = NSMakeRect(round(x - padX), round(y - padY), win.width, win.height);
     if (!NSIntersectsRect(r, vf)) {
@@ -861,6 +886,13 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     w.title = @"DeskBoard 活动监视器";
     DeskMonitorView *v = [[DeskMonitorView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(vf), NSHeight(vf))];
     v.compact = _monitorCompact;
+    v.vertical = _monitorVertical;
+    v.showGPU = _monitorShowGPU;
+    v.totalGPU = _lastStats ? _lastStats.gpu : -1;
+    v.gpuName = _lastStats.gpuName;
+    v.gpuCores = _lastStats.gpuCores;
+    v.gpuMemInUse = _lastStats ? _lastStats.gpuMemInUse : -1;
+    v.gpuMemAlloc = _lastStats ? _lastStats.gpuMemAlloc : -1;
     v.style = (DeskStyle)_style;
     v.showTotals = _monitorShowTotals;
     v.totalConfig = _monitorTotals;
@@ -931,7 +963,8 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     hv.pid = p.pid;
     hv.uid = [self uidOfPid:p.pid];
     hv.startedAt = p.startedAt;
-    hv.cpu = p.cpu; hv.mem = p.mem; hv.energy = p.energy; hv.sockets = p.sockets;
+    hv.cpu = p.cpu; hv.mem = p.mem; hv.energy = p.energy; hv.gpu = p.gpu; hv.sockets = p.sockets;
+    hv.gpuMemInUse = _lastStats.gpuMemInUse; hv.gpuMemAlloc = _lastStats.gpuMemAlloc;
     hv.netInRate = p.netInRate; hv.netOutRate = p.netOutRate;
     // 介绍与出处只在换行时查一次（proc_pidpath 是一次系统调用），不跟 10 秒采样走
     NSString *exePath = DeskProcExecutablePath(p.pid);
@@ -1031,7 +1064,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     _monitorHoverWindow.hasShadow = shadow;
 }
 
-// 简略模式和完整模式共用同一组窗口/视图，只是卡片尺寸和绘制密度不同。
+// 简略 / 竖排 / 竖排行数共用同一组窗口/视图，只是卡片尺寸和绘制密度不同。
 // 切换时重建窗口：摆位档是"角 + 距边"，用新尺寸重算后当前角的 16pt 锚点不动。
 - (void)toggleMonitorCompact:(id)sender {
     _monitorCompact = !_monitorCompact;
@@ -1039,7 +1072,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
         _monitorEditing = NO;
         DeskLog(@"活动监视器进入简略模式：先退出调角");
     }
-    NSSize card = [DeskMonitorView cardSizeCompact:_monitorCompact];
+    NSSize card = [self monitorCardSize];
     // 四角位移是点偏移；换成小卡片后不夹一下会把角留在画布外
     _monitorQuad = DeskQuadOffsetsClamp(_monitorQuad, card);
     [self saveConfig];
@@ -1047,6 +1080,37 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     [self syncMenu];
     DeskLog(@"活动监视器简略模式：%@（卡片 %.0fx%.0f）",
             _monitorCompact ? @"开" : @"关", card.width, card.height);
+}
+
+- (void)toggleMonitorVertical:(id)sender {
+    _monitorVertical = !_monitorVertical;
+    if (_monitorEditing) {
+        _monitorEditing = NO;
+        DeskLog(@"活动监视器切换竖排：先退出调角");
+    }
+    NSSize card = [self monitorCardSize];
+    _monitorQuad = DeskQuadOffsetsClamp(_monitorQuad, card);
+    [self saveConfig];
+    [self rebuildMonitorWindows];
+    [self syncMenu];
+    DeskLog(@"活动监视器竖排模式：%@（每榜 %ld 名，卡片 %.0fx%.0f）",
+            _monitorVertical ? @"开" : @"关",
+            (long)(_monitorCompact ? 1 : 2), card.width, card.height);
+}
+
+- (void)toggleMonitorGPU:(id)sender {
+    _monitorShowGPU = !_monitorShowGPU;
+    if (_monitorEditing) {
+        _monitorEditing = NO;
+        DeskLog(@"活动监视器切换 GPU 卡：先退出调角");
+    }
+    NSSize card = [self monitorCardSize];
+    _monitorQuad = DeskQuadOffsetsClamp(_monitorQuad, card);
+    [self saveConfig];
+    if (_monitorVertical && !_monitorCompact) [self rebuildMonitorWindows];
+    [self syncMenu];
+    DeskLog(@"活动监视器 GPU 卡：%@（卡片 %.0fx%.0f）",
+            _monitorShowGPU ? @"开" : @"关", card.width, card.height);
 }
 
 - (void)applyMonitorTotalsToViews {
@@ -1197,7 +1261,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     NSInteger tag = [sender tag] & 15;
     NSInteger row = tag / 3, col = tag % 3;
     const CGFloat margin = 16.0;
-    NSSize card = [DeskMonitorView cardSizeCompact:_monitorCompact];
+    NSSize card = [self monitorCardSize];
     CGFloat x = (col == 0) ? NSMinX(vf) + margin
               : (col == 1) ? NSMidX(vf) - card.width / 2.0
                            : NSMaxX(vf) - card.width - margin;
@@ -1342,7 +1406,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
         [self placeMonitorAtCell:it];
         NSRect f = w.frame;
         int row = i / 3, col = i % 3;
-        NSSize card = [DeskMonitorView cardSizeCompact:_monitorCompact];
+        NSSize card = [self monitorCardSize];
         CGFloat wantX = col == 0 ? NSMinX(vf) + 16
                       : col == 1 ? NSMidX(vf) - card.width / 2.0
                                  : NSMaxX(vf) - card.width - 16;
@@ -1470,8 +1534,8 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     NSRect f = w.frame;
     // 存档里的 dx/dy 描述的是**看得见的卡片**。变形时窗口外扩一圈余量，
     // 不先按 pad 缩回卡片矩形的话，拖一次就漂 60pt，越拖越偏。
-    NSSize mcard = [DeskMonitorView cardSizeCompact:_monitorCompact];
-    NSSize mwin = [DeskMonitorView windowSizeWarped:[self monitorQuadActive] compact:_monitorCompact];
+    NSSize mcard = [self monitorCardSize];
+    NSSize mwin = [self monitorWindowSize];
     CGFloat m_padX = (mwin.width - mcard.width) / 2.0, m_padY = (mwin.height - mcard.height) / 2.0;
     f = NSMakeRect(NSMinX(f) + m_padX, NSMinY(f) + m_padY, mcard.width, mcard.height);
     DeskPlace p = DeskPlaceFromFrame(f, mcard, vf);
@@ -1730,6 +1794,29 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     return r;
 }
 
+// 本月金额掩码的生效态：当日手动覆盖优先，否则工作日显示 / 非工作日隐藏。
+// 用快照自带的年月日算 dayKey，跨日自动失效；手动态只存内存，不进 plist。
+- (BOOL)payAmountHiddenForSnapshot:(DeskPaySnapshot)s {
+    NSInteger day = DeskDayKey(s.year, s.month, s.day);
+    if (_payAmountMaskDay == day) return _payAmountMaskOverride;
+    return !s.isWorkday;
+}
+
+// 眼睛按钮点击：以当前生效态取反，写入当日覆盖，并同步到所有屏幕的卡片。
+- (void)togglePayAmountVisibility {
+    DeskPaySnapshot s = DeskPayComputeWithHolidays([NSDate date], _paySalary, nil,
+                                                   [self activeHolidayCalendar]);
+    NSInteger day = DeskDayKey(s.year, s.month, s.day);
+    BOOL next = ![self payAmountHiddenForSnapshot:s];
+    _payAmountMaskDay = day;
+    _payAmountMaskOverride = next;
+    for (NSWindow *w in _payWindows) {
+        NSView *v = w.contentView;
+        if ([v isKindOfClass:[DeskPayView class]]) ((DeskPayView *)v).amountHidden = next;
+    }
+    DeskLog(@"金钱计数器：本月金额手动%@（当日有效，跨日复位）", next ? @"隐藏" : @"显示");
+}
+
 - (NSWindow *)makePayWindowForScreen:(NSScreen *)screen {
     NSRect frame = [self payFrameForScreen:screen];
     NSWindow *w = [[NSWindow alloc] initWithContentRect:frame
@@ -1751,10 +1838,14 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     DeskPayView *v = [[DeskPayView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(frame), NSHeight(frame))];
     v.style = (DeskStyle)_style;
     v.locked = _layoutLocked;
-    [v updateSnapshot:DeskPayComputeWithHolidays([NSDate date], _paySalary, nil, [self activeHolidayCalendar])];
+    DeskPaySnapshot snap = DeskPayComputeWithHolidays([NSDate date], _paySalary, nil,
+                                                      [self activeHolidayCalendar]);
+    v.amountHidden = [self payAmountHiddenForSnapshot:snap];
+    [v updateSnapshot:snap];
     __weak typeof(self) weakSelf = self;
     __weak NSWindow *weakW = w;
     v.onUserMove = ^{ [weakSelf savePayPlaceInWindow:weakW]; };
+    v.onToggleAmountVisibility = ^{ [weakSelf togglePayAmountVisibility]; };
     v.onHover = ^(BOOL inside) { [weakSelf showPayHover:inside forWindow:weakW]; };
     w.contentView = v;
     [self logWindowSnapshot:w tag:@"金钱"];
@@ -1975,6 +2066,17 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
             after = MIN(MAX(s.secondsToNextPhase, 30.0), 60.0);
             break;
     }
+    // 跨日复位锚点：任何相位的一拍都不许越过本地 00:00，否则手动覆盖会拖到次日。
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *now = [NSDate date];
+    NSDateComponents *todayComp = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth |
+                                                   NSCalendarUnitDay) fromDate:now];
+    NSDate *todayStart = [cal dateFromComponents:todayComp];
+    NSDateComponents *oneDay = [NSDateComponents new];
+    oneDay.day = 1;
+    NSDate *tomorrowStart = [cal dateByAddingComponents:oneDay toDate:todayStart options:0];
+    NSTimeInterval toMidnight = [tomorrowStart timeIntervalSinceDate:now];
+    if (toMidnight > 0) after = MIN(after, MAX(toMidnight, 1.0));
     _payTimer = [NSTimer scheduledTimerWithTimeInterval:after target:self
                                                selector:@selector(payTick:)
                                                userInfo:nil repeats:NO];
@@ -1998,6 +2100,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
         if (![v isKindOfClass:[DeskPayView class]]) continue;
         DeskPayView *pv = (DeskPayView *)v;
         pv.drawSuppressed = !w.isVisible;
+        pv.amountHidden = [self payAmountHiddenForSnapshot:snap];
         [pv updateSnapshot:snap];
     }
     // 悬停明细开着时跟同一拍刷新，别让「每秒」停在旧拍
@@ -2715,6 +2818,42 @@ static void DeskOpenAppAtURL(NSURL *u) {
                 // 模型配置菜单：临时配置走真实动作路径 + dump 菜单树 + 弹出截屏
                 [self selfTestModelsMenu];
             }
+            else if (mode == 9) {
+                // 竖排端到端自检：走真实菜单动作切竖排和简略，量窗口尺寸，跑完还原并退出。
+                // 只给隔离启动用（CFFIXED_USER_HOME + 开发 bundle id），不碰用户正在跑的实例。
+                BOOL v0 = _monitorVertical, c0 = _monitorCompact, g0 = _monitorShowGPU;
+                void (^logV)(NSString *) = ^(NSString *tag) {
+                    NSSize card = [self monitorCardSize];
+                    NSSize win = [self monitorWindowSize];
+                    NSWindow *w = self->_monitorWindows.firstObject;
+                    DeskMonitorView *mv = [w.contentView isKindOfClass:[DeskMonitorView class]]
+                                        ? (DeskMonitorView *)w.contentView : nil;
+                    DeskLog(@"自检 竖排 %@：卡片 %.0fx%.0f 窗口 %.0fx%.0f 实窗 %.0fx%.0f 每榜 %ld 行 compact=%d vertical=%d gpu=%d",
+                            tag, card.width, card.height, win.width, win.height,
+                            w ? NSWidth(w.frame) : 0, w ? NSHeight(w.frame) : 0,
+                            (long)(mv ? [mv rowsPerBoard] : 0), _monitorCompact, _monitorVertical, _monitorShowGPU);
+                };
+                if (_monitorCompact) [self toggleMonitorCompact:nil];
+                if (!_monitorVertical) [self toggleMonitorVertical:nil];
+                if (!_monitorShowGPU) [self toggleMonitorGPU:nil];
+                logV(@"2 名 + GPU 卡");
+                DeskLog(@"自检 GPU 信息：%@ · %ld 核 · 系统总量 %.0f%%",
+                        _lastStats.gpuName ?: @"(未知)", (long)_lastStats.gpuCores,
+                        _lastStats ? _lastStats.gpu : -1.0);
+                [self toggleMonitorGPU:nil];
+                logV(@"GPU 卡关");
+                [self toggleMonitorGPU:nil];
+                [self toggleMonitorCompact:nil];
+                logV(@"竖排+简略");
+                [self toggleMonitorCompact:nil];
+                if (_monitorShowGPU != g0) [self toggleMonitorGPU:nil];
+                if (_monitorVertical != v0) [self toggleMonitorVertical:nil];
+                if (_monitorCompact != c0) [self toggleMonitorCompact:nil];
+                logV(@"还原");
+                DeskLog(@"自检 竖排结束");
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
+            }
             else [self selfTestMonitorDrag:nil];
         });
     }
@@ -2750,6 +2889,11 @@ static void DeskOpenAppAtURL(NSURL *u) {
             v.totalMemPhys = st.memTotal;
             v.totalNetRecv = st.netRecv;
             v.totalNetSend = st.netSend;
+            v.totalGPU = st.gpu;
+            v.gpuName = st.gpuName;
+            v.gpuCores = st.gpuCores;
+            v.gpuMemInUse = st.gpuMemInUse;
+            v.gpuMemAlloc = st.gpuMemAlloc;
         }
         v.totalEnergy = energySum;
         [v updateRows:rows];
@@ -2762,11 +2906,12 @@ static void DeskOpenAppAtURL(NSURL *u) {
     double dt = _histLastAt > 0 ? now - _histLastAt : 10.0;
     _histLastAt = now;
     DeskStats *st = _lastStats;
-    double totals[4] = {
+    double totals[5] = {
         (st && st.cpu >= 0) ? st.cpu : 0,
         st ? (double)st.memUsed : 0,
         energySum,
-        (st && st.netRecv >= 0 && st.netSend >= 0) ? (st.netRecv + st.netSend) : 0
+        (st && st.netRecv >= 0 && st.netSend >= 0) ? (st.netRecv + st.netSend) : 0,
+        (st && st.gpu >= 0) ? st.gpu : 0
     };
     [_hist noteSampleAt:now seconds:dt rows:rows totals:totals];
     [_hist flushIfNeeded];      // 内部限流：每分钟最多写一次盘
@@ -3060,6 +3205,11 @@ static void DeskOpenAppAtURL(NSURL *u) {
         v.totalMemPhys = st.memTotal;
         v.totalNetRecv = st.netRecv;
         v.totalNetSend = st.netSend;
+        v.totalGPU = st.gpu;
+        v.gpuName = st.gpuName;
+        v.gpuCores = st.gpuCores;
+        v.gpuMemInUse = st.gpuMemInUse;
+        v.gpuMemAlloc = st.gpuMemAlloc;
         // 不在这里单独重画：活动监视器自己的 10 秒那一拍会用同一份 _lastStats 更新
         // 并 updateRows；两处各画一次等于每 10 秒白画一张整卡。
     }
@@ -3237,7 +3387,8 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
 // 统一外观菜单：标题只有一套，作用在四块组件上，所以只需要一个子菜单
 - (NSMenu *)styleMenuForAction:(SEL)action title:(NSString *)title {
     NSMenu *m = [[NSMenu alloc] initWithTitle:title];
-    NSArray *names = @[@"实底卡（采样模糊）", @"羽化暗角", @"无底浮字", @"无边玻璃"];
+    NSArray *names = @[@"实底卡（采样模糊）", @"羽化暗角", @"无底浮字", @"无边玻璃",
+                       @"MAC 玻璃（烟熏）"];
     for (NSInteger i = 0; i < (NSInteger)names.count; i++) {
         DeskAddAction(m, names[i], self, action).tag = i;
     }
@@ -3275,6 +3426,8 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
     NSMenu *mon = [[NSMenu alloc] initWithTitle:@"活动监视器 ACTIVITY"];
     _monitorItem = DeskAddAction(mon, @"显示 / 隐藏", self, @selector(toggleMonitorHidden:));
     _monitorCompactItem = DeskAddAction(mon, @"简略模式", self, @selector(toggleMonitorCompact:));
+    _monitorVerticalItem = DeskAddAction(mon, @"竖排模式", self, @selector(toggleMonitorVertical:));
+    _monitorGPUItem = DeskAddAction(mon, @"GPU 卡", self, @selector(toggleMonitorGPU:));
     {   // 卡面内置总量临界条：开关 + 参考分母 + 每指标阈值（过高 / 很高）
         NSMenu *tot = [[NSMenu alloc] initWithTitle:@"总量临界条"];
         _monitorTotalsItem = DeskAddAction(tot, @"显示临界条", self, @selector(toggleMonitorTotals:));
@@ -3864,6 +4017,8 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
                                     : @"锁定位置（四块都能拖）";
     _monitorItem.state = _monitorHidden ? NSControlStateValueOff : NSControlStateValueOn;
     _monitorCompactItem.state = _monitorCompact ? NSControlStateValueOn : NSControlStateValueOff;
+    _monitorVerticalItem.state = _monitorVertical ? NSControlStateValueOn : NSControlStateValueOff;
+    _monitorGPUItem.state = _monitorShowGPU ? NSControlStateValueOn : NSControlStateValueOff;
     _monitorEditItem.state = _monitorEditing ? NSControlStateValueOn : NSControlStateValueOff;
     if (_monitorCornerMenu) {
         NSInteger cur = [_monitorPlaces placeForScreen:NSScreen.mainScreen ?: NSScreen.screens.firstObject].corner;
@@ -3951,7 +4106,7 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
 }
 
 - (void)chooseStyle:(id)sender {
-    NSInteger st = MIN(MAX([sender tag], 0), (NSInteger)DeskStyleHUD);
+    NSInteger st = MIN(MAX([sender tag], 0), (NSInteger)DeskStyleMacGlass);
     if (st == _style) { [self syncMenu]; return; }
     _style = st;
     // 卡片面板：尺寸和 HUD 胶囊判定都跟着档位走，整批重建最稳

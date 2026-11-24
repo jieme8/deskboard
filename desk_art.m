@@ -9,13 +9,19 @@ static NSColor *VC(int r, int g, int b, double a) {
     return [NSColor colorWithSRGBRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:a];
 }
 
-NSColor *DeskCyan(void)       { return VC(112, 216, 255, 1.0); }  // 主色，和面板 HUD 同一支青
-NSColor *DeskCyanBright(void) { return VC(178, 238, 255, 1.0); }  // 高亮和选中
-NSColor *DeskInk(void)        { return VC(10, 26, 42, 1.0); }     // 深色底
-NSColor *DeskPaper(void)      { return VC(226, 246, 255, 1.0); }  // 主文字
-NSColor *DeskMuted(void)      { return VC(126, 176, 206, 1.0); }  // 次要文字
-NSColor *DeskWarn(void)       { return VC(255, 138, 122, 1.0); }  // 退回/清空这类破坏性动作
-NSColor *DeskGold(void)       { return VC(255, 209, 107, 1.0); }  // 金额专用（本月/今日已赚）
+// 绘制期外观上下文：只有 MacGlass 会改取色，其余档位返回原值，老渲染零改动。
+static DeskStyle gDrawStyle = DeskStylePlate;
+void DeskSetDrawStyle(DeskStyle style) { gDrawStyle = style; }
+DeskStyle DeskGetDrawStyle(void) { return gDrawStyle; }
+static BOOL MG(void) { return gDrawStyle == DeskStyleMacGlass; }
+
+NSColor *DeskCyan(void)       { return MG() ? VC(159, 216, 245, 1.0) : VC(112, 216, 255, 1.0); }  // 主色；MacGlass 换冰蓝
+NSColor *DeskCyanBright(void) { return MG() ? VC(214, 240, 252, 1.0) : VC(178, 238, 255, 1.0); }  // 高亮和选中
+NSColor *DeskInk(void)        { return MG() ? VC(8, 15, 34, 1.0) : VC(10, 26, 42, 1.0); }     // 深色底
+NSColor *DeskPaper(void)      { return MG() ? VC(243, 247, 253, 1.0) : VC(226, 246, 255, 1.0); }  // 主文字
+NSColor *DeskMuted(void)      { return MG() ? VC(228, 238, 250, 1.0) : VC(126, 176, 206, 1.0); }  // 次要文字
+NSColor *DeskWarn(void)       { return MG() ? VC(247, 163, 155, 1.0) : VC(255, 138, 122, 1.0); }  // 退回/清空这类破坏性动作
+NSColor *DeskGold(void)       { return MG() ? VC(242, 203, 134, 1.0) : VC(255, 209, 107, 1.0); }  // 金额专用（本月/今日已赚）
 
 
 #pragma mark - 底图
@@ -127,12 +133,52 @@ void DeskDrawPlateFeather(NSRect rect) {
     DrawScanlines(rect, 0.06);
 }
 
+// MAC 玻璃·烟熏版：一层暗纱压在轻模糊的壁纸上，大圆角 + 发丝边，不做厚壳/亮边。
+// 常数与 design/mac-glass 同步：纱 20%、圆角由调用方给（16）、描边白 14% + 外暗线 16%。
+void DeskDrawPlateMacGlass(NSRect rect, NSImage *wallpaper, CGFloat radius) {
+    [NSGraphicsContext saveGraphicsState];
+    NSBezierPath *clip = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius yRadius:radius];
+    [clip addClip];
+    if (wallpaper) {
+        [wallpaper drawInRect:rect fromRect:NSZeroRect
+                      operation:NSCompositingOperationSourceOver fraction:1.0];
+    } else {
+        [VC(10, 16, 30, 1.0) setFill];
+        NSRectFill(rect);
+    }
+    // 暗纱：只压低一点，壁纸亮部仍透出来
+    [VC(4, 10, 20, 0.20) setFill];
+    NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
+    // 顶部一丝高光、底部一点沉，让玻璃有厚度但不抢色
+    NSGradient *sheen = [[NSGradient alloc] initWithStartingColor:VC(255, 255, 255, 0.055)
+                                                     endingColor:VC(255, 255, 255, 0.0)];
+    [sheen drawInRect:NSMakeRect(NSMinX(rect), NSMaxY(rect) - rect.size.height * 0.16,
+                                 rect.size.width, rect.size.height * 0.16) angle:-90];
+    CGFloat footH = MIN(40.0, rect.size.height * 0.28);
+    NSGradient *foot = [[NSGradient alloc] initWithStartingColor:VC(4, 10, 20, 0.0)
+                                                    endingColor:VC(4, 10, 20, 0.22)];
+    [foot drawInRect:NSMakeRect(NSMinX(rect), NSMinY(rect), rect.size.width, footH) angle:-90];
+    // 发丝边 + 外圈极细暗线定轮廓
+    NSBezierPath *inner = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 0.5, 0.5)
+                                                         xRadius:radius yRadius:radius];
+    inner.lineWidth = 0.5;
+    [VC(255, 255, 255, 0.14) setStroke];
+    [inner stroke];
+    NSBezierPath *outer = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius yRadius:radius];
+    outer.lineWidth = 0.5;
+    [VC(0, 0, 0, 0.16) setStroke];
+    [outer stroke];
+    [NSGraphicsContext restoreGraphicsState];
+}
+
 // hover 不再传 BOOL 而是传 0~1 的缓动量：填充亮度跟着鼠标连续变化，
 // 硬切会让整张卡在指针扫过时闪一下
 double DeskCardFillAlpha(DeskStyle style, double hoverK, double selK) {
     CGFloat hov = (CGFloat)MAX(0.0, MIN(1.0, hoverK));
     CGFloat sel = (CGFloat)MAX(0.0, MIN(1.0, selK));
     switch (style) {
+        case DeskStyleMacGlass:  // 烟熏玻璃：内层格只留一丝白雾，不垫墨底
+            return 0.04 + (hov * 0.06) + (sel * 0.04);
         case DeskStyleHUD:       // 无边玻璃：卡片不带自己的底，只留悬停/选中时的一层薄雾
             return 0.02 + (hov * 0.06) + (sel * 0.04);
         case DeskStyleBare:      // 无底：卡片只剩一丝描边内的薄雾，文字靠投影撑住
@@ -146,6 +192,15 @@ double DeskCardFillAlpha(DeskStyle style, double hoverK, double selK) {
 
 void DeskDrawInkPlate(NSRect rect, CGFloat radius, CGFloat inkAlpha, CGFloat edgeAlpha) {
     NSBezierPath *plate = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius yRadius:radius];
+    if (MG()) {
+        // 烟熏玻璃的内层格：白雾 + 白发丝，不垫深色墨底
+        [[NSColor colorWithWhite:1 alpha:inkAlpha * 0.10] setFill];
+        [plate fill];
+        [[NSColor colorWithWhite:1 alpha:0.18] setStroke];
+        plate.lineWidth = 0.5;
+        [plate stroke];
+        return;
+    }
     [[DeskInk() colorWithAlphaComponent:inkAlpha] setFill];
     [plate fill];
     [[DeskCyan() colorWithAlphaComponent:edgeAlpha] setStroke];

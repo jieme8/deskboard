@@ -1,6 +1,7 @@
 // 每进程负载采集实现。约定全写在 procs.h 的注释里，那几条实测边界都是这轮量出来的，
 // 别凭直觉改：刻度换算、只读得到本用户进程、能耗是估算、网络先用连接数。
 #import "procs.h"
+#import <IOKit/IOKitLib.h>
 #import <libproc.h>
 #import <sys/proc_info.h>
 #import <sys/resource.h>
@@ -9,6 +10,8 @@
 #import <mach/mach_time.h>
 #import <errno.h>
 #import <stdlib.h>
+#import <stdio.h>
+#import <string.h>
 
 // SDK 头里只有字段 proc_fdtype，没给取值名字。实测：node 进程直方图 {0:14, 1:1, 2:2}，
 // 2 就是它的两个 socket（1 = vnode）。XNU 的 fdesc 类型表里 DTYPE_SOCKET 也是 2。
@@ -335,6 +338,76 @@ static NSDictionary<NSNumber *, NSArray<NSNumber *> *> *SampleNettop(void) {
     return byPid.count ? byPid : nil;
 }
 
+// 每进程 GPU 时间：IOAccelerator 的每个 AGXDeviceUserClient 都把累计 GPU 时间放在
+// AppUsage 数组里（纳秒）。同一进程可能有多个 client（WindowServer 常见两个），先按 pid 合并。
+// 这是公开 IORegistry 属性，不需要 root / 私有符号；拿不到就返回空表，榜单显示「—」。
+// 返回 pid -> @{ @"t": 累计纳秒, @"n": IOUserClientCreator 里的进程名 }。
+// 名字一定要带回来：WindowServer 这类 root 进程 proc_pid_rusage 读不到，
+// 但 GPU client 看得到；不带名字就会把最大的 GPU 消耗者漏掉。
+static NSDictionary<NSNumber *, NSDictionary *> *SampleGPUTimes(void) {
+    NSMutableDictionary<NSNumber *, NSDictionary *> *out = [NSMutableDictionary dictionary];
+    io_iterator_t accelIt = 0;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &accelIt) != KERN_SUCCESS)
+        return out;
+    io_object_t accel = 0;
+    while ((accel = IOIteratorNext(accelIt))) {
+        io_iterator_t childIt = 0;
+        if (IORegistryEntryGetChildIterator(accel, kIOServicePlane, &childIt) == KERN_SUCCESS) {
+            io_object_t child = 0;
+            while ((child = IOIteratorNext(childIt))) {
+                io_name_t cls = {0};
+                IOObjectGetClass(child, cls);
+                if (strcmp(cls, "AGXDeviceUserClient") == 0) {
+                    CFTypeRef creator = IORegistryEntryCreateCFProperty(child, CFSTR("IOUserClientCreator"),
+                                                                       kCFAllocatorDefault, 0);
+                    int pid = -1;
+                    NSString *pname = nil;
+                    if (creator && CFGetTypeID(creator) == CFStringGetTypeID()) {
+                        NSString *s = (__bridge NSString *)creator;
+                        int p = -1;
+                        if (sscanf(s.UTF8String, "pid %d", &p) == 1) pid = p;
+                        NSRange comma = [s rangeOfString:@", "];
+                        if (comma.location != NSNotFound)
+                            pname = [[s substringFromIndex:NSMaxRange(comma)]
+                                     stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                    }
+                    if (creator) CFRelease(creator);
+                    if (pid > 0) {
+                        CFTypeRef usage = IORegistryEntryCreateCFProperty(child, CFSTR("AppUsage"),
+                                                                         kCFAllocatorDefault, 0);
+                        if (usage && CFGetTypeID(usage) == CFArrayGetTypeID()) {
+                            unsigned long long sum = 0;
+                            CFArrayRef arr = (CFArrayRef)usage;
+                            for (CFIndex i = 0; i < CFArrayGetCount(arr); i++) {
+                                CFTypeRef e = CFArrayGetValueAtIndex(arr, i);
+                                if (!e || CFGetTypeID(e) != CFDictionaryGetTypeID()) continue;
+                                CFTypeRef v = CFDictionaryGetValue((CFDictionaryRef)e,
+                                                                   CFSTR("accumulatedGPUTime"));
+                                if (v && CFGetTypeID(v) == CFNumberGetTypeID()) {
+                                    long long x = 0;
+                                    if (CFNumberGetValue((CFNumberRef)v, kCFNumberLongLongType, &x) && x > 0)
+                                        sum += (unsigned long long)x;
+                                }
+                            }
+                            if (sum > 0) {
+                                NSNumber *k = @(pid);
+                                unsigned long long prev = out[k] ? [out[k][@"t"] unsignedLongLongValue] : 0;
+                                out[k] = @{ @"t": @(prev + sum), @"n": pname ?: @"" };
+                            }
+                        }
+                        if (usage) CFRelease(usage);
+                    }
+                }
+                IOObjectRelease(child);
+            }
+            IOObjectRelease(childIt);
+        }
+        IOObjectRelease(accel);
+    }
+    IOObjectRelease(accelIt);
+    return out;
+}
+
 // 每 6 拍才数一次 socket（10 秒一拍 → 60 秒）：一次 PROC_PIDLISTFDS 要两趟系统调用，
 // 567 个进程全数一遍是这组件里最贵的一笔开销，而连接数本来就是慢变量
 static const NSInteger kSocketEveryTicks = 6;
@@ -346,6 +419,8 @@ static const NSInteger kNetEveryTicks = 2;
     NSMutableDictionary<NSNumber *, PrevStat *> *_prev;
     NSMutableDictionary<NSNumber *, DeskProc *> *_last;      // 上一拍结果，排序接口直接复用
     NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *_prevNet;  // pid -> @[累计收, 累计发]
+    NSMutableDictionary<NSNumber *, NSNumber *> *_prevGPUTime;         // pid -> 累计 GPU 纳秒（多 client 合并）
+    double _prevGPUAt;
     double _prevNetAt;
     uint64_t _lastTickAt;
     NSInteger _tick;
@@ -362,6 +437,7 @@ static const NSInteger kNetEveryTicks = 2;
         _prev = [NSMutableDictionary dictionary];
         _last = [NSMutableDictionary dictionary];
         _prevNet = [NSMutableDictionary dictionary];
+        _prevGPUTime = [NSMutableDictionary dictionary];
         mach_timebase_info(&_tb);
         if (_tb.denom == 0) { _tb.numer = 1; _tb.denom = 1; }
     }
@@ -380,6 +456,23 @@ static const NSInteger kNetEveryTicks = 2;
     BOOL wantNet = (_tick % kNetEveryTicks) == 1;
 
     double nowSec = now / 1e9;
+    NSDictionary<NSNumber *, NSDictionary *> *gpuNow = SampleGPUTimes();
+    double gpuDt = _prevGPUAt > 0 ? nowSec - _prevGPUAt : 0.0;
+    NSMutableDictionary<NSNumber *, NSNumber *> *gpuPct = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSNumber *, NSString *> *gpuNames = [NSMutableDictionary dictionary];
+    if (gpuDt > 0.05) {
+        for (NSNumber *k in gpuNow) {
+            NSNumber *was = _prevGPUTime[k];
+            if (!was) continue;
+            unsigned long long cur = [gpuNow[k][@"t"] unsignedLongLongValue];
+            unsigned long long prev = was.unsignedLongLongValue;
+            if (cur < prev) continue;   // client 退出/重建：累计回退，这一拍不产出
+            double pct = (double)(cur - prev) / (gpuDt * 1e9) * 100.0;
+            gpuPct[k] = @(MAX(0.0, MIN(100.0, pct)));
+            NSString *name = gpuNow[k][@"n"];
+            if (name.length > 0) gpuNames[k] = name;
+        }
+    }
     NSDictionary<NSNumber *, NSArray<NSNumber *> *> *netNow = wantNet ? SampleNettop() : nil;
     double netDt = (wantNet && _prevNetAt > 0) ? nowSec - _prevNetAt : 0.0;
 
@@ -393,6 +486,7 @@ static const NSInteger kNetEveryTicks = 2;
     int cap = proc_listallpids(NULL, 0);
     if (cap <= 0) return _last.allValues;
     pid_t *pids = calloc((size_t)cap * 2 + 64, sizeof(pid_t));
+    if (!pids) return _last.allValues;
     int n = proc_listallpids(pids, (int)((cap * 2 + 64) * sizeof(pid_t)));
 
     NSMutableDictionary<NSNumber *, DeskProc *> *fresh = [NSMutableDictionary dictionary];
@@ -422,6 +516,9 @@ static const NSInteger kNetEveryTicks = 2;
         }
         p.name = [NSString stringWithUTF8String:namebuf] ?: @"?";
         p.mem = (double)ru.ri_resident_size;
+        p.gpu = -1;
+        NSNumber *gp = gpuPct[@(pid)];
+        if (gp) p.gpu = gp.doubleValue;
 
         uint64_t ticks = ru.ri_user_time + ru.ri_system_time;
         uint64_t wk = ru.ri_pkg_idle_wkups + ru.ri_interrupt_wkups;
@@ -477,6 +574,21 @@ static const NSInteger kNetEveryTicks = 2;
         }
     }
 
+    // root / 系统进程（WindowServer 等）proc_pid_rusage 读不到，但 GPU client 看得到。
+    // 补一条只带 GPU 的 DeskProc：name 来自 IOUserClientCreator，其他指标是 -1/0 哨兵。
+    // 这样 GPU 榜不会漏掉真正的大头；12h 历史不跟踪它们（leaders 里 cpu<0 会跳过），
+    // 榜上第三列显示「—」，不拿假 0 冒充。
+    for (NSNumber *k in gpuPct) {
+        if (fresh[k]) continue;
+        DeskProc *p = [[DeskProc alloc] init];
+        p.pid = (pid_t)k.intValue;
+        p.name = gpuNames[k] ?: [NSString stringWithFormat:@"pid %@", k];
+        p.cpu = -1; p.mem = -1; p.energy = -1; p.wakeups = -1; p.sockets = -1;
+        p.netIn = -1; p.netOut = -1; p.netInRate = -1; p.netOutRate = -1;
+        p.gpu = gpuPct[k].doubleValue;
+        fresh[k] = p;
+    }
+
     // 只在真正跑了 nettop 的那一拍更新基线；中间几拍保留旧的，
     // 否则下一次采样会把 20 秒的字节数除以 10 秒，速率虚高 2 倍。
     if (wantNet) {
@@ -513,9 +625,14 @@ static const NSInteger kNetEveryTicks = 2;
     [_prev enumerateKeysAndObjectsUsingBlock:^(NSNumber *k, PrevStat *v, BOOL *stop) {
         if (!fresh[k]) [_prev removeObjectForKey:k];
     }];
+    NSMutableDictionary<NSNumber *, NSNumber *> *gpuTimes = [NSMutableDictionary dictionary];
+    for (NSNumber *k in gpuNow) gpuTimes[k] = gpuNow[k][@"t"];
+    _prevGPUTime = gpuTimes;
+    _prevGPUAt = nowSec;
     self->_last = fresh;
     self.readable = readable;
     self.denied = denied;
+    free(pids);
     return fresh.allValues;
 }
 
@@ -529,11 +646,12 @@ static const NSInteger kNetEveryTicks = 2;
     if (sz <= 0) return 0;
     int room = sz + (int)sizeof(struct proc_fdinfo) * 8;
     struct proc_fdinfo *fds = calloc(1, (size_t)room);
+    if (!fds) return 0;
     int got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, room);
     NSInteger count = 0;
     if (got > 0) {
-        for (int i = 0; i + (int)sizeof(struct proc_fdinfo) <= got;
-             i += (int)sizeof(struct proc_fdinfo)) {
+        int n = got / (int)sizeof(struct proc_fdinfo);
+        for (int i = 0; i < n; i++) {
             if (fds[i].proc_fdtype == PROC_FDTYPE_SOCKET) count++;
         }
     }

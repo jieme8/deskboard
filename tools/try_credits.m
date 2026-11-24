@@ -167,6 +167,18 @@ static void PrintTrae(DeskTraeSnapshot *t) {
                [[df stringFromDate:[NSDate dateWithTimeIntervalSince1970:t.tokenExpiresAt]] UTF8String],
                MAX(0.0, t.loginDays));
     }
+    if (t.refreshExpiresAt > 0) {
+        NSDateFormatter *df = [[NSDateFormatter alloc] init];
+        df.dateFormat = @"yyyy-MM-dd";
+        printf("refreshToken：有效至 %s\n",
+               [[df stringFromDate:[NSDate dateWithTimeIntervalSince1970:t.refreshExpiresAt]] UTF8String]);
+    }
+    if (t.renewedAt > 0) {
+        NSDateFormatter *df = [[NSDateFormatter alloc] init];
+        df.dateFormat = @"yyyy-MM-dd HH:mm";
+        printf("上次自动续期：%s\n",
+               [[df stringFromDate:[NSDate dateWithTimeIntervalSince1970:t.renewedAt]] UTF8String]);
+    }
     if (t.hasStatus) {
         printf("状态：%s · 今日%s%s\n", t.enabled ? "活动开启" : "活动未开启",
                t.checkedIn ? "已签" : "待签",
@@ -244,6 +256,21 @@ static int RunTrae(int argc, const char *argv[]) {
         PrintTrae(p.snapshot);
         return (r.outcome == DeskCreditsClaimOutcomeClaimed
                 || r.outcome == DeskCreditsClaimOutcomeAlready) ? 0 : 1;
+    }
+    if ([sub isEqualToString:@"renew"]) {
+        BOOL confirmed = NO;
+        for (int i = 3; i < argc; i++) if (strcmp(argv[i], "--yes") == 0) confirmed = YES;
+        if (!confirmed) {
+            fprintf(stderr, "trae renew 会真实续期并写回 storage.json（轮换 refreshToken，IDE 必须没运行），确认后加 --yes\n");
+            return 2;
+        }
+        NSError *err = nil;
+        BOOL ok = [p renewLoginForceSync:&err];
+        if (ok) printf("续期成功。\n");
+        else fprintf(stderr, "续期失败：%s\n", err.localizedDescription.UTF8String ?: "未知原因");
+        printf("\n");
+        PrintTrae(p.snapshot);
+        return ok ? 0 : 1;
     }
     fprintf(stderr, "未知 Trae 子命令：%s\n", sub.UTF8String);
     return 2;
@@ -488,7 +515,7 @@ int main(int argc, const char *argv[]) {
         if ([command isEqualToString:@"help"] || [command isEqualToString:@"--help"]
             || [command isEqualToString:@"-h"]) {
             printf("用法：try_credits <path|authorize|status|balance|claim --yes|json|logout --yes|selftest>\n");
-            printf("      try_credits trae <path|status|balance|claim --yes|json|reload>\n");
+            printf("      try_credits trae <path|status|balance|claim --yes|renew --yes|json|reload>\n");
             printf("      try_credits qoder <path|status|claim --yes|json|token <pt>>\n");
             printf("      try_credits workbuddy <path|status|claim --yes|json|import|login>\n");
             return 0;

@@ -8,17 +8,18 @@
 // 表尾只留电池。CPU/GPU/内存不再上这块卡片。抬头已按需求整块删掉。
 const CGFloat kDeskPanelWidth = 272.0;
 
-// 统一边距：左右 14，行首灯和表尾落在同一条边线上（8 + 6 = 14）。
-// 行内文字在 21pt 行高里上下居中，顶行天生多出约 8pt 字内留白；
-// 所以卡顶只留 10、卡底留 16，第一行文字和表尾文字的上下留白才一样。
-static const CGFloat kPad       = 14.0;
-static const CGFloat kPadTop    = 10.0;
-static const CGFloat kPadBottom = 16.0;
-static const CGFloat kRadius    = 14.0;
-static const CGFloat kRowH      = 21.0;
-static const CGFloat kTileInset = 8.0;    // 数据瓷砖距卡片左右边
-static const CGFloat kTilePadX  = 6.0;    // 瓷砖内文字距瓷砖边
-static const CGFloat kFooterH   = 24.0;
+// 和同排的签到卡（700×132，瓷砖四边 10/8）保持同一套竖向节奏：
+// 卡高 132，瓷砖上 9 / 下 7，表尾收进瓷砖里（和签到槽的底行一样）。
+// 左右 14：行首灯、瓷砖文字、表尾落在同一条边线上（8 + 6 = 14）。
+static const CGFloat kPad        = 14.0;
+static const CGFloat kPadTop     = 9.0;
+static const CGFloat kPadBottom  = 7.0;
+static const CGFloat kRadius     = 14.0;
+static const CGFloat kRowH       = 21.0;
+static const CGFloat kTileInset  = 8.0;    // 数据瓷砖距卡片左右边
+static const CGFloat kTilePadX   = 6.0;    // 瓷砖内文字距瓷砖边
+static const CGFloat kTilePadTop = 2.0;    // 瓷砖内第一行距瓷砖上边
+static const CGFloat kFootBlockH = 30.0;   // 行底到瓷砖底：6 间隔 + 1 线 + 6 + 字 12 + 5 余量
 
 // 到点动效：条子 0.45s ease-out、行级错峰 40ms、闪烁 0.28s、
 // 网络灯 0.5s（延迟 60ms）、采样钟 0.30s；到点总时长约 0.56s。
@@ -88,16 +89,24 @@ DeskPanelLevel DeskPanelIPv4Level(NSString *address) {
 }
 
 static NSColor *PanelAmber(void) {
+    if (DeskGetDrawStyle() == DeskStyleMacGlass)
+        return [NSColor colorWithSRGBRed:242/255.0 green:203/255.0 blue:134/255.0 alpha:1.0];
     return [NSColor colorWithSRGBRed:1.0 green:0.77 blue:0.42 alpha:1.0];
 }
 
 static NSColor *PanelRed(void) {
+    if (DeskGetDrawStyle() == DeskStyleMacGlass)
+        return [NSColor colorWithSRGBRed:247/255.0 green:163/255.0 blue:155/255.0 alpha:1.0];
     return [NSColor colorWithSRGBRed:1.0 green:0.42 blue:0.42 alpha:1.0];
 }
 
 static NSColor *PanelStatusColor(DeskPanelLevel level) {
     switch (level) {
-        case DeskPanelLevelNormal:   return DeskCyan();
+        case DeskPanelLevelNormal:
+            // 烟熏玻璃的"正常/在线"用青绿，和 demo 一致；老档仍是青。
+            return DeskGetDrawStyle() == DeskStyleMacGlass
+                ? [NSColor colorWithSRGBRed:169/255.0 green:227/255.0 blue:184/255.0 alpha:1.0]
+                : DeskCyan();
         case DeskPanelLevelWarn:     return PanelAmber();
         case DeskPanelLevelCritical: return PanelRed();
         default:                     return DeskMuted();
@@ -577,7 +586,7 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
 + (NSSize)sizeForModel:(DeskModel *)model {
     NSUInteger rows = model.statRows.count;
     CGFloat h = kPadTop + kPadBottom + rows * kRowH
-              + 8.0 /* 瓷砖上下内边距 */ + kFooterH;
+              + kTilePadTop + kFootBlockH;
     return NSMakeSize(kDeskPanelWidth, ceil(h));
 }
 
@@ -743,14 +752,16 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
 
 - (void)drawRect:(NSRect)dirtyRect {
     [super drawRect:dirtyRect];
+    DeskSetDrawStyle(self.style);
     DeskModel *m = self.model ?: [DeskModel placeholderModel];
     NSRect b = self.bounds;
-    BOOL glass = (self.style == DeskStyleHUD);
+    BOOL glass = (self.style == DeskStyleHUD || self.style == DeskStyleMacGlass);
 
     // 无底 / HUD 两档没有自己的瓷砖，文字靠投影撑可读性；HUD 现在垫了签到槽同款墨底。
     // 但卡片里最小的字只有 7~9pt，5pt 柔影会把字缘糊掉；改用 2pt 紧影，只加在文字属性上。
     gPanelTextShadow = nil;
-    if (self.style == DeskStyleHUD || self.style == DeskStyleBare) {
+    if (self.style == DeskStyleHUD || self.style == DeskStyleBare
+        || self.style == DeskStyleMacGlass) {
         NSShadow *sh = [NSShadow new];
         sh.shadowColor = [NSColor colorWithWhite:0 alpha:0.90];
         sh.shadowBlurRadius = 2.0;
@@ -770,7 +781,7 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
     // 数据瓷砖：统一描边/薄雾；左侧一条亮边是"这一格在供电"的刻度。
     // 无边玻璃这一档不要内层瓷砖：整块卡已经是墨底，再加一张小卡就又成了"卡里卡"。
     CGFloat tileY = kPadTop;
-    CGFloat tileH = count * kRowH + 8.0;
+    CGFloat tileH = count * kRowH + kTilePadTop + kFootBlockH;
     NSRect tile = NSMakeRect(kTileInset, tileY, kDeskPanelWidth - 2 * kTileInset, tileH);
     if (!glass) {
         [[DeskInk() colorWithAlphaComponent:DeskCardFillAlpha(self.style, 0, 0)] setFill];
@@ -780,13 +791,16 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
         tileEdge.lineWidth = 1.0;
         [[DeskCyan() colorWithAlphaComponent:0.15] setStroke];
         [tileEdge stroke];
-        [[DeskCyanBright() colorWithAlphaComponent:0.75] setFill];
-        NSRectFill(NSMakeRect(NSMinX(tile), NSMinY(tile) + 8.0, 2.0, tileH - 16.0));
+        CGFloat accentH = count * kRowH - 8.0;
+        if (accentH > 0) {
+            [[DeskCyanBright() colorWithAlphaComponent:0.75] setFill];
+            NSRectFill(NSMakeRect(NSMinX(tile), NSMinY(tile) + 8.0, 2.0, accentH));
+        }
     }
 
     CGFloat x, w;
     [DeskPanelView rowGeometryForIndex:0 count:count x:&x width:&w];
-    CGFloat rowsTop = tileY + 4.0;
+    CGFloat rowsTop = tileY + kTilePadTop;
     NSFont *statusFont = [NSFont systemFontOfSize:8.0 weight:NSFontWeightSemibold];
     NSFont *battStatusFont = [NSFont systemFontOfSize:8.0 weight:NSFontWeightSemibold];
     BOOL hasStats = (m.stats != nil);
@@ -923,8 +937,8 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
         i++;
     }
 
-    // 表尾：一条 8.5pt 等宽状态带。
-    CGFloat footerLineY = tileY + tileH + 4.0;
+    // 表尾：一条 8.5pt 等宽状态带。现在收在瓷砖里，和签到槽的底行一样。
+    CGFloat footerLineY = tileY + kTilePadTop + count * kRowH + 6.0;
     NSColor *footerLine = glass ? [NSColor colorWithWhite:1.0 alpha:0.09]
                                 : [DeskCyan() colorWithAlphaComponent:0.14];
     NSColor *footerAccent = glass ? [NSColor colorWithWhite:1.0 alpha:0.32]
@@ -988,6 +1002,7 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
     NSImage *_wallpaper;          // 玻璃底：采样一次，位置/时间没变就复用
     NSRect _wallpaperRect;
     NSDate *_wallpaperAt;
+    DeskStyle _wallpaperStyle;    // 换档要重采样：MacGlass 的模糊/饱和和老档不同
 }
 
 + (NSSize)windowSizeForModel:(DeskModel *)model style:(DeskStyle)style warped:(BOOL)warped {
@@ -1233,13 +1248,15 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
+    DeskSetDrawStyle(self.style);
     NSRect b = self.bounds;
+    CGFloat radius = (self.style == DeskStyleMacGlass) ? 16.0 : kRadius;
     if (self.isWarped) {
         if (!_flatRep) [self refreshSource];
         NSImage *warped = DeskQuadRender(_flatRep, b.size, self.currentQuad);
         [warped drawInRect:b fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
     } else {
-        NSBezierPath *clip = [NSBezierPath bezierPathWithRoundedRect:b xRadius:kRadius yRadius:kRadius];
+        NSBezierPath *clip = [NSBezierPath bezierPathWithRoundedRect:b xRadius:radius yRadius:radius];
         [clip addClip];
         switch (self.style) {
             case DeskStylePlate:
@@ -1247,6 +1264,9 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
                 break;
             case DeskStyleFeather:
                 DeskDrawPlateFeather(b);
+                break;
+            case DeskStyleMacGlass:
+                DeskDrawPlateMacGlass(b, [self sampledWallpaper], radius);
                 break;
             case DeskStyleHUD:
                 // 原来整块完全透底，白壁纸上行值和表尾都读不出来；
@@ -1257,9 +1277,10 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
             default:
                 break;
         }
-        if (self.style != DeskStyleBare && self.style != DeskStyleHUD) {
+        if (self.style != DeskStyleBare && self.style != DeskStyleHUD
+            && self.style != DeskStyleMacGlass) {
             NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5)
-                                                                 xRadius:kRadius yRadius:kRadius];
+                                                                 xRadius:radius yRadius:radius];
             edge.lineWidth = 1.0;
             [[DeskCyan() colorWithAlphaComponent:0.16] setStroke];
             [edge stroke];
@@ -1273,12 +1294,15 @@ static void DrawTempGlyph(CGFloat x, CGFloat yTop, double frac,
 - (NSImage *)sampledWallpaper {
     NSRect r = self.window ? self.window.frame : NSZeroRect;
     if (NSEqualRects(r, NSZeroRect)) return nil;
-    BOOL moved = !NSEqualRects(r, _wallpaperRect);
+    BOOL moved = !NSEqualRects(r, _wallpaperRect) || _wallpaperStyle != self.style;
     NSTimeInterval age = _wallpaperAt ? [[NSDate date] timeIntervalSinceDate:_wallpaperAt] : 1e9;
     if (_wallpaper && !moved && age < 6.0) return _wallpaper;
-    NSImage *img = [[DeskBackdrop shared] imageForRect:r dark:YES];
+    NSImage *img = (self.style == DeskStyleMacGlass)
+        ? [[DeskBackdrop shared] imageForRect:r blur:4.0 saturation:1.12 brightness:0.0]
+        : [[DeskBackdrop shared] imageForRect:r dark:YES];
     if (!img) return _wallpaper;
     _wallpaper = img; _wallpaperRect = r; _wallpaperAt = [NSDate date];
+    _wallpaperStyle = self.style;
     return _wallpaper;
 }
 

@@ -81,7 +81,7 @@ build_tools() {
   # 字缘暗不暗，不能靠肉眼猜：同一个字符串走三条真实上屏路径，各开一个窗口逐张量像素
   clang "${BASE[@]}" -framework AppKit -framework CoreGraphics \
         -o "$BUILD_DIR/tools/probe_smooth" tools/probe_smooth.m
-  clang "${BASE[@]}" -framework Foundation \
+  clang "${BASE[@]}" -framework Foundation -framework IOKit \
         -o "$BUILD_DIR/tools/try_procs" tools/try_procs.m history.m procs.m
   # 签到：CLI 链 Foundation + AppKit（Trae 续期要 NSRunningApplication 判断 IDE 是否在运行）
   clang "${BASE[@]}" -framework Foundation -framework AppKit -framework Security \
@@ -95,6 +95,8 @@ build_tools() {
         -o "$BUILD_DIR/tools/verify_pay" tools/verify_pay.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m model_config.m model_client.m
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
         -o "$BUILD_DIR/tools/preview_pay" tools/preview_pay.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m model_config.m model_client.m
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
+        -o "$BUILD_DIR/tools/preview_pay_hide" tools/preview_pay_hide.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m model_config.m model_client.m
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
         -o "$BUILD_DIR/tools/probe_pay_insets" tools/probe_pay_insets.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m model_config.m model_client.m
   # 模型配置：预设/掩码/读写往返/0600/请求构造/响应解析断言（不联网）+ CLI 真实链路

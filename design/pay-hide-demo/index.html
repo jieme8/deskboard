@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 8s2.6-4 7-4 7 4 7 4-2.6 4-7 4S1 8 1 8Z' fill='none' stroke='%2300f0ff' stroke-width='1.6'/%3E%3Ccircle cx='8' cy='8' r='2' fill='%2300f0ff'/%3E%3C/svg%3E">
+<title>金钱计数器 · 本月薪资隐藏 DEMO</title>
+<style>
+  :root{
+    --bg:#04060c; --panel:#0a0e16; --panel2:#0d121c;
+    --cyan:#00f0ff; --magenta:#ff2bd6; --gold:#ffd54a;
+    --paper:#e6f2f6; --muted:#7f8c94; --amber:#ffb020;
+    --line:rgba(0,240,255,.16); --font:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--paper);font-family:var(--font);
+    -webkit-font-smoothing:antialiased;line-height:1.5;
+    background-image:radial-gradient(800px 400px at 50% -10%,rgba(0,240,255,.06),transparent 70%);}
+  .wrap{max-width:1040px;margin:0 auto;padding:32px 24px 60px}
+
+  header{border-bottom:1px solid var(--line);padding-bottom:20px;margin-bottom:26px}
+  .kicker{color:var(--cyan);font-size:11px;letter-spacing:.22em;text-transform:uppercase;margin-bottom:10px}
+  h1{font-size:22px;font-weight:600;letter-spacing:.02em}
+  h1 span{color:var(--magenta)}
+  .sub{color:var(--muted);font-size:12px;margin-top:8px}
+  .sub b{color:var(--paper);font-weight:500}
+
+  .section-label{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin:28px 0 12px}
+
+  .scenes{display:flex;gap:10px;flex-wrap:wrap}
+  .scene{cursor:pointer;border:1px solid rgba(255,255,255,.12);background:var(--panel);
+    color:var(--muted);font-family:var(--font);font-size:12px;padding:9px 16px;border-radius:999px;
+    transition:all .25s ease;letter-spacing:.02em}
+  .scene:hover{border-color:rgba(0,240,255,.45);color:var(--paper);transform:translateY(-1px)}
+  .scene.on{border-color:var(--cyan);color:var(--cyan);background:rgba(0,240,255,.08);
+    box-shadow:0 0 0 1px rgba(0,240,255,.15),0 0 18px rgba(0,240,255,.12)}
+  .scene .dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:8px;vertical-align:1px;background:currentColor}
+
+  .demo{display:grid;grid-template-columns:auto 1fr;gap:36px;align-items:start;
+    background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:28px 30px;margin-top:16px}
+
+  .stage-wrap{display:flex;flex-direction:column;align-items:center;gap:16px}
+  .status{font-size:12px;color:var(--cyan);border:1px solid var(--line);border-radius:999px;
+    padding:6px 14px;background:rgba(0,240,255,.05);white-space:nowrap;transition:color .3s,border-color .3s}
+  .status.hide{color:var(--gold);border-color:rgba(255,213,74,.28);background:rgba(255,213,74,.05)}
+  .stage{width:544px;height:304px;position:relative}
+  .card{position:absolute;width:272px;height:152px;top:0;left:0;transform:scale(2);transform-origin:top left;
+    background:linear-gradient(150deg,#121a24 0%,#0b1119 55%,#080d14 100%);
+    border:1px solid rgba(0,240,255,.16);border-radius:14px;overflow:hidden;
+    box-shadow:0 24px 60px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.03)}
+  .card::after{content:"";position:absolute;inset:0;pointer-events:none;
+    background:repeating-linear-gradient(0deg,rgba(255,255,255,.014) 0 1px,transparent 1px 3px);opacity:.5}
+  .reticle{position:absolute;width:13px;height:13px;border-color:rgba(0,240,255,.45);border-style:solid;border-width:0;z-index:2}
+  .r-tl{top:6px;left:6px;border-top-width:1.2px;border-left-width:1.2px}
+  .r-tr{top:6px;right:6px;border-top-width:1.2px;border-right-width:1.2px}
+  .r-bl{bottom:6px;left:6px;border-bottom-width:1.2px;border-left-width:1.2px}
+  .r-br{bottom:6px;right:6px;border-bottom-width:1.2px;border-right-width:1.2px}
+
+  .el{position:absolute;white-space:nowrap}
+  .date{left:14px;top:10px;font-size:8.5px;font-weight:500;color:rgba(230,242,246,.56);letter-spacing:.02em}
+  .pill{right:14px;top:9px;height:13px;display:flex;align-items:center;padding:0 7px;border-radius:6.5px;
+    font-size:7.5px;font-weight:600;letter-spacing:.04em;transition:all .3s ease}
+  .pill.work{color:var(--cyan);background:rgba(0,240,255,.10);border:1px solid rgba(0,240,255,.45)}
+  .pill.off{color:var(--muted);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.20)}
+
+  .eye{position:absolute;left:196px;top:8px;width:14px;height:14px;border-radius:7px;cursor:pointer;
+    background:rgba(255,255,255,.05);border:1px solid rgba(0,240,255,.45);color:var(--cyan);
+    display:flex;align-items:center;justify-content:center;padding:0;z-index:3;
+    transition:all .25s ease;transform-origin:center}
+  .eye:hover{transform:scale(1.18);box-shadow:0 0 10px rgba(0,240,255,.45);border-color:var(--cyan)}
+  .eye:active{transform:scale(.9)}
+  .eye.closed{color:var(--muted);border-color:rgba(255,255,255,.22)}
+  .eye.closed:hover{box-shadow:0 0 10px rgba(255,213,74,.35);border-color:var(--gold);color:var(--gold)}
+  .eye svg{width:9px;height:9px;transition:opacity .25s ease}
+
+  .amount-wrap{left:14px;top:22px;width:170px;height:28px;position:absolute}
+  .amount-real,.amount-mask{position:absolute;left:0;top:0;font-size:20px;font-weight:700;line-height:28px;letter-spacing:.5px;
+    transition:opacity .42s cubic-bezier(.4,0,.2,1),filter .42s ease}
+  .amount-real{color:var(--gold);opacity:1;text-shadow:0 1px 2px rgba(0,0,0,.9)}
+  .amount-mask{color:#5f6b73;opacity:0;letter-spacing:1px}
+  .card.hidden .amount-real{opacity:0;filter:blur(3px)}
+  .card.hidden .amount-mask{opacity:1}
+  .year{right:14px;top:40px;font-size:9px;font-weight:500;color:rgba(230,242,246,.72)}
+
+  .pct{left:14px;top:53px;font-size:8px;font-weight:600;color:rgba(230,242,246,.78)}
+  .bar{position:absolute;left:56px;top:56px;right:14px;height:3px;border-radius:2px;
+    background:rgba(0,0,0,.55);border:.6px solid rgba(0,240,255,.10);overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--cyan);border-radius:2px;box-shadow:0 0 6px rgba(0,240,255,.5)}
+
+  .tile{position:absolute;left:12px;right:12px;top:66px;height:51px;border-radius:10px;
+    background:rgba(0,0,0,.30);border:.6px solid rgba(0,240,255,.14)}
+  .tile .lbl{left:10px;top:6px;font-size:9px;color:rgba(230,242,246,.72)}
+  .tile .tv{left:66px;top:3px;font-size:13px;font-weight:700;color:var(--gold)}
+  .tile .tp{right:10px;top:7.5px;font-size:8px;font-weight:500;color:rgba(230,242,246,.72)}
+  .tile .tbar{left:10px;right:10px;top:29px;height:3px;border-radius:2px;background:rgba(0,0,0,.6);overflow:hidden}
+  .tile .tbar i{display:block;height:100%;background:var(--cyan);border-radius:2px}
+  .tile .worked{left:10px;top:34px;font-size:8.5px;font-weight:500;color:rgba(230,242,246,.82)}
+  .tile .remain{right:10px;top:34px;font-size:8.5px;font-weight:500;color:var(--muted)}
+
+  .hair{left:14px;right:14px;top:119px;height:1px;background:rgba(0,240,255,.10)}
+  .wd-l{left:14px;font-size:8px;color:rgba(230,242,246,.62)}
+  .wd-v{left:68px;font-size:8px;font-weight:600;color:rgba(230,242,246,.84)}
+  .wd1{top:122px}.wd2{top:133px}
+
+  .side h2{font-size:14px;font-weight:600;margin-bottom:14px;color:var(--paper)}
+  .side h2 b{color:var(--cyan)}
+  .legend{list-style:none;display:flex;flex-direction:column;gap:12px;margin-bottom:18px}
+  .legend li{font-size:12px;color:var(--muted);display:flex;gap:10px;align-items:flex-start;line-height:1.5}
+  .legend .sw{flex:none;width:8px;height:8px;border-radius:2px;margin-top:5px}
+  .legend b{color:var(--paper);font-weight:500}
+  .note{font-size:11px;color:var(--muted);border-left:2px solid var(--magenta);padding-left:12px;line-height:1.7}
+  .note b{color:var(--magenta);font-weight:500}
+
+  table{width:100%;border-collapse:collapse;font-size:12px;margin-top:12px}
+  th,td{text-align:left;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.07)}
+  th{color:var(--muted);font-weight:500;font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+  td:first-child{color:var(--cyan);font-weight:500}
+  td{color:var(--paper)}
+  .chips{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+  .chip{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:5px 10px}
+  .chip b{color:var(--gold);font-weight:500}
+  footer{margin-top:30px;padding-top:18px;border-top:1px solid var(--line);font-size:11px;color:var(--muted);line-height:1.7}
+  footer b{color:var(--paper);font-weight:500}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="kicker">Desktop widget / pay counter</div>
+    <h1>金钱计数器 · <span>本月薪资隐藏</span> DEMO</h1>
+    <div class="sub">四态交互演示 · 卡面右上角<b>眼睛按钮可点击</b>，双向切换本月金额显隐 · 仅本月累计参与隐藏</div>
+  </header>
+
+  <div class="section-label">01 · 切换场景</div>
+  <div class="scenes" id="scenes">
+    <button class="scene on" data-k="workShow"><span class="dot"></span>工作日 · 默认全额</button>
+    <button class="scene" data-k="workHide"><span class="dot"></span>工作日 · 手动隐藏</button>
+    <button class="scene" data-k="offHide"><span class="dot"></span>非工作日 · 默认隐藏</button>
+    <button class="scene" data-k="offShow"><span class="dot"></span>非工作日 · 手动取消</button>
+  </div>
+
+  <div class="section-label">02 · 卡面效果（1:1 坐标，2× 放大）</div>
+  <div class="demo">
+    <div class="stage-wrap">
+      <div class="status" id="status">工作日 · 全额显示</div>
+      <div class="stage">
+        <div class="card" id="card">
+          <span class="reticle r-tl"></span><span class="reticle r-tr"></span>
+          <span class="reticle r-bl"></span><span class="reticle r-br"></span>
+
+          <div class="el date" id="date">2026年11月20日 星期五</div>
+          <div class="el pill work" id="pill">工作中</div>
+          <button class="eye" id="eye" title="点击切换本月金额显隐" aria-label="切换本月金额显隐"></button>
+
+          <div class="amount-wrap">
+            <span class="amount-real">¥ 7,959.00</span>
+            <span class="amount-mask">¥ ••••••••</span>
+          </div>
+          <div class="el year">今年 ¥ 92,000.00</div>
+
+          <div class="el pct">61.02%</div>
+          <div class="bar"><i style="width:61%"></i></div>
+
+          <div class="tile">
+            <span class="el lbl">今日已赚</span>
+            <span class="el tv">¥ 268.00</span>
+            <span class="el tp">今日 83.75%</span>
+            <div class="el tbar"><i style="width:83%"></i></div>
+            <span class="el worked">已工作 06:42:00</span>
+            <span class="el remain">剩余 01:18:00</span>
+          </div>
+
+          <div class="el hair"></div>
+          <span class="el wd-l wd1">本月工作日</span><span class="el wd-v wd1">第 16 / 21 个工作日</span>
+          <span class="el wd-l wd2">今年工作日</span><span class="el wd-v wd2">第 231 / 250 个工作日</span>
+        </div>
+      </div>
+      <div style="font-size:11px;color:var(--muted)">点击卡面眼睛按钮，可随时手动切换</div>
+    </div>
+
+    <div class="side">
+      <h2>本态说明 · <b id="sideState">工作日 / 显示</b></h2>
+      <ul class="legend">
+        <li><span class="sw" style="background:var(--gold)"></span><span><b>本月累计</b> ¥7,959 —— 唯一的隐藏对象，切换时平滑淡出为等宽掩码，卡面零跳动</span></li>
+        <li><span class="sw" style="background:var(--cyan)"></span><span><b>日期 / 相位 / 进度 / 工作日</b> —— 全部保留，与现在完全一致</span></li>
+        <li><span class="sw" style="background:var(--muted)"></span><span><b>今年 ¥92,000 / 今日 ¥268</b> —— 按确认决策，始终可见</span></li>
+        <li><span class="sw" style="background:var(--magenta)"></span><span><b>悬停费率</b> —— 不改，仍可见（本 demo 不展开浮层）</span></li>
+      </ul>
+      <div class="note">
+        自动规则由 <b>isWorkday</b> 决定（已含周末 / 法定假日 / 调休校正）。<br>
+        眼睛按钮<b>全周可点、双向切换</b>，手动态<b>当日有效</b>，次日 00:00 自动复位。
+      </div>
+    </div>
+  </div>
+
+  <div class="section-label">03 · 确认后的规格</div>
+  <table>
+    <thead><tr><th>维度</th><th>定稿</th></tr></thead>
+    <tbody>
+      <tr><td>隐藏对象</td><td>仅本月累计主金额，等宽掩码 ¥ ••••</td></tr>
+      <tr><td>不隐藏</td><td>今年累计 / 今日已赚 / 进度 / 日期 / 相位 / 悬停费率 / 工作日计数</td></tr>
+      <tr><td>按钮</td><td>状态胶囊左侧，眼睛图标：睁 = 显示，闭 = 隐藏</td></tr>
+      <tr><td>按钮行为</td><td>全周可点、双向切换（当前显示→点按隐藏，当前隐藏→点按显示）</td></tr>
+      <tr><td>覆盖时效</td><td>手动态当日有效，次日 00:00 复位到自动规则</td></tr>
+      <tr><td>优先级</td><td>手动覆盖 &gt; 自动规则；计算层 payclock.m 零改动</td></tr>
+    </tbody>
+  </table>
+  <div class="chips">
+    <span class="chip">卡面 <b>272×152</b> 不变</span>
+    <span class="chip">字号 / 坐标 / 进度条 <b>不变</b></span>
+    <span class="chip">四档外观 <b>不变</b></span>
+    <span class="chip">平滑淡入淡出 <b>.42s</b></span>
+  </div>
+
+  <footer>
+    <b>这是交互效果预览，非最终组件。</b> 确认效果后按清单落码：<code>pay_view.m</code>（隐藏状态 + 掩码 + 眼睛按钮 + 命中判定）、<code>pay_view.h</code>（接口 + 校验口）、<code>main.m</code>（当日 override + 跨日复位）、<code>tools/verify.m</code>（四态断言 + 截图验收 errors=0）。
+  </footer>
+</div>
+
+<script>
+(function(){
+  var SCENES={
+    workShow:{work:true, hidden:false, label:"工作日 · 全额显示", side:"工作日 / 显示"},
+    workHide:{work:true, hidden:true,  label:"工作日 · 手动隐藏（当日有效）", side:"工作日 / 手动隐藏"},
+    offHide: {work:false,hidden:true,  label:"非工作日 · 默认隐藏", side:"非工作日 / 默认隐藏"},
+    offShow: {work:false,hidden:false, label:"非工作日 · 手动取消（当日有效）", side:"非工作日 / 手动显示"}
+  };
+  var card=document.getElementById('card'),
+      eye=document.getElementById('eye'),
+      pill=document.getElementById('pill'),
+      date=document.getElementById('date'),
+      status=document.getElementById('status'),
+      sideState=document.getElementById('sideState');
+  var state={work:true,hidden:false};
+
+  var EYE_OPEN='<svg viewBox="0 0 16 16"><path d="M1 8s2.6-4 7-4 7 4 7 4-2.6 4-7 4S1 8 1 8Z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>';
+  var EYE_OFF='<svg viewBox="0 0 16 16"><path d="M1 8s2.6-4 7-4 7 4 7 4-2.6 4-7 4S1 8 1 8Z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 2L14 14" stroke="currentColor" stroke-width="1.6"/></svg>';
+
+  function apply(key){
+    var s=SCENES[key];
+    state.work=s.work; state.hidden=s.hidden;
+    render(key);
+  }
+  function render(key){
+    card.classList.toggle('hidden',state.hidden);
+    eye.innerHTML = state.hidden ? EYE_OFF : EYE_OPEN;
+    eye.classList.toggle('closed',state.hidden);
+    pill.textContent = state.work ? "工作中" : "休息日";
+    pill.className = "el pill " + (state.work ? "work" : "off");
+    date.textContent = state.work ? "2026年11月20日 星期五" : "2026年11月22日 星期日";
+
+    var label,side;
+    if(state.work && !state.hidden){label="工作日 · 全额显示";side="工作日 / 显示";}
+    else if(state.work && state.hidden){label="工作日 · 手动隐藏（当日有效）";side="工作日 / 手动隐藏";}
+    else if(!state.work && state.hidden){label="非工作日 · 默认隐藏";side="非工作日 / 默认隐藏";}
+    else{label="非工作日 · 手动取消（当日有效）";side="非工作日 / 手动显示";}
+    status.textContent=label;
+    status.classList.toggle('hide',state.hidden);
+    sideState.textContent=side;
+
+    var btns=document.querySelectorAll('.scene');
+    for(var i=0;i<btns.length;i++){
+      btns[i].classList.toggle('on',btns[i].getAttribute('data-k')===key);
+    }
+  }
+  document.getElementById('scenes').addEventListener('click',function(e){
+    var b=e.target.closest('.scene'); if(!b) return; apply(b.getAttribute('data-k'));
+  });
+  eye.addEventListener('click',function(){
+    state.hidden=!state.hidden;
+    render(null);
+  });
+  render('workShow');
+})();
+</script>
+</body>
+</html>

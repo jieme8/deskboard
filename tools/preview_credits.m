@@ -140,6 +140,7 @@ int main(int argc, const char *argv[]) {
         RenderOne(out, @"3-needsauth-plate", needsAuth, DeskStylePlate, scale);
         RenderOne(out, @"4-current-feather", current, DeskStyleFeather, scale);
         RenderOne(out, @"5-full-hud", full, DeskStyleHUD, scale);
+        RenderOne(out, @"7-full-macglass", full, DeskStyleMacGlass, scale);
         RenderOne(out, @"6-pending-workbuddy", pending, DeskStylePlate, scale);
     }
     return 0;

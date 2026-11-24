@@ -21,6 +21,7 @@
 @property (nonatomic, assign) double cpu;        // %CPU，0~100×核数；<0 = 这一拍还没基线
 @property (nonatomic, assign) double mem;        // 常驻字节
 @property (nonatomic, assign) double energy;     // 瓦（ri_energy_nj 差分）；<0 = 这一拍还没基线
+@property (nonatomic, assign) double gpu;        // GPU 占用 %（AGXDeviceUserClient 差分）；<0 = 这一拍还没基线
 @property (nonatomic, assign) double wakeups;    // 次/秒（能耗估算的输入，也给校验用）
 @property (nonatomic, assign) NSInteger sockets; // 活跃 socket 数
 @property (nonatomic, assign) double netIn;       // 累计接收字节；<0 这一拍拿不到

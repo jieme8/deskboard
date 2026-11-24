@@ -262,6 +262,7 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     NSImage *_wallpaper;
     NSRect _wallpaperRect;
     NSDate *_wallpaperAt;
+    DeskStyle _wallpaperStyle;
     NSRect _standIn;
     NSPoint _dragStartMouse;
     NSRect _frameAtDragStart;
@@ -288,6 +289,7 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
 
 - (void)setStyle:(DeskStyle)style {
     _style = style;
+    _wallpaperAt = nil;
     [self setNeedsDisplay:YES];
 }
 
@@ -533,14 +535,17 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     NSRect r = NSEqualRects(_standIn, NSZeroRect) ? (self.window ? self.window.frame : NSZeroRect)
                                                   : _standIn;
     if (NSEqualRects(r, NSZeroRect)) return _wallpaper;
-    BOOL moved = !NSEqualRects(r, _wallpaperRect);
+    BOOL moved = !NSEqualRects(r, _wallpaperRect) || _wallpaperStyle != self.style;
     NSTimeInterval age = _wallpaperAt ? [[NSDate date] timeIntervalSinceDate:_wallpaperAt] : 1e9;
     if (_wallpaper && !moved && age < 6.0) return _wallpaper;
-    NSImage *img = [[DeskBackdrop shared] imageForRect:r dark:YES];
+    NSImage *img = (self.style == DeskStyleMacGlass)
+        ? [[DeskBackdrop shared] imageForRect:r blur:4.0 saturation:1.12 brightness:0.0]
+        : [[DeskBackdrop shared] imageForRect:r dark:YES];
     if (!img) return _wallpaper;
     _wallpaper = img;
     _wallpaperRect = r;
     _wallpaperAt = [NSDate date];
+    _wallpaperStyle = self.style;
     return _wallpaper;
 }
 
@@ -616,11 +621,13 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
     DeskCreditsCenterSnapshot *c = self.center;
     if (!c) c = [DeskCreditsCenterSnapshot centerWithMiniMax:[DeskCreditsSnapshot new]];
     NSRect b = self.bounds;
-    BOOL glass = (self.style == DeskStyleHUD);
+    DeskSetDrawStyle(self.style);
+    BOOL glass = (self.style == DeskStyleHUD || self.style == DeskStyleMacGlass);
+    CGFloat plateR = (self.style == DeskStyleMacGlass) ? 16.0 : 14.0;
 
     NSBezierPath *clip = [NSBezierPath bezierPathWithRoundedRect:b
-                                                        xRadius:14.0
-                                                        yRadius:14.0];
+                                                        xRadius:plateR
+                                                        yRadius:plateR];
     [clip addClip];
     switch (self.style) {
         case DeskStylePlate:
@@ -628,6 +635,9 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
             break;
         case DeskStyleFeather:
             DeskDrawPlateFeather(b);
+            break;
+        case DeskStyleMacGlass:
+            DeskDrawPlateMacGlass(b, [self sampledWallpaper], plateR);
             break;
         case DeskStyleHUD:
         case DeskStyleBare:

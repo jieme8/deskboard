@@ -11,6 +11,7 @@ typedef NS_ENUM(NSInteger, DeskHistMetric) {
     DeskHistMemory,      // 常驻字节
     DeskHistEnergy,      // 自算能耗影响（和界面同一套估算）
     DeskHistNetwork,     // 网络收发速率（字节/秒，收+发；v2 起不再是连接数）
+    DeskHistGPU,         // GPU 占用 %（AGXDeviceUserClient 累计时间差分）
     DeskHistMetricCount
 };
 

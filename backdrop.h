@@ -8,5 +8,7 @@
 - (NSString *)wallpaperPath;   // 从系统壁纸配置里解析，nil 表示拿不到
 // rect 用屏幕坐标（左下原点）。位置变化不大时复用缓存，避免拖拽时每帧重算。
 - (NSImage *)imageForRect:(NSRect)rect dark:(BOOL)dark;
+// 显式_grade_版本：MacGlass 用 blur4/sat1.12/bri0；老四档仍走 imageForRect:dark:。
+- (NSImage *)imageForRect:(NSRect)rect blur:(CGFloat)blur saturation:(CGFloat)sat brightness:(CGFloat)bri;
 - (void)invalidate;
 @end

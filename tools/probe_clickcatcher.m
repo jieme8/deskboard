@@ -4,7 +4,7 @@
 // 就是"从前到后"，所以落在组件矩形上、且排在它前面的第一个可点击窗口，就是真正
 // 收到 mouseDown 的那个。probe_occlusion 只看 layer 0~1000，天生看不见同层对手。
 //
-// 用法：probe_clickcatcher [监视器|卡片|弹药库]
+// 用法：probe_clickcatcher [监视器|卡片]
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 

@@ -1,0 +1,645 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='4' width='12' height='8' rx='3' fill='%23FFFFFF' fill-opacity='.8'/%3E%3C/svg%3E">
+<title>DeskBoard · MAC 玻璃 · 烟熏版设计稿</title>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",Arial,sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,Monaco,monospace;
+  --cyan:#70D8FF; --paper:#E2F6FF; --muted:#7EB0CE;
+  --ui:#CFE6F2; --ui-muted:#8FB0C4;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{
+  font-family:var(--font);color:var(--ui);background:#070d17;
+  background:
+    radial-gradient(110% 70% at 12% 0%, rgba(34,72,108,.30), rgba(7,13,23,0) 58%),
+    radial-gradient(90% 60% at 92% 4%, rgba(80,64,132,.20), rgba(7,13,23,0) 60%),
+    linear-gradient(170deg,#0a1421 0%,#060c16 55%,#04080f 100%);
+  background-attachment:fixed;-webkit-font-smoothing:antialiased;
+}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:#040a12}
+::-webkit-scrollbar-thumb{background:rgba(112,216,255,.20);border-radius:5px;border:2px solid #040a12}
+::selection{background:rgba(201,184,255,.28);color:#F2FBFF}
+.page{position:relative;z-index:1;padding-bottom:44px}
+
+/* ================= 顶栏 ================= */
+.topbar{position:sticky;top:0;z-index:90;display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:11px 28px;background:rgba(6,13,23,.78);backdrop-filter:blur(20px) saturate(1.15);-webkit-backdrop-filter:blur(20px) saturate(1.15);border-bottom:.5px solid rgba(112,216,255,.12)}
+.brand{display:flex;align-items:center;gap:9px;font:600 13px/1.2 var(--font);color:#EDF9FF;letter-spacing:.2px;white-space:nowrap}
+.brand .dot{width:7px;height:7px;border-radius:2px;background:#F4FAFF;box-shadow:0 0 10px rgba(255,255,255,.75)}
+.brand small{font:500 10.5px/1 var(--mono);color:#8FA6BC;letter-spacing:.09em}
+.bar-spacer{margin-left:auto}
+.bar-group{display:flex;align-items:center;gap:8px;min-width:0}
+.bar-label{font:600 9px/1 var(--mono);letter-spacing:.14em;color:#71899e;white-space:nowrap}
+.seg{display:flex;align-items:center;gap:3px;padding:3px;border-radius:11px;background:rgba(8,20,34,.72);border:.5px solid rgba(112,216,255,.16);box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
+.seg button{border:0;background:none;color:#9DB7C9;font:600 11px/1 var(--font);padding:7px 11px;border-radius:8px;cursor:pointer;white-space:nowrap;transition:background .16s,color .16s,box-shadow .16s}
+.seg button:hover{color:#EAF8FF;background:rgba(112,216,255,.07)}
+.seg button.on{color:#0B1420;background:linear-gradient(180deg,#FFFFFF,#DCEBFA);box-shadow:0 1px 4px rgba(0,0,0,.35),inset 0 -1px 0 rgba(0,0,0,.08)}
+.still-chip{font:600 9px/1 var(--mono);letter-spacing:.1em;color:#8FA6BC;border:.5px solid rgba(112,216,255,.22);padding:5px 8px;border-radius:20px;background:rgba(112,216,255,.05)}
+.still-chip[hidden]{display:none}
+
+/* ================= 页面 ================= */
+main{max-width:1512px;margin:0 auto;padding:0 28px}
+.hero{padding:30px 0 6px}
+.kicker{font:600 10px/1 var(--mono);letter-spacing:.2em;color:#738ba0;text-transform:uppercase}
+h1{margin:11px 0 9px;font:600 31px/1.15 var(--font);letter-spacing:-.025em;color:#F3FBFF;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+h1 em{font-style:normal;color:#FFFFFF;text-shadow:0 0 26px rgba(255,255,255,.18)}
+h1 .en{font:500 12px/1 var(--mono);letter-spacing:.16em;color:#7F97AC;transform:translateY(-1px)}
+.lede{margin:0;max-width:1000px;font:13.5px/1.75 var(--font);color:#9FBDCE}
+.lede b{color:#EAF8FF;font-weight:600}
+.lede code{font:11px/1 var(--mono);color:#CFE9F7;background:rgba(112,216,255,.08);border:.5px solid rgba(112,216,255,.18);padding:2px 5px;border-radius:4px}
+.hero-meta{display:flex;flex-wrap:wrap;gap:7px;margin-top:14px}
+.chip{font:600 9.5px/1 var(--font);color:#CCEBFA;padding:6px 9px;border-radius:20px;background:rgba(112,216,255,.06);border:.5px solid rgba(112,216,255,.22);white-space:nowrap}
+.chip.strong{color:#FFFFFF;background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.30)}
+.chip.dim{color:#8BA4B8;border-color:rgba(139,164,184,.24);background:rgba(139,164,184,.05)}
+
+/* ================= 实验台 ================= */
+.lab{display:grid;grid-template-columns:minmax(0,1fr) 344px;gap:18px;margin-top:20px;align-items:start}
+@media(max-width:1180px){.lab{grid-template-columns:minmax(0,1fr)}}
+.stage{
+  position:relative;border-radius:20px;overflow:hidden;min-height:566px;
+  border:.5px solid rgba(255,255,255,.18);
+  box-shadow:inset 0 0 80px rgba(1,7,15,.18),0 26px 70px rgba(0,0,0,.48);
+  background:#0a1220;
+}
+.wallpaper{position:absolute;inset:0;z-index:0;background:url(bg.jpg) center/cover no-repeat;filter:saturate(1.02)}
+.wallpaper::after{content:"";position:absolute;inset:0;pointer-events:none;background:
+  linear-gradient(90deg,rgba(3,8,18,.04) 0%,rgba(3,8,18,0) 35%,rgba(3,8,18,.10) 100%),
+  radial-gradient(120% 100% at 50% 120%,rgba(3,8,18,.22),rgba(3,8,18,0) 58%)}
+.stage-chips{position:absolute;left:18px;top:16px;z-index:12;display:flex;gap:7px;flex-wrap:wrap}
+.stage-chip{display:inline-flex;align-items:center;gap:7px;padding:6px 9px;border-radius:20px;background:rgba(4,12,24,.50);border:.5px solid rgba(255,255,255,.20);font:600 8.5px/1 var(--mono);letter-spacing:.13em;color:#DCEAF5;backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px)}
+.stage-chip i{width:5px;height:5px;border-radius:50%;background:#FFFFFF;box-shadow:0 0 8px rgba(255,255,255,.88)}
+.stage-chip.soft{color:#A8C0D2;border-color:rgba(255,255,255,.12);background:rgba(4,12,24,.38);font-weight:500;letter-spacing:.08em}
+.compare{position:relative;z-index:5;display:flex;align-items:center;justify-content:center;gap:clamp(40px,8vw,116px);padding:100px 40px 80px;min-height:566px}
+.compare-item{display:flex;flex-direction:column;gap:13px;width:272px;flex:none;transform:translateY(34px)}
+.compare-item .tag-row{display:flex;align-items:center;gap:7px;font:600 10px/1.2 var(--font);color:rgba(236,247,255,.78);text-shadow:0 1px 5px rgba(0,0,0,.55);white-space:nowrap}
+.tag{font:700 8px/1 var(--mono);letter-spacing:.12em;color:#D6E8F4;background:rgba(4,12,24,.46);border:.5px solid rgba(255,255,255,.22);padding:4px 6px;border-radius:5px;backdrop-filter:blur(7px)}
+.tag.new{color:#0C1520;background:linear-gradient(180deg,#FFFFFF,#E7EDF5);border-color:rgba(255,255,255,.65);box-shadow:0 2px 8px rgba(0,0,0,.28)}
+.cap{margin:0;font:10.5px/1.62 var(--font);color:rgba(228,241,250,.88);min-height:64px;padding:9px 11px;border-radius:10px;background:rgba(4,10,20,.46);border:.5px solid rgba(255,255,255,.10);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);text-shadow:0 1px 3px rgba(0,0,0,.45)}
+.cap b{color:#FFFFFF;font-weight:600}
+.vs{position:absolute;left:50%;top:50%;transform:translate(-50%,-58%);display:flex;flex-direction:column;align-items:center;gap:9px;z-index:4}
+.vs span{font:700 9px/1 var(--mono);letter-spacing:.18em;color:rgba(255,255,255,.52)}
+.vs i{display:block;width:.5px;height:118px;background:linear-gradient(180deg,rgba(255,255,255,0),rgba(255,255,255,.28) 45%,rgba(255,255,255,.28) 55%,rgba(255,255,255,0))}
+.stage-foot{position:absolute;left:18px;right:18px;bottom:14px;z-index:12;display:flex;justify-content:space-between;gap:12px;font:9px/1.4 var(--mono);color:rgba(214,230,242,.62);text-shadow:0 1px 4px rgba(0,0,0,.7)}
+.stage-foot b{color:rgba(240,249,255,.85);font-weight:500}
+
+/* ================= 现有实底卡（近似） ================= */
+.plate-card{position:relative;width:272px;height:142px;border-radius:14px;isolation:isolate;overflow:hidden;color:#E2F6FF;
+  background:linear-gradient(180deg,rgba(4,16,34,.58) 0%,rgba(4,16,34,.48) 16%,rgba(5,22,46,.34) 52%,rgba(5,22,46,.22) 100%);
+  border:.5px solid rgba(112,216,255,.16);
+  box-shadow:inset 0 0 22px rgba(2,10,22,.42),0 16px 40px rgba(0,0,0,.5)}
+.p-blur{position:absolute;inset:-30px;z-index:0;background-image:url(bg.jpg);background-repeat:no-repeat;filter:blur(11px) saturate(1.05)}
+.p-scrim{position:absolute;inset:0;z-index:1;background:linear-gradient(180deg,rgba(4,16,34,.64) 0%,rgba(4,16,34,.52) 16%,rgba(5,22,46,.35) 52%,rgba(5,22,46,.24) 100%)}
+.p-scan{position:absolute;inset:0;z-index:1;background:repeating-linear-gradient(0deg,rgba(0,8,18,.18) 0,rgba(0,8,18,.18) 1px,transparent 1px,transparent 3px)}
+.p-inner{position:absolute;inset:0;z-index:1;box-shadow:inset 0 0 22px rgba(2,10,22,.45);border-radius:inherit}
+.p-reticle{position:absolute;inset:0;z-index:5;pointer-events:none}
+.p-reticle i{position:absolute;width:13px;height:13px;border:0 solid rgba(112,216,255,.48);border-radius:1px}
+.p-reticle i:nth-child(1){left:6px;top:6px;border-left-width:1.2px;border-top-width:1.2px}
+.p-reticle i:nth-child(2){right:6px;top:6px;border-right-width:1.2px;border-top-width:1.2px}
+.p-reticle i:nth-child(3){left:6px;bottom:6px;border-left-width:1.2px;border-bottom-width:1.2px}
+.p-reticle i:nth-child(4){right:6px;bottom:6px;border-right-width:1.2px;border-bottom-width:1.2px}
+.p-tile{position:absolute;left:8px;top:13px;width:256px;height:92px;border-radius:10px;background:rgba(8,26,46,.5);border:.5px solid rgba(112,216,255,.15);overflow:hidden;z-index:2}
+.p-tile::before{content:"";position:absolute;left:0;top:8px;width:2px;height:76px;background:rgba(178,238,255,.75);z-index:1}
+.p-row{position:relative;height:21px;display:flex;align-items:center;gap:6px;padding:0 12px;z-index:2}
+.p-row + .p-row::before{content:"";position:absolute;left:12px;right:12px;top:0;height:1px;background:rgba(112,216,255,.07)}
+.p-led{width:4px;height:4px;flex:none;border-radius:1px;background:#70D8FF;opacity:.65}
+.p-led.warn{background:#FFB020;opacity:.9}.p-led.crit{background:#FF5A5A;opacity:1;box-shadow:0 0 8px rgba(255,90,90,.8)}
+.p-led.unk{background:transparent;border:1px solid #7E9FB2;box-shadow:none;opacity:.5}
+.p-lbl{font:500 10.5px/1.2 var(--font);color:rgba(226,246,255,.82);white-space:nowrap;flex:none}
+.p-pill{font:600 8px/1 var(--font);padding:2.5px 5px;border-radius:3.5px;letter-spacing:.05em;white-space:nowrap;flex:none}
+.p-pill.ok{color:#BDE6F7;background:rgba(112,216,255,.10);border:.5px solid rgba(112,216,255,.30)}
+.p-pill.warn{color:#FFC24B;background:rgba(255,176,32,.11);border:.5px solid rgba(255,176,32,.42)}
+.p-pill.crit{color:#FF8A8A;background:rgba(255,90,90,.13);border:.5px solid rgba(255,90,90,.48)}
+.p-temps{margin-left:auto;display:flex;align-items:center;gap:10px;min-width:0}
+.p-temp{display:flex;align-items:center;gap:3px;white-space:nowrap;--tc:#E2F6FF}
+.p-temp.warn{--tc:#FFC24B}.p-temp.crit{--tc:#FF8A8A}
+.p-temp .tn{font:600 7.5px/1 var(--font);color:rgba(226,246,255,.78)}
+.p-temp .tv{font:600 11.5px/1 var(--mono);color:var(--tc);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.p-temp.cold .tv{font-weight:500;color:rgba(159,192,210,.78)}
+.p-temp.cold .tn{color:rgba(159,192,210,.62)}
+.p-thermo{position:relative;width:7px;height:13px;flex:none}
+.p-thermo .stem{position:absolute;left:2px;top:0;width:3px;height:9px;border-radius:1.5px 1.5px 0 0;background:rgba(226,246,255,.14);overflow:hidden}
+.p-thermo .stem i{position:absolute;left:0;bottom:0;width:100%;background:var(--tc);border-radius:1px}
+.p-thermo .bulb{position:absolute;left:0;bottom:0;width:7px;height:6px;border-radius:50%;background:var(--tc)}
+.p-disk{margin-left:auto;display:flex;align-items:baseline;gap:2px;white-space:nowrap;min-width:0}
+.p-meta{font:400 7.5px/1 var(--mono);color:rgba(226,246,255,.72);margin-right:4px}
+.p-free{font:600 13.5px/1 var(--mono);color:#E2F6FF;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.p-free.warn{color:#FFC24B}.p-free.crit{color:#FF8A8A}
+.p-g{font:500 10px/1 var(--mono);color:#E2F6FF}
+.p-g.warn{color:#FFC24B}.p-g.crit{color:#FF8A8A}
+.p-unit{font:400 8.5px/1 var(--mono);color:rgba(226,246,255,.72)}
+.p-bar{position:absolute;left:12px;right:12px;bottom:0;height:3.5px;border-radius:1.75px}
+.p-bar .track{position:absolute;inset:0;border-radius:inherit;overflow:hidden;background:rgba(112,216,255,.12)}
+.p-bar .z2{position:absolute;left:80%;top:0;bottom:0;width:10%;background:rgba(255,176,32,.12)}
+.p-bar .z3{position:absolute;left:90%;right:0;top:0;bottom:0;background:rgba(255,90,90,.13)}
+.p-bar .fill{position:absolute;left:0;top:0;bottom:0;border-radius:inherit;background:rgba(112,216,255,.9)}
+.p-bar .fill.warn{background:rgba(255,176,32,.9)}.p-bar .fill.crit{background:rgba(255,90,90,.9)}
+.p-val{margin-left:auto;font:500 11.5px/1 var(--mono);color:#E2F6FF;white-space:nowrap;font-variant-numeric:tabular-nums}
+.p-foot{position:absolute;left:14px;right:14px;top:110px;height:24px;z-index:2}
+.p-foot .line{position:absolute;left:0;right:0;top:0;height:1px;background:rgba(112,216,255,.14)}
+.p-foot .line::before{content:"";position:absolute;left:0;top:0;width:24px;height:1px;background:rgba(112,216,255,.55)}
+.p-foot .row{position:absolute;left:0;right:0;top:6px;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.p-batt{font:400 9px/1 var(--mono);color:rgba(226,246,255,.75)}
+.p-batt b{font:500 9.5px/1 var(--mono);color:#E2F6FF;font-weight:500}
+.p-clock{margin-left:auto;display:flex;gap:2px;align-items:flex-end;height:7px}
+.p-clock i{display:block;width:3px;height:7px;background:rgba(126,159,178,.20)}
+.p-clock i.on{background:rgba(112,216,255,.85)}
+
+/* ================= MAC 玻璃 · 烟熏版 ================= */
+.mac-card{
+  --veil:.20;--blur:4px;--radius:16px;
+  position:relative;width:272px;height:142px;border-radius:var(--radius);isolation:isolate;overflow:hidden;
+  color:var(--t1);
+  background:rgba(4,10,20,var(--veil));
+  border:.5px solid rgba(255,255,255,.14);
+  box-shadow:
+    0 18px 38px rgba(0,0,0,.34),
+    0 3px 10px rgba(0,0,0,.20),
+    0 0 0 .5px rgba(0,0,0,.16),
+    inset 0 1px 0 rgba(255,255,255,.09);
+  -webkit-font-smoothing:antialiased;
+}
+.mac-card .glass-blur{position:absolute;inset:-46px;z-index:0;background-image:url(bg.jpg);background-repeat:no-repeat;background-size:cover;filter:blur(var(--blur)) saturate(1.12);transform:translateZ(0)}
+.mac-card::before{content:"";position:absolute;inset:0;z-index:1;border-radius:inherit;background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,0) 16%,rgba(0,0,0,.035) 100%);pointer-events:none}
+.mac-card .foot-scrim{position:absolute;left:0;right:0;bottom:0;height:40px;z-index:2;background:linear-gradient(180deg,rgba(4,10,20,0),rgba(4,10,20,.22));pointer-events:none;border-radius:0 0 var(--radius) var(--radius)}
+.mac-card .glass-spot{position:absolute;inset:0;z-index:2;background:radial-gradient(190px 130px at var(--mx,50%) var(--my,26%), rgba(255,255,255,.09), rgba(255,255,255,0) 70%);opacity:0;transition:opacity .25s}
+.mac-card:hover .glass-spot{opacity:1}
+.mac-content{position:relative;z-index:3;height:100%;
+  text-shadow:0 1px 2px rgba(0,8,18,.42)}
+.mac-card{--t1:rgba(243,247,253,.94);--t2:rgba(228,238,250,.66);--t3:rgba(210,224,242,.44);
+  --hair:rgba(255,255,255,.10);
+  --ok:#A9E3B8;--ok-bg:rgba(126,220,158,.12);--ok-line:rgba(169,227,184,.26);
+  --warn:#F2CB86;--warn-bg:rgba(242,196,110,.12);--warn-line:rgba(242,203,134,.28);
+  --crit:#F7A39B;--crit-bg:rgba(245,140,130,.13);--crit-line:rgba(247,163,155,.30);
+  --blue:#9FD8F5;--track:rgba(255,255,255,.14)}
+.mac-row{position:relative;height:21px;display:flex;align-items:center;gap:5px;padding:0 15px}
+.mac-row:first-child{margin-top:12px}
+.mac-row + .mac-row::after{content:"";position:absolute;left:15px;right:15px;top:0;height:.5px;background:var(--hair)}
+.mac-led{width:5px;height:5px;border-radius:50%;flex:none;background:var(--ok);opacity:.85}
+.mac-led.warn{background:var(--warn);opacity:.95}
+.mac-led.crit{background:var(--crit);opacity:1}
+.mac-led.unk{background:transparent;border:1px solid var(--t3);opacity:.7}
+.mac-lbl{font:500 10.5px/1.2 var(--font);color:var(--t1);opacity:.88;white-space:nowrap;flex:none;letter-spacing:.01em}
+.mac-pill{font:600 8px/1 var(--font);padding:3px 6px;border-radius:20px;letter-spacing:.04em;white-space:nowrap;flex:none;border:.5px solid transparent}
+.mac-pill.ok{color:var(--ok);background:var(--ok-bg);border-color:var(--ok-line)}
+.mac-pill.warn{color:var(--warn);background:var(--warn-bg);border-color:var(--warn-line)}
+.mac-pill.crit{color:var(--crit);background:var(--crit-bg);border-color:var(--crit-line)}
+.mac-pill.off{color:var(--crit);background:transparent;border:.5px dashed var(--crit-line)}
+.mac-temps{margin-left:auto;display:flex;align-items:center;gap:10px;min-width:0}
+.mac-temp{display:flex;align-items:center;gap:3px;white-space:nowrap;--tc:var(--t1)}
+.mac-temp.warn{--tc:var(--warn)}.mac-temp.crit{--tc:var(--crit)}
+.mac-temp .tn{font:600 7.5px/1 var(--font);color:var(--t2);letter-spacing:.02em}
+.mac-temp .tv{font:600 11.5px/1 var(--mono);color:var(--tc);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.mac-temp.cold .tv{font-weight:500;color:var(--t2);opacity:.9}
+.mac-temp.cold .tn{color:var(--t3)}
+.mac-thermo{position:relative;width:7px;height:13px;flex:none}
+.mac-thermo .stem{position:absolute;left:2px;top:0;width:3px;height:9px;border-radius:1.5px 1.5px 0 0;background:var(--track);overflow:hidden}
+.mac-thermo .stem i{position:absolute;left:0;bottom:0;width:100%;background:var(--tc);border-radius:1px}
+.mac-thermo .bulb{position:absolute;left:0;bottom:0;width:7px;height:6px;border-radius:50%;background:var(--tc)}
+.mac-disk{margin-left:auto;display:flex;align-items:baseline;gap:2px;white-space:nowrap;min-width:0}
+.mac-meta{font:400 7.5px/1 var(--mono);color:var(--t2);margin-right:4px}
+.mac-free{font:600 13.5px/1 var(--mono);color:var(--t1);font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.mac-free.warn{color:var(--warn)}.mac-free.crit{color:var(--crit)}
+.mac-g{font:500 10px/1 var(--mono);color:var(--t1)}
+.mac-g.warn{color:var(--warn)}.mac-g.crit{color:var(--crit)}
+.mac-unit{font:400 8.5px/1 var(--mono);color:var(--t2)}
+.mac-bar{position:absolute;left:15px;right:15px;bottom:0;height:3.5px;border-radius:2px}
+.mac-bar .track{position:absolute;inset:0;border-radius:inherit;overflow:hidden;background:var(--track)}
+.mac-bar .z2{position:absolute;left:80%;top:0;bottom:0;width:10%;background:var(--warn-bg)}
+.mac-bar .z3{position:absolute;left:90%;right:0;top:0;bottom:0;background:var(--crit-bg)}
+.mac-bar .fill{position:absolute;left:0;top:0;bottom:0;border-radius:inherit;background:var(--blue);opacity:.85}
+.mac-bar .fill.warn{background:var(--warn);opacity:.9}.mac-bar .fill.crit{background:var(--crit);opacity:.95}
+.mac-bar .tk{position:absolute;top:-1px;bottom:-1px;width:1.5px;transform:translateX(-50%);border-radius:1px}
+.mac-bar .tk.h{background:var(--warn);opacity:.7}.mac-bar .tk.c{background:var(--crit);opacity:.75}
+.mac-val{margin-left:auto;font:500 11.5px/1 var(--mono);color:var(--t1);white-space:nowrap;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}
+.mac-val.off{color:var(--crit)}
+.mac-foot{position:absolute;left:15px;right:15px;top:110px;height:24px}
+.mac-foot .line{position:absolute;left:0;right:0;top:0;height:.5px;background:rgba(255,255,255,.13)}
+.mac-foot .row{position:absolute;left:0;right:0;top:6px;display:flex;align-items:center;gap:6px;white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,.68),0 0 4px rgba(0,0,0,.34)}
+.mac-batt{font:400 9px/1 var(--mono);color:var(--t2)}
+.mac-batt b{font:500 9.5px/1 var(--mono);color:var(--t1)}
+.mac-clock{margin-left:auto;display:flex;gap:2px;align-items:flex-end;height:7px}
+.mac-clock i{display:block;width:3px;height:7px;border-radius:.5px;background:rgba(255,255,255,.16)}
+.mac-clock i.on{background:var(--blue);opacity:.85}
+
+/* ================= 侧栏 ================= */
+.side{display:flex;flex-direction:column;gap:12px}
+.side-card{border-radius:16px;background:linear-gradient(180deg,rgba(12,24,40,.72),rgba(8,16,28,.58));border:.5px solid rgba(112,216,255,.14);box-shadow:0 14px 36px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.04);padding:15px}
+.side-card h3{margin:0 0 11px;font:600 10px/1 var(--mono);letter-spacing:.16em;color:#8CA6BA;text-transform:uppercase}
+.ref-box{display:block;width:100%;height:auto;border-radius:10px;border:.5px solid rgba(255,255,255,.14);box-shadow:0 8px 20px rgba(0,0,0,.30)}
+.ref-note{margin:8px 0 0;font:10px/1.6 var(--font);color:#8FA9BD}
+.ref-note b{color:#D9EFFB;font-weight:600}
+.slider-block{padding:2px 0 9px;border-bottom:.5px solid rgba(112,216,255,.08);margin-bottom:8px}
+.slider-row{display:flex;align-items:center;gap:10px;margin-top:9px}
+.slider-row label{flex:none;width:44px;font:500 10.5px/1 var(--font);color:#A8C1D2}
+.slider-row input[type=range]{flex:1;min-width:0;-webkit-appearance:none;appearance:none;height:3px;border-radius:2px;background:linear-gradient(90deg,rgba(255,255,255,.22),rgba(139,227,255,.50));outline:none}
+.slider-row input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:#F4FAFF;border:.5px solid rgba(0,0,0,.25);box-shadow:0 2px 6px rgba(0,0,0,.4);cursor:pointer}
+.slider-row output{flex:none;width:42px;text-align:right;font:600 9.5px/1 var(--mono);color:#CFE9F7}
+.tokens{display:flex;flex-direction:column;gap:0}
+.tok{display:flex;align-items:baseline;gap:10px;padding:7px 0;border-bottom:.5px solid rgba(112,216,255,.08)}
+.tok:last-child{border-bottom:0}
+.tok dt{flex:none;width:54px;font:500 10px/1.4 var(--font);color:#7F99AD}
+.tok dd{margin:0;font:500 10px/1.5 var(--mono);color:#D8ECF9;word-break:break-all}
+.note-card{padding:13px 15px;border-radius:13px;background:rgba(112,216,255,.045);border:.5px dashed rgba(112,216,255,.22);font:10.5px/1.65 var(--font);color:#93AFC2}
+.note-card b{color:#D9EFFB;font-weight:600}
+
+/* ================= 细节区 ================= */
+.section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:34px 0 14px;flex-wrap:wrap}
+.section-head h2{margin:0;font:600 19px/1.2 var(--font);color:#EFFAFF;letter-spacing:-.015em}
+.section-head p{margin:0;font:10px/1.5 var(--mono);color:#7C95A9}
+.detail-grid{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,.82fr);gap:18px}
+@media(max-width:1040px){.detail-grid{grid-template-columns:1fr}}
+.zoom-host{position:relative;border-radius:18px;overflow:hidden;min-height:414px;background:#0a1220;border:.5px solid rgba(255,255,255,.14);box-shadow:inset 0 0 60px rgba(1,7,15,.20),0 18px 50px rgba(0,0,0,.38)}
+.zoom-host .wallpaper{background-position:62% 28%}
+.zoom-host .stage-chip{left:16px;top:14px}
+.zoom-mount{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:5}
+.zoom-scale{transform:scale(1.72);transform-origin:center center;filter:drop-shadow(0 26px 34px rgba(0,0,0,.28))}
+.zoom-host .hint{position:absolute;right:16px;bottom:13px;z-index:12;font:9px/1.4 var(--mono);color:rgba(216,232,244,.62);text-shadow:0 1px 4px rgba(0,0,0,.7)}
+.detail-notes{display:flex;flex-direction:column;gap:9px}
+.dnote{display:flex;gap:12px;padding:13px 14px;border-radius:12px;background:linear-gradient(180deg,rgba(11,22,37,.66),rgba(8,15,26,.5));border:.5px solid rgba(112,216,255,.12)}
+.dnote .num{flex:none;width:20px;height:20px;border-radius:6px;display:grid;place-items:center;font:700 9px/1 var(--mono);color:#0B1622;background:linear-gradient(180deg,#FFFFFF,#CFE5F5);box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.dnote b{display:block;font:600 11.5px/1.35 var(--font);color:#E8F7FF;margin-bottom:2px}
+.dnote p{margin:0;font:10.5px/1.62 var(--font);color:#8FAABC}
+.dnote p code{font:9.5px/1 var(--mono);color:#CFE9F7}
+
+/* ================= 落地说明 ================= */
+.impl-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media(max-width:1040px){.impl-grid{grid-template-columns:1fr}}
+.impl{padding:16px;border-radius:14px;background:linear-gradient(180deg,rgba(12,24,40,.68),rgba(8,15,26,.48));border:.5px solid rgba(112,216,255,.13)}
+.impl h3{margin:0 0 7px;font:600 12px/1.3 var(--font);color:#E6F6FF;display:flex;align-items:center;gap:7px}
+.impl h3 i{width:6px;height:6px;border-radius:2px;background:#BFE4F8}
+.impl p{margin:0;font:10.5px/1.7 var(--font);color:#8FAABC}
+.impl p b{color:#D8ECF9;font-weight:600}
+.impl code{font:9.5px/1 var(--mono);color:#CFE9F7;background:rgba(112,216,255,.07);border:.5px solid rgba(112,216,255,.14);padding:1.5px 4px;border-radius:3px}
+.decision{margin-top:14px;padding:14px 16px;border-radius:13px;display:flex;gap:12px;align-items:flex-start;background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.02));border:.5px solid rgba(255,255,255,.16)}
+.decision .mark{flex:none;font:700 9px/1 var(--mono);letter-spacing:.12em;color:#0B1622;background:#FFFFFF;padding:5px 7px;border-radius:5px;margin-top:1px}
+.decision p{margin:0;font:11px/1.7 var(--font);color:#A9C2D3}
+.decision p b{color:#F2FBFF}
+.foot{margin-top:26px;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;font:9px/1.5 var(--mono);color:#5F7789}
+
+body.still *,body.still *::before,body.still *::after{transition:none!important;animation:none!important}
+body.still .glass-spot{display:none}
+@media(max-width:1180px){
+  .compare{flex-direction:column;gap:26px;padding:88px 30px 84px}
+  .vs{display:none}
+  .compare-item .cap{min-height:0}
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="topbar">
+    <div class="brand"><span class="dot"></span>DeskBoard <small>DESIGN · SKIN 05 · V3</small></div>
+    <div class="bar-spacer"></div>
+    <div class="bar-group">
+      <span class="bar-label">状态</span>
+      <div class="seg" id="stateSeg">
+        <button data-state="normal" class="on">正常</button>
+        <button data-state="warm">偏高</button>
+        <button data-state="hot">过高</button>
+        <button data-state="offline">离线</button>
+      </div>
+    </div>
+    <span class="still-chip" id="stillChip" hidden>STILL · 冻结</span>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="kicker">Global appearance · Skin 05 · Smoked glass v3</div>
+      <h1>MAC 玻璃 <em>· 烟熏版</em><span class="en">SMOKED GLASS</span></h1>
+      <p class="lede">
+        照你圈出来的那个方框做：<b>一层暗薄纱 + 壁纸采样模糊 + 大圆角</b>，没有厚玻璃壳、没有亮白边。
+        壁纸该亮的地方就亮，该暗的地方就暗，玻璃只负责压低一点、糊一点，让字落得住。
+        这套就按图的配方来，参数都在右侧可拖。
+      </p>
+      <div class="hero-meta">
+        <span class="chip strong">第 5 档 · 四块组件统一</span>
+        <span class="chip">参考 · 你圈的方框</span>
+        <span class="chip">暗纱 20% · 模糊 4px</span>
+        <span class="chip">大圆角 16px</span>
+        <span class="chip dim">现有四档零改动</span>
+      </div>
+    </section>
+
+    <section class="lab">
+      <div class="stage glass-scope" id="stage">
+        <div class="wallpaper"></div>
+        <div class="stage-chips">
+          <span class="stage-chip"><i></i>REAL WALLPAPER</span>
+          <span class="stage-chip soft">1× · 272 × 142 pt</span>
+        </div>
+        <div class="compare">
+          <div class="compare-item">
+            <div class="tag-row"><span class="tag">现在</span>实底玻璃 · Plate</div>
+            <div id="plateMount"></div>
+            <p class="cap">壁纸采样 + 竖向压暗 + 扫描线；四角准星和青色语言更偏 HUD，<b>玻璃感被压暗盖住</b>。</p>
+          </div>
+          <div class="vs"><span>COMPARE</span><i></i><span>ON DESKTOP</span></div>
+          <div class="compare-item">
+            <div class="tag-row"><span class="tag new">新皮</span>MAC 玻璃 · 烟熏版</div>
+            <div id="macMount"></div>
+            <p class="cap">单一暗薄纱 + 大圆角；<b>壁纸的亮部直接透出来</b>，没有厚壳和亮边，就是你说的那个方框。</p>
+          </div>
+        </div>
+        <div class="stage-foot">
+          <span>壁纸 · <b>当前桌面 StaticWallpaper</b> · 未经调色</span>
+          <span>指针移过玻璃可见一层很轻的高光</span>
+        </div>
+      </div>
+
+      <aside class="side">
+        <div class="side-card">
+          <h3>参考 · 你圈的方框</h3>
+          <img class="ref-box" src="ref-box.png" alt="参考方框">
+          <p class="ref-note"><b>只照这个方框：</b>暗薄纱、大圆角、壁纸亮部透出，字是浅灰白。不要厚玻璃壳和亮白边。</p>
+        </div>
+
+        <div class="side-card">
+          <h3>可调常数</h3>
+          <div class="slider-block">
+            <div class="slider-row"><label for="veil">压暗</label><input type="range" id="veil" min="20" max="70" value="20"><output id="veilOut">20%</output></div>
+            <div class="slider-row"><label for="blur">模糊</label><input type="range" id="blur" min="4" max="24" value="4"><output id="blurOut">4px</output></div>
+            <div class="slider-row"><label for="radius">圆角</label><input type="range" id="radius" min="16" max="32" value="16"><output id="radiusOut">16px</output></div>
+          </div>
+          <dl class="tokens" id="tokenList"></dl>
+        </div>
+
+        <div class="note-card">
+          外观菜单只保留全局一处：<b>「外观（四块组件统一）」→ 第 5 项「MAC 玻璃」</b>。
+          存档走 <b>GlobalStyle = 4</b>，老四档渲染路径不动。
+        </div>
+      </aside>
+    </section>
+
+    <div class="section-head">
+      <h2>细节 · 就是一层纱</h2>
+      <p>1.72× 局部放大 · 烟熏版</p>
+    </div>
+    <section class="detail-grid">
+      <div class="zoom-host glass-scope" id="zoomHost">
+        <div class="wallpaper"></div>
+        <span class="stage-chip"><i></i>DETAIL · 1.72×</span>
+        <div class="zoom-mount"><div class="zoom-scale" id="zoomMount"></div></div>
+        <div class="hint">同一壁纸区域 · 只放大卡片</div>
+      </div>
+      <div class="detail-notes">
+        <div class="dnote"><span class="num">01</span><div><b>一层暗纱，不做结构</b><p>卡片底就是 <code>rgba(4,10,20,.20)</code> 压在一张模糊壁纸上；没有内板、没有外壳、没有 bloom。</p></div></div>
+        <div class="dnote"><span class="num">02</span><div><b>壁纸该亮就亮</b><p>模糊只到 <code>4px</code>，不额外加饱和；下方花丛亮，卡片下半就亮，这才是方框里那种“透”。</p></div></div>
+        <div class="dnote"><span class="num">03</span><div><b>16px 大圆角 + 0.5px 发丝边</b><p>半径 16px、描边只有白 14%，不加亮边；外圈再压一道极细的暗线定出轮廓，阴影收得很轻，不让它变成一块亮玻璃。</p></div></div>
+        <div class="dnote"><span class="num">04</span><div><b>字是浅灰白</b><p>标签 94%、值 94%、次要 66%；状态色也压柔：青绿、琥珀、珊瑚、冰蓝，不再抢壁纸。</p></div></div>
+        <div class="dnote"><span class="num">05</span><div><b>变形兜底</b><p>四角拖成四边形时走同一张采样模糊底，纱和圆角跟着卡走，仍然可任意变形。</p></div></div>
+      </div>
+    </section>
+
+    <div class="section-head">
+      <h2>落地方式（草案）</h2>
+      <p>获批后按这个路径实现</p>
+    </div>
+    <section class="impl-grid">
+      <div class="impl">
+        <h3><i></i>AppKit 材质</h3>
+        <p>卡片底垫 <code>NSVisualEffectView</code> 或采样模糊底图，上面盖一层 <code>rgba(4,10,20,.20)</code> 纱；0.5px 发丝边、阴影、文字用 <code>drawRect</code> 画。窗口保持透明。</p>
+      </div>
+      <div class="impl">
+        <h3><i></i>离屏预览与变形</h3>
+        <p><code>preview</code> 和四角变形走采样壁纸路径：<code>DeskBackdrop</code> 取卡后区域 + <code>CIGaussianBlur 12px</code>，再叠同一层纱，保证离屏 PNG 同观感。</p>
+      </div>
+      <div class="impl">
+        <h3><i></i>菜单与存档</h3>
+        <p>全局外观枚举新增 <code>DeskStyleMacGlass = 4</code>；菜单第 5 项；<code>GlobalStyle</code> 读取上限从 HUD 放到 4。四块组件各补一个 MacGlass 分支，老四档不动。</p>
+      </div>
+    </section>
+
+    <div class="decision">
+      <span class="mark">待定</span>
+      <p><b>请拍板：</b>① 这个“一层纱”的方向对不对；② 压暗 20% / 模糊 4px / 圆角 16px 是否合适（都在右侧可拖）；③ 状态胶囊留不留。确认后我再动代码。</p>
+    </div>
+
+    <div class="foot">
+      <span>DeskBoard · design/mac-glass/index.html · V3</span>
+      <span>数据为示意 · 壁纸为当前桌面实图 · ?still=1 冻结指针高光</span>
+    </div>
+  </main>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const params = new URLSearchParams(location.search);
+const STILL = params.has('still');
+const state = { status: 'normal', veil: 20, blur: 4, radius: 16 };
+if (STILL) document.body.classList.add('still');
+if (params.get('veil') !== null) state.veil = Math.max(20, Math.min(70, +params.get('veil') || 20));
+if (params.get('blur') !== null) state.blur = Math.max(4, Math.min(24, +params.get('blur') || 4));
+if (params.get('radius') !== null) state.radius = Math.max(16, Math.min(32, +params.get('radius') || 16));
+
+const DATA = {
+  normal:  { temp: 47.5, ssd: 44, diskPct: 44, total: 494, free: 277, tempLevel: 'ok',   diskLevel: 'ok',   batt: '100%', battTag: '交流电', battLevel: 'ok', clock: 7,  net: '在线', netLevel: 'ok',   ip: '192.168.31.23', ipLevel: 'ok' },
+  warm:    { temp: 76.0, ssd: 72, diskPct: 85, total: 494, free: 74,  tempLevel: 'warn', diskLevel: 'warn', batt: '42%',  battTag: '电池供电', battLevel: 'ok', clock: 6,  net: '在线', netLevel: 'ok',   ip: '192.168.31.23', ipLevel: 'ok' },
+  hot:     { temp: 88.0, ssd: 86, diskPct: 94, total: 494, free: 29,  tempLevel: 'crit', diskLevel: 'crit', batt: '8%',   battTag: '电池供电', battLevel: 'crit', clock: 4, net: '在线', netLevel: 'ok',   ip: '192.168.31.23', ipLevel: 'ok' },
+  offline: { temp: 47.5, ssd: 44, diskPct: 44, total: 494, free: 277, tempLevel: 'ok',   diskLevel: 'ok',   batt: '100%', battTag: '交流电', battLevel: 'ok', clock: 7,  net: '离线', netLevel: 'crit', ip: '—',             ipLevel: 'crit' },
+};
+if (params.get('state') && DATA[params.get('state')]) state.status = params.get('state');
+
+const TEMP_TXT = { ok: '正常', warn: '偏高', crit: '过高' };
+const DISK_TXT = { ok: '正常', warn: '偏高', crit: '将满' };
+const BATT_TXT = { ok: '正常', warn: '偏低', crit: '低' };
+
+function clockHTML(n, cls) {
+  let s = '';
+  for (let i = 0; i < 10; i++) s += `<i class="${i < n ? 'on' : ''}"></i>`;
+  return `<span class="${cls}">${s}</span>`;
+}
+
+function plateTemp(name, val, hot, level) {
+  const fill = Math.max(6, Math.min(100, val));
+  const cls = !hot ? 'cold' : (level === 'crit' ? 'crit' : level === 'warn' ? 'warn' : '');
+  return `<span class="p-temp ${cls}"><span class="tn">${name}</span><span class="p-thermo"><span class="stem"><i style="height:${fill}%"></i></span><span class="bulb"></span></span><span class="tv">${val.toFixed(1)}°</span></span>`;
+}
+
+function plateCardHTML() {
+  const d = DATA[state.status];
+  const hotCpu = d.temp >= d.ssd;
+  const netOff = d.net === '离线';
+  return `<div class="plate-card">
+    <div class="p-blur"></div>
+    <div class="p-scrim"></div>
+    <div class="p-scan"></div>
+    <div class="p-inner"></div>
+    <div class="p-reticle"><i></i><i></i><i></i><i></i></div>
+    <div class="p-tile">
+      <div class="p-row">
+        <i class="p-led ${d.tempLevel}"></i><span class="p-lbl">温度</span>
+        <span class="p-pill ${d.tempLevel}">${TEMP_TXT[d.tempLevel]}</span>
+        <span class="p-temps">${plateTemp('CPU', d.temp, hotCpu, d.tempLevel)}${plateTemp('SSD', d.ssd, !hotCpu, d.tempLevel)}</span>
+      </div>
+      <div class="p-row">
+        <i class="p-led ${d.diskLevel}"></i><span class="p-lbl">磁盘 SSD</span>
+        <span class="p-pill ${d.diskLevel}">${DISK_TXT[d.diskLevel]}</span>
+        <span class="p-disk"><span class="p-meta">${d.diskPct}% 已用 · ${d.total}G</span><span class="p-meta">剩</span><span class="p-free ${d.diskLevel}">${d.free}</span><span class="p-g ${d.diskLevel}">G</span><span class="p-unit">可用</span></span>
+        <span class="p-bar"><span class="track"><i class="z2"></i><i class="z3"></i><i class="fill ${d.diskLevel}" style="width:${d.diskPct}%"></i></span></span>
+      </div>
+      <div class="p-row"><i class="p-led ${netOff ? 'crit' : ''}"></i><span class="p-lbl">网络</span><span class="p-pill ${netOff ? 'crit' : 'ok'}">${d.net}</span><span class="p-val">${netOff ? '未连接' : '有线 · en8'}</span></div>
+      <div class="p-row"><i class="p-led ${netOff ? 'crit' : ''}"></i><span class="p-lbl">IPv4</span><span class="p-pill ${netOff ? 'crit' : 'ok'}">${d.net}</span><span class="p-val">${d.ip}</span></div>
+    </div>
+    <div class="p-foot"><span class="line"></span><div class="row"><span class="p-batt">电池 <b>${d.batt}</b> · ${d.battTag}</span><span class="p-pill ${d.battLevel}">${BATT_TXT[d.battLevel]}</span>${clockHTML(d.clock, 'p-clock')}</div></div>
+  </div>`;
+}
+
+function macTemp(name, val, hot, level) {
+  const fill = Math.max(6, Math.min(100, val));
+  const cls = !hot ? 'cold' : (level === 'crit' ? 'crit' : level === 'warn' ? 'warn' : '');
+  return `<span class="mac-temp ${cls}"><span class="tn">${name}</span><span class="mac-thermo"><span class="stem"><i style="height:${fill}%"></i></span><span class="bulb"></span></span><span class="tv">${val.toFixed(1)}°</span></span>`;
+}
+
+function macCardHTML() {
+  const d = DATA[state.status];
+  const hotCpu = d.temp >= d.ssd;
+  const netOff = d.net === '离线';
+  const ipOff = d.ip === '—';
+  return `<div class="mac-card" style="--veil:${(state.veil/100).toFixed(3)};--blur:${state.blur}px;--radius:${state.radius}px">
+    <div class="glass-blur"></div>
+    <div class="glass-spot"></div>
+    <div class="foot-scrim"></div>
+    <div class="mac-content">
+      <div class="mac-row">
+        <i class="mac-led ${d.tempLevel}"></i><span class="mac-lbl">温度</span>
+        <span class="mac-pill ${d.tempLevel}">${TEMP_TXT[d.tempLevel]}</span>
+        <span class="mac-temps">${macTemp('CPU', d.temp, hotCpu, d.tempLevel)}${macTemp('SSD', d.ssd, !hotCpu, d.tempLevel)}</span>
+      </div>
+      <div class="mac-row">
+        <i class="mac-led ${d.diskLevel}"></i><span class="mac-lbl">磁盘 SSD</span>
+        <span class="mac-pill ${d.diskLevel}">${DISK_TXT[d.diskLevel]}</span>
+        <span class="mac-disk"><span class="mac-meta">${d.diskPct}% 已用 · ${d.total}G</span><span class="mac-meta">剩</span><span class="mac-free ${d.diskLevel}">${d.free}</span><span class="mac-g ${d.diskLevel}">G</span><span class="mac-unit">可用</span></span>
+        <span class="mac-bar"><span class="track"><i class="z2"></i><i class="z3"></i><i class="fill ${d.diskLevel}" style="width:${d.diskPct}%"></i></span><i class="tk h" style="left:80%"></i><i class="tk c" style="left:90%"></i></span>
+      </div>
+      <div class="mac-row">
+        <i class="mac-led ${netOff ? 'crit' : 'ok'}"></i><span class="mac-lbl">网络</span>
+        <span class="mac-pill ${netOff ? 'off' : 'ok'}">${d.net}</span>
+        <span class="mac-val ${netOff ? 'off' : ''}">${netOff ? '未连接' : '有线 · en8'}</span>
+      </div>
+      <div class="mac-row">
+        <i class="mac-led ${ipOff ? 'crit' : 'ok'}"></i><span class="mac-lbl">IPv4</span>
+        <span class="mac-pill ${ipOff ? 'off' : 'ok'}">${d.net}</span>
+        <span class="mac-val ${ipOff ? 'off' : ''}">${d.ip}</span>
+      </div>
+      <div class="mac-foot">
+        <span class="line"></span>
+        <div class="row">
+          <span class="mac-batt">电池 <b>${d.batt}</b> · ${d.battTag}</span>
+          <span class="mac-pill ${d.battLevel}">${BATT_TXT[d.battLevel]}</span>
+          ${clockHTML(d.clock, 'mac-clock')}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderTokens() {
+  const tokens = [
+    ['薄纱', `rgba(4,10,20, ${state.veil}%)`],
+    ['模糊', `blur(${state.blur}px) · saturate(1.12)`],
+    ['圆角', `${state.radius}px`],
+    ['描边', '.5px rgba(255,255,255,.14)'],
+    ['文字', '浅灰白 94% · 66% · 44% + 1px 影'],
+    ['状态色', '青绿 #A9E3B8 · 琥珀 #F2CB86 · 珊瑚 #F7A39B · 冰蓝 #9FD8F5'],
+    ['阴影', '0 18 38 rgba(0,0,0,.34) + 0 3 10 .20'],
+  ];
+  $('#tokenList').innerHTML = tokens.map(([k, v]) => `<div class="tok"><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  $('#veilOut').textContent = state.veil + '%';
+  $('#blurOut').textContent = state.blur + 'px';
+  $('#radiusOut').textContent = state.radius + 'px';
+}
+
+function alignGlass() {
+  const IMG_W = 3840, IMG_H = 2160;
+  $$('.glass-scope').forEach(scope => {
+    const sr = scope.getBoundingClientRect();
+    if (!sr.width || !sr.height) return;
+    const scale = Math.max(sr.width / IMG_W, sr.height / IMG_H);
+    const bgW = IMG_W * scale, bgH = IMG_H * scale;
+    const bgX = (sr.width - bgW) / 2, bgY = (sr.height - bgH) / 2;
+    scope.querySelectorAll('.glass-blur, .p-blur').forEach(layer => {
+      const isPlate = layer.classList.contains('p-blur');
+      const card = layer.closest('.mac-card, .plate-card');
+      if (!card) return;
+      const cr = card.getBoundingClientRect();
+      const k = cr.width / card.offsetWidth || 1;
+      const left = (cr.left - sr.left) / k;
+      const top = (cr.top - sr.top) / k;
+      const inset = isPlate ? 30 : 46;
+      layer.style.backgroundSize = `${bgW / k}px ${bgH / k}px`;
+      layer.style.backgroundPosition = `${(bgX / k) - left + inset}px ${(bgY / k) - top + inset}px`;
+      layer.style.filter = isPlate
+        ? `blur(${11 / k}px) saturate(1.05)`
+        : `blur(${(state.blur / k).toFixed(2)}px) saturate(1.12)`;
+    });
+  });
+}
+
+function applyControls() {
+  $$('.mac-card').forEach(card => {
+    card.style.setProperty('--veil', (state.veil / 100).toFixed(3));
+    card.style.setProperty('--blur', state.blur + 'px');
+    card.style.setProperty('--radius', state.radius + 'px');
+  });
+  $$('.mac-card .glass-blur').forEach(layer => {
+    const card = layer.closest('.mac-card');
+    const sr = card ? card.getBoundingClientRect() : null;
+    const k = card ? (sr.width / card.offsetWidth || 1) : 1;
+    layer.style.filter = `blur(${(state.blur / k).toFixed(2)}px) saturate(1.12)`;
+  });
+  renderTokens();
+}
+
+function render() {
+  $$('#stateSeg button').forEach(b => b.classList.toggle('on', b.dataset.state === state.status));
+  $('#plateMount').innerHTML = plateCardHTML();
+  $('#macMount').innerHTML = macCardHTML();
+  $('#zoomMount').innerHTML = macCardHTML();
+  applyControls();
+  requestAnimationFrame(alignGlass);
+}
+
+document.addEventListener('pointermove', e => {
+  if (STILL) return;
+  const card = e.target.closest && e.target.closest('.mac-card');
+  if (!card) return;
+  const r = card.getBoundingClientRect();
+  card.style.setProperty('--mx', `${((e.clientX - r.left) / r.width * 100).toFixed(1)}%`);
+  card.style.setProperty('--my', `${((e.clientY - r.top) / r.height * 100).toFixed(1)}%`);
+});
+
+$$('#stateSeg button').forEach(b => b.addEventListener('click', () => {
+  state.status = b.dataset.state;
+  render();
+}));
+
+$('#veil').value = state.veil;
+$('#blur').value = state.blur;
+$('#radius').value = state.radius;
+$('#veil').addEventListener('input', e => { state.veil = +e.target.value; applyControls(); });
+$('#blur').addEventListener('input', e => { state.blur = +e.target.value; applyControls(); requestAnimationFrame(alignGlass); });
+$('#radius').addEventListener('input', e => { state.radius = +e.target.value; applyControls(); });
+
+let rzTimer = null;
+function onResize() {
+  clearTimeout(rzTimer);
+  rzTimer = setTimeout(alignGlass, 80);
+}
+window.addEventListener('resize', onResize);
+window.addEventListener('load', () => setTimeout(alignGlass, 40));
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => alignGlass());
+
+if (STILL) $('#stillChip').hidden = false;
+
+render();
+setTimeout(alignGlass, 30);
+</script>
+</body>
+</html>

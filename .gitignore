@@ -9,3 +9,6 @@ deskboard-stage/
 .DS_Store
 tools/__pycache__/
 *.pyc
+.docs
+.design
+.workbuddy

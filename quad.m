@@ -148,3 +148,11 @@ NSImage *DeskQuadRender(NSBitmapImageRep *source, NSSize canvas, DeskQuad quad) 
     CGImageRelease(rendered);
     return img;
 }
+
+// 光标走多远，窗口就走多远；三个参数都是屏幕坐标，不掺视图坐标。
+NSRect DeskDragFrame(NSRect frameAtStart, NSPoint mouseAtStart, NSPoint mouseNow) {
+    NSRect f = frameAtStart;
+    f.origin = NSMakePoint(round(frameAtStart.origin.x + mouseNow.x - mouseAtStart.x),
+                           round(frameAtStart.origin.y + mouseNow.y - mouseAtStart.y));
+    return f;
+}

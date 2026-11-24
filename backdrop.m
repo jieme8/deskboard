@@ -12,6 +12,7 @@ static const CGFloat kReuseSlack = 24.0;   // 位置变化小于这个量就复�
     NSImage *_image;
     NSRect _imageRect;
     BOOL _imageDark;
+    CGFloat _blur, _sat, _bri;
 }
 
 + (instancetype)shared {
@@ -83,10 +84,16 @@ static const CGFloat kReuseSlack = 24.0;   // 位置变化小于这个量就复�
 }
 
 - (NSImage *)imageForRect:(NSRect)rect dark:(BOOL)dark {
+    return [self imageForRect:rect blur:kBlurPoints saturation:1.75
+                   brightness:(dark ? -0.05 : 0.05)];
+}
+
+- (NSImage *)imageForRect:(NSRect)rect blur:(CGFloat)blur saturation:(CGFloat)sat brightness:(CGFloat)bri {
     NSString *path = [self wallpaperPath];
     if (!path || ![self ensureSourceForPath:path]) return nil;
 
-    if (_image && NSEqualSizes(_imageRect.size, rect.size) && _imageDark == dark
+    if (_image && NSEqualSizes(_imageRect.size, rect.size)
+        && _blur == blur && _sat == sat && _bri == bri
         && fabs(_imageRect.origin.x - rect.origin.x) < kReuseSlack
         && fabs(_imageRect.origin.y - rect.origin.y) < kReuseSlack) {
         return _image;
@@ -118,14 +125,14 @@ static const CGFloat kReuseSlack = 24.0;   // 位置变化小于这个量就复�
     NSRect crop = NSMakeRect(u, dims.height - vTop - h, w, h);   // CoreImage 原点在左下
 
     CIImage *clipped = [_source imageByCroppingToRect:crop];
-    CIFilter *blur = [CIFilter filterWithName:@"CIGaussianBlur"];
-    [blur setValue:[clipped imageByClampingToExtent] forKey:kCIInputImageKey];
-    [blur setValue:@(kBlurPoints / scale) forKey:kCIInputRadiusKey];
+    CIFilter *blurF = [CIFilter filterWithName:@"CIGaussianBlur"];
+    [blurF setValue:[clipped imageByClampingToExtent] forKey:kCIInputImageKey];
+    [blurF setValue:@(blur / scale) forKey:kCIInputRadiusKey];
 
     CIFilter *grade = [CIFilter filterWithName:@"CIColorControls"];
-    [grade setValue:blur.outputImage forKey:kCIInputImageKey];
-    [grade setValue:@(1.75) forKey:kCIInputSaturationKey];
-    [grade setValue:@(dark ? -0.05 : 0.05) forKey:kCIInputBrightnessKey];
+    [grade setValue:blurF.outputImage forKey:kCIInputImageKey];
+    [grade setValue:@(sat) forKey:kCIInputSaturationKey];
+    [grade setValue:@(bri) forKey:kCIInputBrightnessKey];
     CIImage *out = [grade.outputImage imageByCroppingToRect:crop];
 
     if (!_ctx) _ctx = [CIContext contextWithOptions:nil];
@@ -134,7 +141,7 @@ static const CGFloat kReuseSlack = 24.0;   // 位置变化小于这个量就复�
     NSImage *img = [[NSImage alloc] initWithCGImage:rendered size:rect.size];
     CGImageRelease(rendered);
 
-    _image = img; _imageRect = rect; _imageDark = dark;
+    _image = img; _imageRect = rect; _blur = blur; _sat = sat; _bri = bri;
     return img;
 }
 

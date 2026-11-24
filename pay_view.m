@@ -5,6 +5,7 @@
 const CGFloat kPayViewWidth = 272.0;
 const CGFloat kPayViewHeight = 152.0;
 const NSSize kDeskPayHoverSize = { 260.0, 98.0 };
+NSString * const DeskPayMaskedAmountText = @"¥ ••••••••";
 
 // 方案 A「账单式」：日期行（右侧状态药丸）→ 本月总额 → 今年 → 月进度 → 今日瓷砖 → 发丝线 → 两行工作日。
 // 所有纵向坐标以卡片顶边为 0，单位 pt。
@@ -36,6 +37,11 @@ static const CGFloat kPillMinW = 34.0;
 static NSColor *PayAmber(void) {
     return [NSColor colorWithSRGBRed:1.0 green:176.0 / 255.0 blue:32.0 / 255.0 alpha:1.0];
 }
+
+// 眼睛按钮：状态胶囊左侧 6pt，与胶囊同高 13pt（ound 14×14 命中盒）；胶囊宽度随相位文案变化，
+// 所以按钮位置从胶囊实际左缘反推，绝不写死 x —— 文案长短变化时两者间距恒定。
+static const CGFloat kEyeSide = 14.0;
+static const CGFloat kEyeGapToPill = 6.0;
 
 static NSDictionary *PayAttrs(NSFont *font, NSColor *color, BOOL shadow) {
     NSMutableDictionary *a = [@{
@@ -265,6 +271,7 @@ static NSString *PayMD(NSInteger key) {
     NSImage *_wallpaper;
     NSRect _wallpaperRect;
     NSDate *_wallpaperAt;
+    DeskStyle _wallpaperStyle;
     NSRect _standIn;
 
     NSPoint _dragStartMouse;
@@ -275,6 +282,10 @@ static NSString *PayMD(NSInteger key) {
     NSTrackingArea *_track;
     NSTimer *_hoverTick;
     BOOL _hoverShown;
+
+    BOOL _amountHidden;      // 本月与今日金额掩码态（外部驱动，仅视图）
+    BOOL _eyeHovered;        // 眼睛按钮 hover 反馈
+    BOOL _pressOnEye;        // 本次按下命中眼睛按钮（与拖动互斥）
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
@@ -301,10 +312,48 @@ static NSString *PayMD(NSInteger key) {
 
 - (void)setStyle:(DeskStyle)style {
     _style = style;
+    _wallpaperAt = nil;
     [self setNeedsDisplay:YES];
 }
 
 - (BOOL)isDragging { return _dragging; }
+
+#pragma mark - 金额显隐
+
+- (BOOL)amountHidden { return _amountHidden; }
+
+- (void)setAmountHidden:(BOOL)hidden {
+    if (_amountHidden == hidden) return;
+    _amountHidden = hidden;
+    if (!self.drawSuppressed) [self setNeedsDisplay:YES];
+}
+
+// 状态胶囊的实际矩形（与 drawPill 同一套算法），眼睛按钮据此定位。
+- (NSRect)pillRectForText:(NSString *)text {
+    NSRect b = self.bounds;
+    NSFont *font = PayMono(7.5, NSFontWeightSemibold);
+    CGFloat tw = PayTextWidth(text, font);
+    CGFloat pw = MAX(kPillMinW, ceil(tw + kPillPadX * 2.0));
+    CGFloat right = NSMaxX(b) - kPadR;
+    return NSMakeRect(round(right - pw), kPillTop, round(pw), kPillH);
+}
+
+// 眼睛按钮：贴胶囊左侧，垂直与胶囊居中对齐；14×14 与胶囊 13pt 同档。
+- (NSRect)eyeButtonRect {
+    NSRect pill = [self pillRectForText:_phaseText];
+    CGFloat x = NSMinX(pill) - kEyeGapToPill - kEyeSide;
+    CGFloat y = NSMidY(pill) - kEyeSide / 2.0;
+    return NSMakeRect(round(x), round(y), kEyeSide, kEyeSide);
+}
+
+- (NSRect)eyeButtonRectForVerify { return [self eyeButtonRect]; }
+- (NSString *)currentPrimaryTextForVerify {
+    return _amountHidden ? DeskPayMaskedAmountText : (_primaryText ?: @"");
+}
+- (NSString *)currentTodayTextForVerify {
+    return _amountHidden ? DeskPayMaskedAmountText : (_todayText ?: @"");
+}
+- (BOOL)isAmountMaskedForVerify { return _amountHidden; }
 
 - (void)setStandInScreenRect:(NSRect)rect {
     _standIn = rect;
@@ -409,14 +458,17 @@ static NSString *PayMD(NSInteger key) {
     NSRect r = NSEqualRects(_standIn, NSZeroRect) ? (self.window ? self.window.frame : NSZeroRect)
                                                   : _standIn;
     if (NSEqualRects(r, NSZeroRect)) return _wallpaper;
-    BOOL moved = !NSEqualRects(r, _wallpaperRect);
+    BOOL moved = !NSEqualRects(r, _wallpaperRect) || _wallpaperStyle != self.style;
     NSTimeInterval age = _wallpaperAt ? [[NSDate date] timeIntervalSinceDate:_wallpaperAt] : 1e9;
     if (_wallpaper && !moved && age < 6.0) return _wallpaper;
-    NSImage *img = [[DeskBackdrop shared] imageForRect:r dark:YES];
+    NSImage *img = (self.style == DeskStyleMacGlass)
+        ? [[DeskBackdrop shared] imageForRect:r blur:4.0 saturation:1.12 brightness:0.0]
+        : [[DeskBackdrop shared] imageForRect:r dark:YES];
     if (!img) return _wallpaper;
     _wallpaper = img;
     _wallpaperRect = r;
     _wallpaperAt = [NSDate date];
+    _wallpaperStyle = self.style;
     return _wallpaper;
 }
 
@@ -425,12 +477,9 @@ static NSString *PayMD(NSInteger key) {
 // 药丸与签到中心同规格：7.5pt / 600、高 13、圆角 6.5、无圆点；
 // 底是墨底压一层状态色 10%，描边用状态色 45%。
 - (void)drawPill:(NSString *)text color:(NSColor *)color {
-    NSRect b = self.bounds;
+    NSRect pill = [self pillRectForText:text];
+    CGFloat pw = NSWidth(pill);
     NSFont *font = PayMono(7.5, NSFontWeightSemibold);
-    CGFloat tw = PayTextWidth(text, font);
-    CGFloat pw = MAX(kPillMinW, ceil(tw + kPillPadX * 2.0));
-    CGFloat right = NSMaxX(b) - kPadR;
-    NSRect pill = NSMakeRect(round(right - pw), kPillTop, round(pw), kPillH);
     NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:6.5 yRadius:6.5];
     [[DeskInk() colorWithAlphaComponent:0.55] setFill];
     [p fill];
@@ -445,14 +494,64 @@ static NSString *PayMD(NSInteger key) {
                 font, color, NO, NSTextAlignmentCenter);
 }
 
+// 眼睛按钮：14pt 圆底（墨底 55% + 状态色描边），内部画睁眼/闭眼斜线。
+// 睁眼=金额可见（青），闭眼=已隐藏（弱化灰）；hover 提高描边与图标亮度。
+- (void)drawEyeButton {
+    NSRect r = [self eyeButtonRect];
+    NSColor *tone = _amountHidden ? DeskMuted() : DeskCyan();
+    CGFloat edgeA = _eyeHovered ? 0.85 : 0.45;
+    CGFloat iconA = _eyeHovered ? 1.0 : 0.90;
+    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:r
+                                                       xRadius:kEyeSide / 2.0
+                                                       yRadius:kEyeSide / 2.0];
+    [[DeskInk() colorWithAlphaComponent:0.55] setFill];
+    [bg fill];
+    [[tone colorWithAlphaComponent:edgeA] setStroke];
+    bg.lineWidth = 0.9;
+    [bg stroke];
+
+    // 眼睛轮廓：横向橄榄形（两条对称二次曲线）
+    NSRect e = NSInsetRect(r, 3.0, 4.2);
+    NSBezierPath *iris = [NSBezierPath bezierPath];
+    [iris moveToPoint:NSMakePoint(NSMinX(e), NSMidY(e))];
+    [iris curveToPoint:NSMakePoint(NSMaxX(e), NSMidY(e))
+        controlPoint1:NSMakePoint(NSMinX(e) + NSWidth(e) * 0.28, NSMaxY(e))
+        controlPoint2:NSMakePoint(NSMinX(e) + NSWidth(e) * 0.72, NSMaxY(e))];
+    [iris curveToPoint:NSMakePoint(NSMinX(e), NSMidY(e))
+        controlPoint1:NSMakePoint(NSMinX(e) + NSWidth(e) * 0.72, NSMinY(e))
+        controlPoint2:NSMakePoint(NSMinX(e) + NSWidth(e) * 0.28, NSMinY(e))];
+    iris.lineWidth = 1.1;
+    [[tone colorWithAlphaComponent:iconA] setStroke];
+    [iris stroke];
+
+    if (_amountHidden) {
+        // 闭眼：一条斜杠穿过眼睛
+        NSBezierPath *slash = [NSBezierPath bezierPath];
+        [slash moveToPoint:NSMakePoint(NSMinX(r) + 3.4, NSMaxY(r) - 3.4)];
+        [slash lineToPoint:NSMakePoint(NSMaxX(r) - 3.4, NSMinY(r) + 3.4)];
+        slash.lineWidth = 1.2;
+        [[tone colorWithAlphaComponent:iconA] setStroke];
+        [slash stroke];
+    } else {
+        // 睁眼：中心瞳孔实心圆
+        CGFloat pr = 1.5;
+        NSRect pupil = NSMakeRect(NSMidX(r) - pr, NSMidY(r) - pr, pr * 2.0, pr * 2.0);
+        [[tone colorWithAlphaComponent:iconA] setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:pupil] fill];
+    }
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
     [super drawRect:dirtyRect];
     NSRect b = self.bounds;
     if (!_hasSnapshot) return;
-    BOOL shadow = (self.style == DeskStyleBare || self.style == DeskStyleHUD);
+    DeskSetDrawStyle(self.style);
+    BOOL shadow = (self.style == DeskStyleBare || self.style == DeskStyleHUD
+                   || self.style == DeskStyleMacGlass);
+    CGFloat plateR = (self.style == DeskStyleMacGlass) ? 16.0 : kRadius;
 
     NSBezierPath *clip = [NSBezierPath bezierPathWithRoundedRect:b
-                                                        xRadius:kRadius yRadius:kRadius];
+                                                        xRadius:plateR yRadius:plateR];
     [clip addClip];
     switch (self.style) {
         case DeskStylePlate:
@@ -460,6 +559,9 @@ static NSString *PayMD(NSInteger key) {
             break;
         case DeskStyleFeather:
             DeskDrawPlateFeather(b);
+            break;
+        case DeskStyleMacGlass:
+            DeskDrawPlateMacGlass(b, [self sampledWallpaper], plateR);
             break;
         case DeskStyleHUD:
             // 和系统状态卡、活动监视器同一档：墨底 56% + 青描边 14%。
@@ -478,8 +580,8 @@ static NSString *PayMD(NSInteger key) {
         [[DeskCyan() colorWithAlphaComponent:edgeA] setStroke];
         [edge stroke];
     }
-    // 除 HUD 外都保留四角准星；旧版 Bare 漏了，和另外三块对不上。
-    if (self.style != DeskStyleHUD) {
+    // 除 HUD / MacGlass 外都保留四角准星；旧版 Bare 漏了，和另外三块对不上。
+    if (self.style != DeskStyleHUD && self.style != DeskStyleMacGlass) {
         DeskDrawReticle(b, 6.0, 13.0, DeskCyan(), 0.45, 1.2);
     }
 
@@ -492,20 +594,25 @@ static NSString *PayMD(NSInteger key) {
 
     // 状态胶囊与日期同行，右对齐；左侧不再放「本月已到账」标签，金额直接呈现
     [self drawPill:_phaseText color:_phaseColor];
+    [self drawEyeButton];
 
-    // 金额行：主金额金色 22pt，右侧今年单行、与主金额底部基线对齐
+    // 金额行：主金额金色 22pt，右侧今年单行、与主金额底部基线对齐。
+    // 隐藏态把主金额和今日金额换成等宽掩码（灰色弱化），字号/坐标与其它行一律不动。
+    NSString *shownAmount = [self currentPrimaryTextForVerify];
     NSFont *yearFont = [NSFont systemFontOfSize:9.0 weight:NSFontWeightMedium];
     CGFloat yearW = PayTextWidth(_yearText, yearFont);
     CGFloat amountRight = right - yearW - 10.0;
     CGFloat amountW = MAX(40.0, amountRight - kPadL);
     CGFloat amountSize = 22.0;
     NSFont *amountFont = PayMono(amountSize, NSFontWeightBold);
+    // 字号由真实金额决定，掩码沿用同一字号 —— 切换显隐时排版零跳动
     while (amountSize > 17.0 && PayTextWidth(_primaryText, amountFont) > amountW) {
         amountSize -= 1.0;
         amountFont = PayMono(amountSize, NSFontWeightBold);
     }
-    PayDrawText(_primaryText, NSMakeRect(kPadL, kAmountTop, amountW, 28.0),
-                amountFont, DeskGold(), shadow, NSTextAlignmentLeft);
+    PayDrawText(shownAmount, NSMakeRect(kPadL, kAmountTop, amountW, 28.0),
+                amountFont, _amountHidden ? [DeskPaper() colorWithAlphaComponent:0.42] : DeskGold(),
+                shadow, NSTextAlignmentLeft);
     PayDrawText(_yearText, NSMakeRect(right - yearW, kYearTop, yearW, 11.0),
                 yearFont, [DeskPaper() colorWithAlphaComponent:0.72], shadow,
                 NSTextAlignmentRight);
@@ -526,8 +633,10 @@ static NSString *PayMD(NSInteger key) {
     PayDrawText(@"今日已赚", NSMakeRect(tx, kTileTop + 7.0, 46.0, 12.0),
                 [NSFont systemFontOfSize:9.0 weight:NSFontWeightMedium],
                 [DeskPaper() colorWithAlphaComponent:0.72], shadow, NSTextAlignmentLeft);
-    PayDrawText(_todayText, NSMakeRect(tx + 56.0, kTileTop + 3.0, 110.0, 16.0),
-                PayMono(13.0, NSFontWeightBold), DeskGold(), shadow, NSTextAlignmentLeft);
+    PayDrawText([self currentTodayTextForVerify], NSMakeRect(tx + 56.0, kTileTop + 3.0, 110.0, 16.0),
+                PayMono(13.0, NSFontWeightBold),
+                _amountHidden ? [DeskPaper() colorWithAlphaComponent:0.42] : DeskGold(),
+                shadow, NSTextAlignmentLeft);
     PayDrawText(_todayPctText, NSMakeRect(tr - 82.0, kTileTop + 7.5, 82.0, 11.0),
                 PayMono(8.0, NSFontWeightMedium),
                 [DeskPaper() colorWithAlphaComponent:0.72], shadow, NSTextAlignmentRight);
@@ -598,11 +707,25 @@ static NSString *PayMD(NSInteger key) {
     NSWindow *w = self.window;
     if (!w || !w.isVisible || _dragging || _pressMoved) {
         [self setHoverShown:NO];
+        [self setEyeHovered:NO];
         return;
     }
     BOOL inside = NSPointInRect([NSEvent mouseLocation], w.frame);
     [self setHoverShown:inside];
-    if (inside && self.onHover) self.onHover(YES);
+    if (inside) {
+        NSPoint base = [w convertPointFromScreen:[NSEvent mouseLocation]];
+        NSPoint local = [self convertPoint:base fromView:nil];
+        [self setEyeHovered:NSPointInRect(local, [self eyeButtonRect])];
+        if (self.onHover) self.onHover(YES);
+    } else {
+        [self setEyeHovered:NO];
+    }
+}
+
+- (void)setEyeHovered:(BOOL)hovered {
+    if (_eyeHovered == hovered) return;
+    _eyeHovered = hovered;
+    if (!self.drawSuppressed) [self setNeedsDisplay:YES];
 }
 
 - (void)setHoverShown:(BOOL)shown {
@@ -633,7 +756,14 @@ static NSString *PayMD(NSInteger key) {
 #pragma mark - 拖动
 
 - (void)mouseDown:(NSEvent *)event {
-    (void)event;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    _pressOnEye = NSPointInRect(p, [self eyeButtonRect]);
+    if (_pressOnEye) {
+        // 按在按钮上：不走拖动链，抬起时只派发切换
+        _pressMoved = NO;
+        _dragging = NO;
+        return;
+    }
     _pressMoved = NO;
     _dragStartMouse = [NSEvent mouseLocation];
     _frameAtDragStart = self.window ? self.window.frame : NSZeroRect;
@@ -642,6 +772,7 @@ static NSString *PayMD(NSInteger key) {
 
 - (void)mouseDragged:(NSEvent *)event {
     (void)event;
+    if (_pressOnEye) return;   // 眼睛按钮按下期间不拖动卡片
     if (!self.window || NSEqualRects(_frameAtDragStart, NSZeroRect)) return;
     NSPoint p = [NSEvent mouseLocation];
     CGFloat dx = p.x - _dragStartMouse.x;
@@ -657,7 +788,13 @@ static NSString *PayMD(NSInteger key) {
 }
 
 - (void)mouseUp:(NSEvent *)event {
-    (void)event;
+    if (_pressOnEye) {
+        NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+        BOOL onEye = NSPointInRect(p, [self eyeButtonRect]);
+        _pressOnEye = NO;
+        if (onEye && self.onToggleAmountVisibility) self.onToggleAmountVisibility();
+        return;
+    }
     BOOL moved = _pressMoved;
     _pressMoved = NO;
     _dragging = NO;

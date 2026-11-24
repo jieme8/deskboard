@@ -69,9 +69,10 @@ static const double kMaxNetBytesPerBucket = 1e11;
     // v1 的 network 桶存的是 socket 数，v2 换成字节/秒；v3 的能耗是 "CPU% + 唤醒×0.08"
     // 的估算分，v4 换成内核 ri_energy_nj 实测瓦数。量纲不同的旧桶不能混用，
     // 否则升级后 12h 能耗平均会拿"几十点的估算分"当"零点几瓦"。
+    // v5 加上每进程 GPU 占用（百分数），数组长度从 4 变 5，旧桶整份丢弃。
     NSNumber *ver = [(NSDictionary *)obj objectForKey:@"v"];
     NSInteger version = [ver isKindOfClass:NSNumber.class] ? ver.integerValue : 0;
-    if (version != 4) { _dirty = YES; return YES; }
+    if (version != 5) { _dirty = YES; return YES; }
     NSTimeInterval floor0 = [NSDate date].timeIntervalSince1970 - kDeskHistoryWindow - kBucketSeconds * 2;
     long long floorBucket = (long long)floor(floor0 / kBucketSeconds);
     for (NSString *ks in [(NSDictionary *)obj objectForKey:@"b"]) {
@@ -83,12 +84,30 @@ static const double kMaxNetBytesPerBucket = 1e11;
         // 下一拍往同一个桶里追加就会撞上 -[__NSArrayI setObject:atIndexedSubscript:]
         // —— 而且只有"重启后正好又采到同一个 pid 的同一分钟"才炸，所以是偶发崩溃。
         NSMutableDictionary *bm = [v mutableCopy];
+        // 落盘文件是外部边界：形状不对的桶整桶丢。不校验的话，一个短 sys 数组
+        // 会在下一拍 noteSampleAt 的 b[@"sys"][m] 处越界，坏得无声无息。
+        if (![bm[@"s"] isKindOfClass:[NSNumber class]]) continue;
+        NSArray *sys = bm[@"sys"];
+        if (![sys isKindOfClass:[NSArray class]] || sys.count < DeskHistMetricCount) continue;
+        BOOL shapeOK = YES;
+        for (id sv in sys) if (![sv isKindOfClass:[NSNumber class]]) { shapeOK = NO; break; }
+        if (!shapeOK) continue;
         NSMutableDictionary *pm = [NSMutableDictionary dictionary];
-        for (NSString *pk in bm[@"p"]) pm[pk] = [bm[@"p"][pk] mutableCopy];
+        id praw = bm[@"p"];
+        if ([praw isKindOfClass:[NSDictionary class]]) {
+            for (id pk in (NSDictionary *)praw) {
+                id ev = ((NSDictionary *)praw)[pk];
+                if (![pk isKindOfClass:[NSString class]] || ![ev isKindOfClass:[NSArray class]]) continue;
+                NSArray *ea = (NSArray *)ev;
+                if (ea.count < DeskHistMetricCount + 1) continue;   // e = [秒,四个和]
+                BOOL entryOK = YES;
+                for (id x in ea) if (![x isKindOfClass:[NSNumber class]]) { entryOK = NO; break; }
+                if (entryOK) pm[pk] = [ea mutableCopy];
+            }
+        }
         bm[@"p"] = pm;
         // v2 里可能残留计数器回绕导致的超大网络桶：用该桶进程累计重算，
         // 至少是干净的下界；不修的话 12h 合计会是一个 1e20 量级的假数。
-        NSArray *sys = bm[@"sys"];
         if (sys.count > DeskHistNetwork) {
             double net = [sys[DeskHistNetwork] doubleValue];
             if (net < 0 || net > kMaxNetBytesPerBucket) {
@@ -116,7 +135,7 @@ static const double kMaxNetBytesPerBucket = 1e11;
     _lastFlush = now;
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
     for (NSNumber *k in _buckets) out[k.stringValue] = _buckets[k];
-    NSData *d = [NSPropertyListSerialization dataWithPropertyList:@{ @"v": @4, @"b": out }
+    NSData *d = [NSPropertyListSerialization dataWithPropertyList:@{ @"v": @5, @"b": out }
                                                           format:NSPropertyListBinaryFormat_v1_0
                                                          options:0 error:NULL];
     if (!d) return NO;
@@ -135,12 +154,17 @@ static const double kMaxNetBytesPerBucket = 1e11;
 // 实测把整个 App 从 2.9% 顶到 8.5%。改成一趟扫描 + 四个定长小数组，O(n·4·K) 且零 block。
 static NSSet<NSNumber *> *leaders(NSArray<DeskProc *> *rows) {
     
-    pid_t ids[4][kTrackTopPerMetric]; double keys[4][kTrackTopPerMetric]; NSInteger cnt[4] = { 0, 0, 0, 0 };
+    pid_t ids[5][kTrackTopPerMetric]; double keys[5][kTrackTopPerMetric]; NSInteger cnt[5] = { 0, 0, 0, 0, 0 };
     for (DeskProc *p in rows) {
-        if (p.cpu < 0) continue;                 // 没基线的一拍不参与排名
         double netRate = (p.netInRate >= 0 && p.netOutRate >= 0) ? p.netInRate + p.netOutRate : -1;
-        double v[4] = { p.cpu, p.mem, p.energy, netRate };
-        for (int m = 0; m < 4; m++) {
+        BOOL normal = p.cpu >= 0 && p.energy >= 0 && p.wakeups >= 0 && netRate >= 0;
+        BOOL gpu = p.gpu > 0;
+        if (!normal && !gpu) continue;
+        // 正常进程四列全记；root/系统进程（proc_pid_rusage 读不到）只记 GPU，
+        // 其余四列留 -1 不参与排名。这样 WindowServer 这种 GPU 大头也能有 12h。
+        double v[5] = { normal ? p.cpu : -1, normal ? p.mem : -1, normal ? p.energy : -1,
+                        normal ? netRate : -1, gpu ? p.gpu : -1 };
+        for (int m = 0; m < 5; m++) {
             if (v[m] < 0) continue;
             int at = cnt[m] < kTrackTopPerMetric ? cnt[m] : kTrackTopPerMetric;
             if (at == kTrackTopPerMetric) {                       // 满了就先找最差的那个位置
@@ -153,7 +177,7 @@ static NSSet<NSNumber *> *leaders(NSArray<DeskProc *> *rows) {
         }
     }
     NSMutableSet *keep = [NSMutableSet set];
-    for (int m = 0; m < 4 && keep.count < kMaxTrackedPids; m++)
+    for (int m = 0; m < 5 && keep.count < kMaxTrackedPids; m++)
         for (int i = 0; i < cnt[m] && keep.count < kMaxTrackedPids; i++) [keep addObject:@(ids[m][i])];
     return keep;
 }
@@ -166,13 +190,16 @@ static NSSet<NSNumber *> *leaders(NSArray<DeskProc *> *rows) {
     long long no = (long long)floor(now / kBucketSeconds);
     NSMutableDictionary *b = _buckets[@(no)];
     if (!b) {
-        b = [@{ @"s": @0.0, @"sys": @[@0.0, @0.0, @0.0, @0.0], @"p": [NSMutableDictionary dictionary] } mutableCopy];
+        b = [@{ @"s": @0.0, @"sys": @[@0.0, @0.0, @0.0, @0.0, @0.0], @"p": [NSMutableDictionary dictionary] } mutableCopy];
         _buckets[@(no)] = b;
     }
     b[@"s"] = @([b[@"s"] doubleValue] + dt);
     double *sys = malloc(sizeof(double) * DeskHistMetricCount);
+    if (!sys) return;
     for (NSInteger m = 0; m < DeskHistMetricCount; m++) sys[m] = [b[@"sys"][m] doubleValue] + totals[m] * dt;
-    b[@"sys"] = @[ @(sys[0]), @(sys[1]), @(sys[2]), @(sys[3]) ];
+    NSMutableArray *sysOut = [NSMutableArray arrayWithCapacity:DeskHistMetricCount];
+    for (NSInteger m = 0; m < DeskHistMetricCount; m++) [sysOut addObject:@(sys[m])];
+    b[@"sys"] = sysOut;
     free(sys);
 
     NSSet *keep = leaders(rows);
@@ -181,15 +208,25 @@ static NSSet<NSNumber *> *leaders(NSArray<DeskProc *> *rows) {
         if (![keep containsObject:@(proc.pid)]) continue;
         // 负数 = 这一拍还不知道（刚启动那一拍没有基线）。整条跳过，连秒数都不记 ——
         // 拿 MAX(0,...) 把"不知道"糊成 0，平均值就会被假 0 拉低，而且拉得看不出来
-        if (proc.cpu < 0 || proc.energy < 0 || proc.wakeups < 0 ||
-            proc.netInRate < 0 || proc.netOutRate < 0) continue;
-        double vals[4] = { proc.cpu, proc.mem, proc.energy,
-                          proc.netInRate + proc.netOutRate };
+        BOOL normal = proc.cpu >= 0 && proc.energy >= 0 && proc.wakeups >= 0 &&
+                      proc.netInRate >= 0 && proc.netOutRate >= 0;
+        BOOL gpu = proc.gpu > 0;
+        if (!normal && !gpu) continue;
+        if (![keep containsObject:@(proc.pid)]) continue;
+        // GPU-only（root/系统进程）只累 GPU 列；其余四列保持 0 和未知哨兵语义，
+        // 不把这些进程的 CPU/内存平均拉成假 0（它们的行本来也不在四榜里）。
+        double vals[5] = {
+            normal ? proc.cpu : 0,
+            normal ? proc.mem : 0,
+            normal ? proc.energy : 0,
+            normal ? (proc.netInRate + proc.netOutRate) : 0,
+            gpu ? proc.gpu : 0
+        };
         // mutableCopy 而不是直接取：桶可能来自刚读回的 plist，那条路上是不可变数组
         NSMutableArray *e = [p[@(proc.pid).stringValue] mutableCopy];
-        if (!e) e = [@[@0.0, @0.0, @0.0, @0.0, @0.0] mutableCopy];
+        if (!e) e = [@[@0.0, @0.0, @0.0, @0.0, @0.0, @0.0] mutableCopy];
         e[0] = @([e[0] doubleValue] + dt);
-        for (NSInteger m = 0; m < 4; m++) e[m + 1] = @([e[m + 1] doubleValue] + vals[m] * dt);
+        for (NSInteger m = 0; m < DeskHistMetricCount; m++) e[m + 1] = @([e[m + 1] doubleValue] + vals[m] * dt);
         p[@(proc.pid).stringValue] = e;
     }
 
@@ -206,7 +243,7 @@ static NSSet<NSNumber *> *leaders(NSArray<DeskProc *> *rows) {
 // now 只用来定桶范围；同一拍内 64 次调用传进来的 now 只差几毫秒，不能各扫一遍。
 - (void)buildWindowCacheAt:(NSTimeInterval)now window:(double)window {
     if (_winValid && _winWindow == window && fabs(now - _winAt) < 1.0) return;
-    double sys[DeskHistMetricCount] = { 0, 0, 0, 0 };
+    double sys[DeskHistMetricCount] = { 0 };
     NSMutableDictionary<NSString *, NSMutableArray *> *acc = nil;
     [self sumOverWindowEndingAt:now window:window into:sys perPid:&acc];
     _winPid = acc ?: [NSMutableDictionary dictionary];
@@ -234,8 +271,13 @@ static NSSet<NSNumber *> *leaders(NSArray<DeskProc *> *rows) {
             for (NSString *pid in b[@"p"]) {
                 NSMutableArray *src = b[@"p"][pid];
                 NSMutableArray *dst = acc[pid];
-                if (!dst) dst = acc[pid] = [@[@0.0, @0.0, @0.0, @0.0, @0.0] mutableCopy];
-                for (NSInteger i = 0; i < 5; i++) dst[i] = @([dst[i] doubleValue] + [src[i] doubleValue]);
+                if (!dst) {
+                    dst = [NSMutableArray arrayWithCapacity:DeskHistMetricCount + 1];
+                    for (NSInteger i = 0; i <= DeskHistMetricCount; i++) [dst addObject:@0.0];
+                    acc[pid] = dst;
+                }
+                for (NSInteger i = 0; i <= DeskHistMetricCount && i < (NSInteger)src.count; i++)
+                    dst[i] = @([dst[i] doubleValue] + [src[i] doubleValue]);
             }
         }
     }

@@ -1,7 +1,11 @@
 // Trae（国内版）签到：本机 storage.json 登录态 + 官方 checkin_credits 接口。
-// 只读登录态；绝不做 ExchangeToken 续期（会轮换 refreshToken 并把 IDE 踢下线）。
+// 自动续期：IDE 没运行时，剩 <3 天（含已过期）就自己 ExchangeToken 并把新凭据写回
+// storage.json；IDE 开着绝不碰（续期轮换 refreshToken，会踢掉正开着的 IDE）。
 #import "trae_credits.h"
 #import <CommonCrypto/CommonCrypto.h>
+#import <Security/Security.h>
+#import <AppKit/AppKit.h>
+#import <sys/sysctl.h>
 
 static NSError *TraeError(DeskCreditsErrorCode code, NSString *fmt, ...) NS_FORMAT_FUNCTION(2, 3);
 static NSError *TraeError(DeskCreditsErrorCode code, NSString *fmt, ...) {
@@ -33,6 +37,8 @@ static NSInteger TraeInteger(id v, NSInteger fallback) {
     return fallback;
 }
 
+static NSTimeInterval TraeEpochFromISO(NSString *iso);
+
 #pragma mark - storage.json 解密
 
 // 两段常量异或后作为 SHA-512 的固定盐；信封格式：6 字节头 + 32 字节随机盐 + AES-128-CBC。
@@ -50,6 +56,20 @@ static const unsigned char kTraeSaltB[64] = {
     12,125
 };
 
+// 信封：6 字节常量头 + 32 字节随机盐 + AES-128-CBC；明文 = SHA512(JSON) || JSON，PKCS7。
+static const unsigned char kTraeEnvelopeHeader[6] = {0x74, 0x63, 0x05, 0x10, 0x00, 0x00};
+
+static void TraeEnvelopeKDF(NSData *randomSalt, unsigned char kdf[CC_SHA512_DIGEST_LENGTH]) {
+    unsigned char h[CC_SHA512_DIGEST_LENGTH];
+    CC_SHA512(randomSalt.bytes, (CC_LONG)randomSalt.length, h);
+    unsigned char salt[64];
+    for (int i = 0; i < 64; i++) salt[i] = kTraeSaltA[i] ^ kTraeSaltB[i];
+    unsigned char seed[CC_SHA512_DIGEST_LENGTH + 64];
+    memcpy(seed, h, CC_SHA512_DIGEST_LENGTH);
+    memcpy(seed + CC_SHA512_DIGEST_LENGTH, salt, 64);
+    CC_SHA512(seed, sizeof(seed), kdf);
+}
+
 NSData *DeskTraeDecryptStorageValue(NSString *base64, NSError **err) {
     if (base64.length == 0) {
         if (err) *err = TraeError(DeskCreditsErrorMissing, @"storage.json 里没有 iCubeAuthInfo 密文");
@@ -65,14 +85,8 @@ NSData *DeskTraeDecryptStorageValue(NSString *base64, NSError **err) {
     NSData *randomSalt = [buf subdataWithRange:NSMakeRange(6, 32)];
     NSData *cipher = [buf subdataWithRange:NSMakeRange(38, buf.length - 38)];
 
-    unsigned char h[CC_SHA512_DIGEST_LENGTH];
-    CC_SHA512(randomSalt.bytes, (CC_LONG)randomSalt.length, h);
-    unsigned char salt[64];
-    for (int i = 0; i < 64; i++) salt[i] = kTraeSaltA[i] ^ kTraeSaltB[i];
-    NSMutableData *seed = [NSMutableData dataWithBytes:h length:CC_SHA512_DIGEST_LENGTH];
-    [seed appendBytes:salt length:sizeof(salt)];
     unsigned char kdf[CC_SHA512_DIGEST_LENGTH];
-    CC_SHA512(seed.bytes, (CC_LONG)seed.length, kdf);
+    TraeEnvelopeKDF(randomSalt, kdf);
 
     size_t outLen = 0;
     NSMutableData *plain = [NSMutableData dataWithLength:cipher.length + kCCBlockSizeAES128];
@@ -97,6 +111,43 @@ NSData *DeskTraeDecryptStorageValue(NSString *base64, NSError **err) {
         while (n > 0 && b[n - 1] == 0) n--;
     }
     return [body subdataWithRange:NSMakeRange(0, n)];
+}
+
+// 加密（解密的逆过程）：body 是 JSON 明文，返回 base64 信封。写回 storage.json 用。
+NSString *DeskTraeEncryptStorageValue(NSData *body, NSError **err) {
+    if (!body) {
+        if (err) *err = TraeError(DeskCreditsErrorJSON, @"没有要加密的登录态明文");
+        return nil;
+    }
+    unsigned char digest[CC_SHA512_DIGEST_LENGTH];
+    CC_SHA512(body.bytes, (CC_LONG)body.length, digest);
+    NSMutableData *plain = [NSMutableData dataWithBytes:digest length:sizeof(digest)];
+    [plain appendData:body];
+
+    unsigned char saltBytes[32];
+    if (SecRandomCopyBytes(kSecRandomDefault, sizeof(saltBytes), saltBytes) != errSecSuccess) {
+        if (err) *err = TraeError(DeskCreditsErrorJSON, @"随机盐生成失败");
+        return nil;
+    }
+    NSData *randomSalt = [NSData dataWithBytes:saltBytes length:sizeof(saltBytes)];
+    unsigned char kdf[CC_SHA512_DIGEST_LENGTH];
+    TraeEnvelopeKDF(randomSalt, kdf);
+
+    NSMutableData *cipher = [NSMutableData dataWithLength:plain.length + kCCBlockSizeAES128];
+    size_t outLen = 0;
+    CCCryptorStatus st = CCCrypt(kCCEncrypt, kCCAlgorithmAES, kCCOptionPKCS7Padding,
+                                 kdf, kCCKeySizeAES128, kdf + kCCKeySizeAES128,
+                                 plain.bytes, plain.length,
+                                 cipher.mutableBytes, cipher.length, &outLen);
+    if (st != kCCSuccess) {
+        if (err) *err = TraeError(DeskCreditsErrorJSON, @"登录态加密失败");
+        return nil;
+    }
+    [cipher setLength:outLen];
+    NSMutableData *envelope = [NSMutableData dataWithBytes:kTraeEnvelopeHeader length:sizeof(kTraeEnvelopeHeader)];
+    [envelope appendData:randomSalt];
+    [envelope appendData:cipher];
+    return [envelope base64EncodedStringWithOptions:0];
 }
 
 NSString *DeskTraeDefaultStoragePath(void) {
@@ -206,7 +257,285 @@ NSDictionary *DeskTraeStorageCredentials(NSDictionary *storage, NSError **err) {
     if (host.length) out[@"host"] = host;
     if (exp > 0) out[@"expiresAt"] = @(exp);
     if (iat > 0) out[@"issuedAt"] = @(iat);
+    NSTimeInterval refreshExp = TraeEpochFromISO(TraeString(auth[@"refreshExpiredAt"]));
+    if (refreshExp > 0) out[@"refreshExpiresAt"] = @(refreshExp);
     return out;
+}
+
+#pragma mark - 自动续期协议（ExchangeToken）
+
+// ISO8601（毫秒 + Z），IDE 写盘用的格式
+static NSString *TraeISOFromEpoch(NSTimeInterval t) {
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    df.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
+    df.dateFormat = @"yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
+    return [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:t]];
+}
+
+static NSTimeInterval TraeEpochFromISO(NSString *iso) {
+    if (![iso isKindOfClass:[NSString class]] || iso.length == 0) return 0;
+    NSISO8601DateFormatter *f = [[NSISO8601DateFormatter alloc] init];
+    f.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
+    NSDate *d = [f dateFromString:iso];
+    if (!d) {
+        f.formatOptions = NSISO8601DateFormatWithInternetDateTime;
+        d = [f dateFromString:iso];
+    }
+    return d ? d.timeIntervalSince1970 : 0;
+}
+
+// —— EC P-256 私钥导入：PKCS8 + SPKI PEM → 97 字节 X9.63（65 公点 + 32 标量）→ SecKey ——
+
+static NSData *TraeDERContent(NSData *der, NSUInteger *io, uint8_t wantTag) {
+    NSUInteger i = *io;
+    if (i + 2 > der.length) return nil;
+    const uint8_t *b = der.bytes;
+    uint8_t tag = b[i++];
+    NSUInteger len = b[i++];
+    if (len & 0x80) {
+        NSUInteger n = len & 0x7f;
+        if (n > 4 || i + n > der.length) return nil;
+        len = 0;
+        for (NSUInteger j = 0; j < n; j++) len = (len << 8) | b[i++];
+    }
+    if (tag != wantTag || i + len > der.length) return nil;
+    *io = i + len;
+    return [der subdataWithRange:NSMakeRange(i, len)];
+}
+
+static NSData *TraePEMToDER(NSString *pem) {
+    NSMutableString *b64 = [NSMutableString new];
+    for (NSString *l in [pem componentsSeparatedByString:@"\n"]) {
+        if ([l hasPrefix:@"-----"]) continue;
+        [b64 appendString:[l stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]];
+    }
+    return [[NSData alloc] initWithBase64EncodedString:b64 options:0];
+}
+
+static SecKeyRef TraeCreateECPrivateKey(NSString *privPEM, NSString *pubPEM, NSError **err) {
+    NSData *pk8 = TraePEMToDER(privPEM);
+    NSData *spki = TraePEMToDER(pubPEM);
+    NSData *scalar = nil, *point = nil;
+    if (pk8) {
+        NSUInteger i = 0;
+        NSData *seq = TraeDERContent(pk8, &i, 0x30);
+        NSUInteger j = 0;
+        if (seq && TraeDERContent(seq, &j, 0x02) && TraeDERContent(seq, &j, 0x30)) {
+            NSData *inner = TraeDERContent(seq, &j, 0x04);
+            NSUInteger k = 0;
+            NSData *ecSeq = inner ? TraeDERContent(inner, &k, 0x30) : nil;
+            NSUInteger m = 0;
+            if (ecSeq && TraeDERContent(ecSeq, &m, 0x02)) scalar = TraeDERContent(ecSeq, &m, 0x04);
+        }
+    }
+    if (spki) {
+        NSUInteger p = 0;
+        NSData *sseq = TraeDERContent(spki, &p, 0x30);
+        NSUInteger q = 0;
+        if (sseq && TraeDERContent(sseq, &q, 0x30)) {
+            NSData *bits = TraeDERContent(sseq, &q, 0x03);
+            if (bits.length == 66) {
+                const uint8_t *bb = bits.bytes;
+                if (bb[0] == 0 && bb[1] == 0x04) point = [bits subdataWithRange:NSMakeRange(1, 65)];
+            }
+        }
+    }
+    if (scalar.length != 32 || point.length != 65) {
+        if (err) *err = TraeError(DeskCreditsErrorAuth, @"设备密钥不是 P-256 PEM，拆不出私钥");
+        return NULL;
+    }
+    NSMutableData *mat = [NSMutableData dataWithData:point];
+    [mat appendData:scalar];
+    NSDictionary *attrs = @{
+        (__bridge id)kSecAttrKeyType: (__bridge id)kSecAttrKeyTypeECSECPrimeRandom,
+        (__bridge id)kSecAttrKeyClass: (__bridge id)kSecAttrKeyClassPrivate,
+        (__bridge id)kSecAttrKeySizeInBits: @256,
+    };
+    CFErrorRef cfErr = NULL;
+    SecKeyRef key = SecKeyCreateWithData((__bridge CFDataRef)mat, (__bridge CFDictionaryRef)attrs, &cfErr);
+    if (!key && err) {
+        *err = TraeError(DeskCreditsErrorAuth, @"设备私钥导入失败：%@",
+                         ((__bridge NSError *)cfErr).localizedDescription ?: @"未知");
+    }
+    if (cfErr) CFRelease(cfErr);
+    return key;
+}
+
+// DeviceProof 签名：ECDSA-SHA256("POST\n{path}\n{clientID}\n{refreshToken}\n{ts}\n{nonce}")，base64。
+// timestamp/nonce 可注入，校验用固定值复算。
+NSString *DeskTraeRenewSignature(NSString *path, NSString *clientID, NSString *refreshToken,
+                                 NSString *privPEM, NSString *pubPEM,
+                                 NSInteger timestamp, NSString *nonce, NSError **err) {
+    SecKeyRef key = TraeCreateECPrivateKey(privPEM, pubPEM, err);
+    if (!key) return nil;
+    NSString *payload = [NSString stringWithFormat:@"POST\n%@\n%@\n%@\n%ld\n%@",
+                         path, clientID, refreshToken, (long)timestamp, nonce];
+    CFErrorRef cfErr = NULL;
+    NSData *sig = (__bridge_transfer NSData *)SecKeyCreateSignature(
+        key, kSecKeyAlgorithmECDSASignatureMessageX962SHA256,
+        (__bridge CFDataRef)[payload dataUsingEncoding:NSUTF8StringEncoding], &cfErr);
+    CFRelease(key);
+    if (!sig) {
+        if (err) *err = TraeError(DeskCreditsErrorAuth, @"续期签名失败：%@",
+                                 ((__bridge NSError *)cfErr).localizedDescription ?: @"未知");
+        if (cfErr) CFRelease(cfErr);
+        return nil;
+    }
+    if (cfErr) CFRelease(cfErr);
+    return [sig base64EncodedStringWithOptions:0];
+}
+
+// 设备密钥对：storage.json 的 iCubeAuthInfo://icube-dc:<deviceId> 条目，同一信封。
+NSDictionary *DeskTraeDeviceKeyPair(NSDictionary *storage, NSString **deviceIdOut, NSError **err) {
+    for (NSString *key in storage) {
+        if (![key hasPrefix:@"iCubeAuthInfo://icube-dc:"]) continue;
+        NSString *d = [key substringFromIndex:@"iCubeAuthInfo://icube-dc:".length];
+        if (!TraeLooksLikeDeviceId(d)) continue;
+        NSData *plain = DeskTraeDecryptStorageValue(storage[key], err);
+        if (!plain) return nil;
+        id obj = [NSJSONSerialization JSONObjectWithData:plain options:0 error:NULL];
+        if (![obj isKindOfClass:[NSDictionary class]] ||
+            !TraeString(((NSDictionary *)obj)[@"privateKeyPEM"]) ||
+            !TraeString(((NSDictionary *)obj)[@"publicKeyPEM"])) {
+            if (err) *err = TraeError(DeskCreditsErrorAuth, @"设备密钥条目里没有 PEM 密钥对");
+            return nil;
+        }
+        if (deviceIdOut) *deviceIdOut = d;
+        return obj;
+    }
+    if (err) *err = TraeError(DeskCreditsErrorMissing, @"storage.json 里没有设备密钥对（先在 Trae 里登录一次）");
+    return nil;
+}
+
+// 从 storage.json 路径反推 app bundle，读 product.json 拿 ClientID / IDEVersion。
+// Trae CN stable 的 ClientID 是 ono9krqynydwx5；读不到就用这个兜底。
+static NSDictionary *TraeAppProduct(NSString *storagePath) {
+    NSArray *parts = storagePath.pathComponents;
+    NSUInteger asIdx = [parts indexOfObject:@"Application Support"];
+    if (asIdx == NSNotFound || asIdx + 1 >= parts.count) return nil;
+    NSString *appName = parts[asIdx + 1];
+    NSString *pj = [NSString stringWithFormat:@"/Applications/%@.app/Contents/Resources/app/product.json", appName];
+    NSData *d = [NSData dataWithContentsOfFile:pj];
+    if (!d) return nil;
+    id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL];
+    return [obj isKindOfClass:[NSDictionary class]] ? obj : nil;
+}
+
+NSString *DeskTraeClientID(NSDictionary *product, BOOL *soloOut) {
+    NSString *name = TraeString(product[@"nameShort"]) ?: @"";
+    BOOL solo = [name.uppercaseString containsString:@"SOLO"];
+    if (soloOut) *soloOut = solo;
+    NSString *quality = TraeString(product[@"quality"]) ?: @"stable";
+    NSDictionary *auth = nil;
+    id ic = product[@"iCubeApp"];
+    if ([ic isKindOfClass:[NSDictionary class]]) {
+        id ac = ((NSDictionary *)ic)[@"authConfig"];
+        if ([ac isKindOfClass:[NSDictionary class]]) {
+            id t = ((NSDictionary *)ac)[solo ? @"SOLO" : @"TRAE"];
+            if ([t isKindOfClass:[NSDictionary class]]) auth = t;
+        }
+    }
+    NSString *cid = TraeString(auth[quality]);
+    if (cid.length) return cid;
+    return solo ? @"en1oxy7wnw8j9n" : @"ono9krqynydwx5";
+}
+
+static NSString *TraeSysctlString(const char *name) {
+    size_t len = 0;
+    if (sysctlbyname(name, NULL, &len, NULL, 0) != 0 || len == 0) return @"";
+    NSMutableData *d = [NSMutableData dataWithLength:len];
+    if (sysctlbyname(name, d.mutableBytes, &len, NULL, 0) != 0) return @"";
+    NSString *s = [[NSString alloc] initWithBytes:d.bytes length:len - 1 encoding:NSUTF8StringEncoding];
+    return s ?: @"";
+}
+
+// DeviceInfo：与 IDE _buildDeviceInfo 同字段。设备号/机器号/公钥是服务器校验的，其余是遥测。
+NSDictionary *DeskTraeDeviceInfo(NSString *deviceId, NSString *machineId, NSString *publicKeyPEM,
+                                 NSString *clientVersion, BOOL solo) {
+    NSOperatingSystemVersion v = [NSProcessInfo processInfo].operatingSystemVersion;
+    return @{
+        @"DeviceID": deviceId ?: @"",
+        @"MachineID": machineId ?: @"",
+        @"PlatformCode": solo ? @"SOLO_PC" : @"IDE_PC",
+        @"DeviceType": @"PC",
+        @"DeviceName": NSFullUserName() ?: @"",
+        @"DeviceModel": TraeSysctlString("hw.model"),
+        @"ClientVersion": clientVersion ?: @"",
+        @"DevicePublicKey": publicKeyPEM ?: @"",
+        @"DeviceBrand": @"Apple",
+        @"DeviceCPU": TraeSysctlString("machdep.cpu.brand_string"),
+        @"OSInfo": @"macOS",
+        @"OSVersion": [NSString stringWithFormat:@"%ld.%ld.%ld",
+                       (long)v.majorVersion, (long)v.minorVersion, (long)v.patchVersion],
+    };
+}
+
+// 续期请求体（纯函数）：与 IDE exchangeTokenByRefreshToken 的 body 同构。
+NSDictionary *DeskTraeRenewRequestBody(NSString *clientID, NSString *ideVersion, NSString *refreshToken,
+                                       NSDictionary *deviceInfo, NSString *privPEM, NSString *pubPEM,
+                                       NSInteger timestamp, NSString *nonce, NSError **err) {
+    NSString *sig = DeskTraeRenewSignature(@"/trae/api/v3/oauth/ExchangeToken", clientID, refreshToken,
+                                           privPEM, pubPEM, timestamp, nonce, err);
+    if (!sig) return nil;
+    return @{
+        @"ClientID": clientID,
+        @"ClientSecret": @"",
+        @"RefreshToken": refreshToken,
+        @"DeviceInfo": deviceInfo,
+        @"DeviceProof": @{@"Signature": sig, @"Timestamp": @(timestamp), @"Nonce": nonce},
+        @"IDEVersion": ideVersion,
+    };
+}
+
+// 续期结果写进 auth 字典（纯函数）：只换 token/refreshToken/三个时间戳，account/userRegion 等保留。
+// expiredAt 用 IDE 的 YLe 口径：TokenExpireAt 已过期且给了时长 → now+时长。
+NSDictionary *DeskTraeAuthByApplyingRenewResult(NSDictionary *auth, NSDictionary *result,
+                                                NSTimeInterval now, NSError **err) {
+    NSString *token = TraeString(result[@"Token"]);
+    NSString *refresh = TraeString(result[@"RefreshToken"]);
+    double tokenExp = TraeNumber(result[@"TokenExpireAt"], 0);      // 毫秒
+    double refreshExp = TraeNumber(result[@"RefreshExpireAt"], 0);  // 毫秒
+    double duration = TraeNumber(result[@"TokenExpireDuration"], 0);
+    if (token.length == 0 || refresh.length == 0 || tokenExp <= 0 || refreshExp <= 0) {
+        if (err) *err = TraeError(DeskCreditsErrorAPI, @"续期返回缺少 Token/RefreshToken/过期时间");
+        return nil;
+    }
+    double expSec = tokenExp / 1000.0;
+    if (now > expSec && duration > 0) expSec = now + duration / 1000.0;
+    NSMutableDictionary *out = [auth mutableCopy];
+    out[@"token"] = token;
+    out[@"refreshToken"] = refresh;
+    out[@"expiredAt"] = TraeISOFromEpoch(expSec);
+    out[@"refreshExpiredAt"] = TraeISOFromEpoch(refreshExp / 1000.0);
+    out[@"tokenReleaseAt"] = TraeISOFromEpoch(now);
+    return out;
+}
+
+// 续期策略（纯函数）：剩 <3 天（含已过期）且 IDE 没运行才续；到期时间未知不续。
+BOOL DeskTraeShouldAutoRenew(NSTimeInterval expiresAt, NSTimeInterval now, BOOL ideRunning) {
+    if (expiresAt <= 0 || ideRunning) return NO;
+    return (expiresAt - now) < 3 * 86400.0;
+}
+
+// refreshToken 被服务器判死的错误码（IDE 同款名单）：命中就别再拿同一个 RT 重试。
+BOOL DeskTraeRenewErrorIsFatal(NSString *code) {
+    if (![code isKindOfClass:[NSString class]]) return NO;
+    return [@[@"20324", @"20101", @"20315", @"20125", @"20126", @"20401", @"20403"] containsObject:code];
+}
+
+// IDE 是否在运行：bundle id 前缀 cn.trae（含 helper）或进程名 Trae 开头。
+BOOL DeskTraeIDERunning(void) {
+    for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"cn.trae.app"]) {
+        (void)app;
+        return YES;
+    }
+    for (NSRunningApplication *app in [[NSWorkspace sharedWorkspace] runningApplications]) {
+        NSString *bid = app.bundleIdentifier.lowercaseString ?: @"";
+        NSString *name = app.localizedName.lowercaseString ?: @"";
+        if ([bid hasPrefix:@"cn.trae"] || [name hasPrefix:@"trae"]) return YES;
+    }
+    return NO;
 }
 
 DeskCreditsClaimResult *DeskTraeClaimResultFromResponse(NSDictionary *json) {
@@ -278,6 +607,8 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
     c.deviceId = _deviceId;
     c.tokenExpiresAt = _tokenExpiresAt;
     c.tokenSpanDays = _tokenSpanDays;
+    c.refreshExpiresAt = _refreshExpiresAt;
+    c.renewedAt = _renewedAt;
     c.hasStatus = _hasStatus;
     c.enabled = _enabled;
     c.checkedIn = _checkedIn;
@@ -304,6 +635,8 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
     if (_planTier) d[@"plan"] = _planTier;
     d[@"exp"] = @(_tokenExpiresAt);
     d[@"span"] = @(_tokenSpanDays);
+    d[@"refreshExp"] = @(_refreshExpiresAt);
+    d[@"renewedAt"] = @(_renewedAt);
     d[@"hasStatus"] = @(_hasStatus);
     d[@"enabled"] = @(_enabled);
     d[@"checkedIn"] = @(_checkedIn);
@@ -328,6 +661,8 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
     s.planTier = TraeString(d[@"plan"]) ?: @"";
     s.tokenExpiresAt = TraeNumber(d[@"exp"], 0);
     s.tokenSpanDays = TraeNumber(d[@"span"], 0);
+    s.refreshExpiresAt = TraeNumber(d[@"refreshExp"], 0);
+    s.renewedAt = TraeNumber(d[@"renewedAt"], 0);
     s.hasStatus = TraeBool(d[@"hasStatus"], NO);
     s.enabled = TraeBool(d[@"enabled"], NO);
     s.checkedIn = TraeBool(d[@"checkedIn"], NO);
@@ -350,11 +685,15 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
     dispatch_queue_t _queue;
     DeskTraeSnapshot *_snapshot;
     NSString *_token, *_uid, *_deviceId, *_nickname, *_planTier, *_host;
-    NSTimeInterval _tokenExpiresAt, _tokenIssuedAt;
+    NSTimeInterval _tokenExpiresAt, _tokenIssuedAt, _refreshExpiresAt;
     NSString *_statePath;
     NSTimeInterval _lastClaimAttempt;
     NSString *_lastClaimDay;
     NSInteger _claimAttempts;
+    // 自动续期节流：一天最多 6 次、失败隔 30 分钟；被判死的 refreshToken 不再重试
+    NSTimeInterval _lastRenewAttempt, _lastRenewAt;
+    NSString *_renewDay, *_renewBlockedRT;
+    NSInteger _renewAttempts;
 }
 
 - (instancetype)init {
@@ -435,6 +774,7 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
         _host = creds[@"host"] ?: @"https://api.trae.cn";
         _tokenExpiresAt = TraeNumber(creds[@"expiresAt"], 0);
         _tokenIssuedAt = TraeNumber(creds[@"issuedAt"], 0);
+        _refreshExpiresAt = TraeNumber(creds[@"refreshExpiresAt"], 0);
     }
     return YES;
 }
@@ -447,6 +787,8 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
         s.planTier = _planTier.length ? _planTier : @"";
         s.deviceId = _deviceId ?: @"";
         s.tokenExpiresAt = _tokenExpiresAt;
+        s.refreshExpiresAt = _refreshExpiresAt;
+        s.renewedAt = _lastRenewAt;
         double span = (_tokenExpiresAt > _tokenIssuedAt && _tokenIssuedAt > 0)
             ? (_tokenExpiresAt - _tokenIssuedAt) / 86400.0 : 14.0;
         s.tokenSpanDays = span > 0 ? span : 14.0;
@@ -457,6 +799,225 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
     @synchronized (self) {
         return _tokenExpiresAt > 0 && _tokenExpiresAt <= [NSDate date].timeIntervalSince1970;
     }
+}
+
+#pragma mark 自动续期
+
+// 过期提示：区分「refreshToken 判死（要重登）」「IDE 开着（它自己续）」「续期暂时没成功」
+- (NSString *)expiredMessage {
+    if (_renewBlockedRT.length) return @"登录态已失效，打开 Trae 重新登录一次";
+    if (DeskTraeIDERunning()) return @"登录令牌已过期，Trae 正在运行，等它自动续期";
+    return @"登录令牌已过期，自动续期暂未成功，稍候重试或打开 Trae";
+}
+
+// 原始 auth 字典（含 refreshToken）；DeskTraeStorageCredentials 刻意不暴露 RT，续期这里单独解。
+static NSDictionary *TraeRawAuth(NSDictionary *storage, NSError **err) {
+    NSData *plain = DeskTraeDecryptStorageValue(TraeString(storage[@"iCubeAuthInfo://icube.cloudide"]), err);
+    if (!plain) return nil;
+    id obj = [NSJSONSerialization JSONObjectWithData:plain options:0 error:NULL];
+    if (![obj isKindOfClass:[NSDictionary class]]) {
+        if (err) *err = TraeError(DeskCreditsErrorJSON, @"登录态解密后不是 JSON 对象");
+        return nil;
+    }
+    return obj;
+}
+
+// x-cloudide-token 头的 POST（ExchangeToken / GetUserInfo 用这套，和签到接口的 Authorization 不同）
+- (NSDictionary *)postCloudIDE:(NSString *)path body:(NSDictionary *)body
+                         token:(NSString *)token host:(NSString *)host error:(NSError **)err {
+    NSURL *url = [NSURL URLWithString:[host stringByAppendingString:path]];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.HTTPMethod = @"POST";
+    req.timeoutInterval = 60.0;
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [req setValue:token ?: @"" forHTTPHeaderField:@"x-cloudide-token"];
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body ?: @{} options:0 error:NULL];
+    __block NSData *payload = nil;
+    __block NSInteger status = 0;
+    __block NSError *netErr = nil;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:req
+        completionHandler:^(NSData *data, NSURLResponse *resp, NSError *e) {
+            payload = data; netErr = e;
+            if ([resp isKindOfClass:[NSHTTPURLResponse class]]) status = ((NSHTTPURLResponse *)resp).statusCode;
+            dispatch_semaphore_signal(sem);
+        }];
+    [task resume];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 65 * NSEC_PER_SEC));
+    if (netErr) {
+        if (err) *err = TraeError(DeskCreditsErrorNetwork, @"网络失败：%@", netErr.localizedDescription);
+        return nil;
+    }
+    if (status != 200) {
+        if (err) *err = TraeError(DeskCreditsErrorHTTP, @"HTTP %ld", (long)status);
+        return nil;
+    }
+    id obj = payload ? [NSJSONSerialization JSONObjectWithData:payload options:0 error:NULL] : nil;
+    if (![obj isKindOfClass:[NSDictionary class]]) {
+        if (err) *err = TraeError(DeskCreditsErrorJSON, @"接口返回不是 JSON 对象");
+        return nil;
+    }
+    return obj;
+}
+
+// 新 token 先 GetUserInfo 验活，验不过不写回（旧 token 还能用到过期）
+- (BOOL)validateToken:(NSString *)token host:(NSString *)host ideVersion:(NSString *)ver error:(NSError **)err {
+    NSDictionary *resp = [self postCloudIDE:@"/cloudide/api/v3/trae/GetUserInfo"
+                                       body:@{@"ReqSource": @"IDE", @"IDEVersion": ver ?: @""}
+                                      token:token host:host error:err];
+    if (!resp) return NO;
+    NSDictionary *result = [resp[@"Result"] isKindOfClass:[NSDictionary class]] ? resp[@"Result"] : nil;
+    if (TraeString(result[@"UserID"]).length == 0) {
+        if (err) *err = TraeError(DeskCreditsErrorAuth, @"新令牌 GetUserInfo 验活失败");
+        return NO;
+    }
+    return YES;
+}
+
+// 写回：重读 storage.json → 只换 auth 信封 → 备份原件 → 原子写、保留权限。其余键一个不动。
+BOOL DeskTraeWriteBackRenew(NSString *storagePath, NSDictionary *newAuth,
+                            NSString *backupPath, NSError **err) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSData *orig = [NSData dataWithContentsOfFile:storagePath];
+    if (!orig) {
+        if (err) *err = TraeError(DeskCreditsErrorMissing, @"写回前读不到 storage.json");
+        return NO;
+    }
+    id obj = [NSJSONSerialization JSONObjectWithData:orig options:0 error:NULL];
+    if (![obj isKindOfClass:[NSDictionary class]]) {
+        if (err) *err = TraeError(DeskCreditsErrorJSON, @"写回前 storage.json 解析失败");
+        return NO;
+    }
+    NSData *authData = [NSJSONSerialization dataWithJSONObject:newAuth options:0 error:NULL];
+    NSString *enc = DeskTraeEncryptStorageValue(authData, err);
+    if (!enc) return NO;
+    NSMutableDictionary *storage = [obj mutableCopy];
+    storage[@"iCubeAuthInfo://icube.cloudide"] = enc;
+    NSData *out = [NSJSONSerialization dataWithJSONObject:storage options:0 error:NULL];
+    if (!out) {
+        if (err) *err = TraeError(DeskCreditsErrorJSON, @"写回序列化失败");
+        return NO;
+    }
+    if (backupPath.length) {
+        [orig writeToFile:backupPath options:NSDataWritingAtomic error:NULL];
+        [fm setAttributes:@{NSFilePosixPermissions: @0600} ofItemAtPath:backupPath error:NULL];
+    }
+    NSNumber *perm = [fm attributesOfItemAtPath:storagePath error:NULL][NSFilePosixPermissions];
+    if (![out writeToFile:storagePath options:NSDataWritingAtomic error:err]) return NO;
+    if (perm) [fm setAttributes:@{NSFilePosixPermissions: perm} ofItemAtPath:storagePath error:NULL];
+    return YES;
+}
+
+// 强制续期（命令行/手动用）：不看剩余天数，但仍守「IDE 没运行」与「RT 没被判死」。
+- (BOOL)renewLoginForceSync:(NSError **)err {
+    if (DeskTraeIDERunning()) {
+        if (err) *err = TraeError(DeskCreditsErrorAuth, @"Trae 正在运行，续期会踢掉 IDE；关掉 Trae 再续，或让它自己续");
+        return NO;
+    }
+    NSData *data = _storagePath.length ? [NSData dataWithContentsOfFile:_storagePath] : nil;
+    if (!data) {
+        if (err) *err = TraeError(DeskCreditsErrorMissing, @"读不到 storage.json");
+        return NO;
+    }
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![obj isKindOfClass:[NSDictionary class]]) {
+        if (err) *err = TraeError(DeskCreditsErrorJSON, @"storage.json 解析失败");
+        return NO;
+    }
+    NSDictionary *storage = obj;
+    NSDictionary *auth = TraeRawAuth(storage, err);
+    if (!auth) return NO;
+    NSString *rt = TraeString(auth[@"refreshToken"]);
+    NSString *oldToken = TraeString(auth[@"token"]);
+    NSString *host = TraeString(auth[@"host"]) ?: @"https://api.trae.cn";
+    if (rt.length == 0) {
+        if (err) *err = TraeError(DeskCreditsErrorAuth, @"登录态里没有 refreshToken，打开 Trae 重新登录一次");
+        return NO;
+    }
+    if (_renewBlockedRT.length && [_renewBlockedRT isEqualToString:rt]) {
+        if (err) *err = TraeError(DeskCreditsErrorAuth, @"refreshToken 已失效，打开 Trae 重新登录一次");
+        return NO;
+    }
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    NSTimeInterval rtExp = TraeEpochFromISO(TraeString(auth[@"refreshExpiredAt"]));
+    if (rtExp > 0 && rtExp <= now) {
+        _renewBlockedRT = rt;
+        if (err) *err = TraeError(DeskCreditsErrorAuth, @"refreshToken 已过期，打开 Trae 重新登录一次");
+        return NO;
+    }
+    NSString *deviceId = nil;
+    NSDictionary *pair = DeskTraeDeviceKeyPair(storage, &deviceId, err);
+    if (!pair) return NO;
+    NSString *machineId = TraeString(storage[@"telemetry.machineId"]) ?: @"";
+    NSDictionary *product = TraeAppProduct(_storagePath);
+    BOOL solo = NO;
+    NSString *clientID = DeskTraeClientID(product, &solo);
+    NSString *ideVersion = TraeString(product[@"appVersion"]) ?: @"3.4.15";
+    NSDictionary *devInfo = DeskTraeDeviceInfo(deviceId, machineId, pair[@"publicKeyPEM"], ideVersion, solo);
+    unsigned char nb[16];
+    if (SecRandomCopyBytes(kSecRandomDefault, sizeof(nb), nb) != errSecSuccess) {
+        if (err) *err = TraeError(DeskCreditsErrorAuth, @"nonce 生成失败");
+        return NO;
+    }
+    NSMutableString *nonce = [NSMutableString new];
+    for (int i = 0; i < 16; i++) [nonce appendFormat:@"%02x", nb[i]];
+    NSDictionary *body = DeskTraeRenewRequestBody(clientID, ideVersion, rt, devInfo,
+                                                  pair[@"privateKeyPEM"], pair[@"publicKeyPEM"],
+                                                  (NSInteger)now, nonce, err);
+    if (!body) return NO;
+    NSDictionary *resp = [self postCloudIDE:@"/trae/api/v3/oauth/ExchangeToken"
+                                       body:body token:oldToken host:host error:err];
+    if (!resp) return NO;
+    NSDictionary *meta = [resp[@"ResponseMetadata"] isKindOfClass:[NSDictionary class]] ? resp[@"ResponseMetadata"] : nil;
+    NSDictionary *eobj = [meta[@"Error"] isKindOfClass:[NSDictionary class]] ? meta[@"Error"] : nil;
+    NSString *errCode = TraeString(eobj[@"Code"]);
+    if (errCode.length) {
+        if (DeskTraeRenewErrorIsFatal(errCode)) _renewBlockedRT = rt;
+        if (err) *err = TraeError(DeskCreditsErrorAPI, @"续期被拒：%@ %@", errCode,
+                                 TraeString(eobj[@"Message"]) ?: @"");
+        return NO;
+    }
+    NSDictionary *result = [resp[@"Result"] isKindOfClass:[NSDictionary class]] ? resp[@"Result"] : nil;
+    if (!result) {
+        if (err) *err = TraeError(DeskCreditsErrorAPI, @"续期返回没有 Result");
+        return NO;
+    }
+    if (![self validateToken:TraeString(result[@"Token"]) host:host ideVersion:ideVersion error:err]) return NO;
+    // 写回前最后一道守卫：这几秒里 IDE 可能刚启动
+    if (DeskTraeIDERunning()) {
+        if (err) *err = TraeError(DeskCreditsErrorAuth, @"Trae 刚启动，放弃写回以免踢掉它");
+        return NO;
+    }
+    NSDictionary *newAuth = DeskTraeAuthByApplyingRenewResult(auth, result, now, err);
+    if (!newAuth) return NO;
+    NSString *backup = [[_statePath stringByDeletingLastPathComponent]
+                        stringByAppendingPathComponent:@"trae_storage_backup.json"];
+    if (!DeskTraeWriteBackRenew(_storagePath, newAuth, backup, err)) return NO;
+    _lastRenewAt = now;
+    _renewBlockedRT = nil;
+    [self reloadCredentials:NULL];
+    DeskTraeSnapshot *s = [self.snapshot copy];
+    [self applyCredentialsTo:s];
+    [self publish:s];
+    [self note:@"自动续期成功：令牌延到 %@（剩 %.0f 天）",
+          TraeISOFromEpoch(_tokenExpiresAt), MAX(0.0, (_tokenExpiresAt - now) / 86400.0)];
+    return YES;
+}
+
+// 调度口：剩 <3 天（含过期）且 IDE 没运行才续；一天最多 6 次、失败隔 30 分钟。
+- (BOOL)renewLoginIfNeeded:(NSError **)err {
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    BOOL ideRunning = DeskTraeIDERunning();
+    @synchronized (self) {
+        if (!DeskTraeShouldAutoRenew(_tokenExpiresAt, now, ideRunning)) return NO;
+    }
+    NSString *today = DeskCreditsDayKey(now);
+    if (![_renewDay isEqualToString:today]) { _renewDay = today; _renewAttempts = 0; }
+    if (_renewAttempts >= 6) return NO;
+    if (_lastRenewAttempt > 0 && now - _lastRenewAttempt < 1800) return NO;
+    _lastRenewAttempt = now;
+    _renewAttempts++;
+    return [self renewLoginForceSync:err];
 }
 
 - (BOOL)load {
@@ -473,7 +1034,7 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
         s.lastError = err.localizedDescription;
     } else if ([self tokenExpired]) {
         s.phase = DeskTraePhaseNeedsAuth;
-        s.lastError = @"登录令牌已过期，打开 Trae 重新登录后自动恢复";
+        s.lastError = [self expiredMessage];
     } else if (s.phase == DeskTraePhaseUnknown) {
         s.phase = s.hasStatus ? DeskTraePhaseReady : DeskTraePhaseUnknown;
     }
@@ -600,9 +1161,11 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
         return NO;
     }
     [self applyCredentialsTo:s];
+    [self renewLoginIfNeeded:NULL];
+    [self applyCredentialsTo:s];
     if ([self tokenExpired]) {
         s.phase = DeskTraePhaseNeedsAuth;
-        s.lastError = @"登录令牌已过期，打开 Trae 重新登录后自动恢复";
+        s.lastError = [self expiredMessage];
         [self publish:s];
         if (err) *err = TraeError(DeskCreditsErrorAuth, @"%@", s.lastError);
         return NO;
@@ -665,9 +1228,11 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
         return r;
     }
     [self applyCredentialsTo:s];
+    [self renewLoginIfNeeded:NULL];
+    [self applyCredentialsTo:s];
     if ([self tokenExpired]) {
         s.phase = DeskTraePhaseNeedsAuth;
-        s.lastError = @"登录令牌已过期，打开 Trae 重新登录后自动恢复";
+        s.lastError = [self expiredMessage];
         [self publish:s];
         r.outcome = DeskCreditsClaimOutcomeNotAuthorized;
         r.message = s.lastError;
@@ -770,11 +1335,15 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
         // 只比较 uid/令牌到期，够判断 IDE 是否换了登录态
         credsChanged = ![s.uid isEqualToString:_uid] || fabs(s.tokenExpiresAt - _tokenExpiresAt) > 1;
     }
+    if ([self renewLoginIfNeeded:NULL]) {
+        [self applyCredentialsTo:s];
+        credsChanged = YES;
+    }
     if ([self tokenExpired]) {
         if (s.phase != DeskTraePhaseNeedsAuth) {
             [self applyCredentialsTo:s];
             s.phase = DeskTraePhaseNeedsAuth;
-            s.lastError = @"登录令牌已过期，打开 Trae 重新登录后自动恢复";
+            s.lastError = [self expiredMessage];
             [self publish:s];
         }
         return;

@@ -1,0 +1,1072 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CREDITS · 打开应用按钮 · Demo</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --paper: #e2f6ff;
+    --cyan: #70d8ff;
+    --cyan-bright: #b2eeff;
+    --muted: #7eb0ce;
+    --amber: #ffc46b;
+    --red: #ff8a7a;
+    --ink: #0a1a2a;
+    --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #060c14; color: var(--paper); }
+  body {
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background:
+      radial-gradient(1100px 680px at 78% -12%, rgba(42, 104, 150, .24), transparent 62%),
+      radial-gradient(900px 620px at 4% 100%, rgba(112, 216, 255, .07), transparent 60%);
+  }
+  button { font: inherit; }
+  .page { position: relative; z-index: 1; max-width: 1180px; margin: 0 auto; padding: 26px 32px 72px; }
+
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding-bottom: 18px; border-bottom: 1px solid rgba(112, 216, 255, .10);
+  }
+  .brand {
+    display: flex; align-items: center; gap: 8px;
+    font-family: var(--mono); font-size: 11px; letter-spacing: .16em; color: var(--muted);
+  }
+  .brand .dot { width: 6px; height: 6px; background: var(--cyan); box-shadow: 0 0 8px rgba(112, 216, 255, .7); }
+  .brand b { color: var(--paper); font-weight: 600; }
+  .badge {
+    font-family: var(--mono); font-size: 10px; letter-spacing: .08em;
+    color: var(--amber); border: 1px solid rgba(255, 196, 107, .35);
+    background: rgba(255, 196, 107, .06); padding: 4px 9px; border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .hero {
+    display: grid; grid-template-columns: 1.25fr .75fr; gap: 40px;
+    align-items: end; padding: 42px 0 30px;
+  }
+  .eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: .18em; color: var(--cyan); margin-bottom: 10px; }
+  h1 { font-size: clamp(30px, 3.6vw, 46px); line-height: 1.04; letter-spacing: -.03em; margin: 0 0 12px; font-weight: 650; }
+  h1 em { font-style: normal; color: var(--cyan); }
+  .hero p { max-width: 690px; color: #b7d3e4; font-size: 14px; line-height: 1.8; margin: 0; }
+  .hero p b { color: var(--paper); font-weight: 600; }
+  .hero-side {
+    border-left: 1px solid rgba(112, 216, 255, .18);
+    padding-left: 20px; display: grid; gap: 9px;
+  }
+  .hero-side div { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: baseline; font-size: 11.5px; color: #a9c6d8; }
+  .hero-side b { font-family: var(--mono); font-size: 9px; letter-spacing: .06em; color: var(--cyan); font-weight: 500; }
+  .hero-side span { color: var(--paper); }
+
+  .demo-panel {
+    position: relative;
+    border: 1px solid rgba(112, 216, 255, .14);
+    background: rgba(8, 18, 30, .55);
+    border-radius: 18px;
+    padding: 16px;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .35);
+  }
+
+  .controls {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px;
+    padding: 2px 4px 14px;
+    border-bottom: 1px solid rgba(112, 216, 255, .09);
+  }
+  .control-group { display: flex; align-items: center; gap: 6px; }
+  .control-label {
+    font-family: var(--mono); font-size: 9px; letter-spacing: .1em;
+    color: rgba(126, 176, 206, .7); margin-right: 2px; white-space: nowrap;
+  }
+  .controls button {
+    appearance: none; border: 1px solid rgba(112, 216, 255, .16);
+    background: rgba(8, 18, 30, .5); color: rgba(226, 246, 255, .68);
+    border-radius: 7px; padding: 4px 9px; cursor: pointer;
+    font-family: var(--mono); font-size: 10px; letter-spacing: .02em;
+    transition: color .15s ease, border-color .15s ease, background .15s ease;
+  }
+  .controls button:hover { border-color: rgba(112, 216, 255, .42); color: var(--paper); }
+  .controls button.on {
+    color: #06141f; background: var(--cyan); border-color: var(--cyan);
+    font-weight: 700;
+  }
+
+  .stage {
+    position: relative;
+    margin-top: 14px;
+    padding: 46px 24px 20px;
+    border-radius: 13px;
+    overflow: auto;
+    border: 1px solid rgba(112, 216, 255, .08);
+    background:
+      radial-gradient(720px 340px at 50% 12%, rgba(28, 82, 118, .46), transparent 70%),
+      radial-gradient(540px 300px at 18% 100%, rgba(12, 46, 64, .52), transparent 72%),
+      linear-gradient(145deg, #07121e 0%, #0a1b2a 52%, #06101a 100%);
+  }
+  .stage::before {
+    content: "";
+    position: absolute; inset: 0; pointer-events: none; z-index: 0;
+    background:
+      linear-gradient(rgba(112, 216, 255, .035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(112, 216, 255, .035) 1px, transparent 1px);
+    background-size: 32px 32px;
+    mask-image: radial-gradient(ellipse at center, black 18%, transparent 76%);
+  }
+  .stage::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 0;
+    box-shadow: inset 0 0 80px rgba(0, 0, 0, .5);
+  }
+  .stage-marker {
+    position: absolute; top: 14px; left: 18px; z-index: 3;
+    display: flex; align-items: center; gap: 7px;
+    font-family: var(--mono); font-size: 9px; letter-spacing: .16em; color: rgba(126, 176, 206, .72);
+    pointer-events: none;
+  }
+  .stage-marker i { width: 9px; height: 9px; border: 1px solid rgba(112, 216, 255, .55); position: relative; }
+  .stage-marker i::before, .stage-marker i::after { content: ""; position: absolute; background: rgba(112, 216, 255, .55); }
+  .stage-marker i::before { left: 4px; top: -3px; width: 1px; height: 15px; }
+  .stage-marker i::after { top: 4px; left: -3px; height: 1px; width: 15px; }
+
+  .stage-inner { position: relative; z-index: 1; width: 100%; }
+  .widget-shell { position: relative; margin: 0 auto; transform-origin: top left; }
+
+  /* ---------- 组件本体：700×132 ---------- */
+  .credits-widget {
+    position: relative;
+    width: 700px;
+    height: 132px;
+    padding: 10px 12px 8px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-rows: 114px;
+    column-gap: 10px;
+    border-radius: 14px;
+    border: 1px solid rgba(112, 216, 255, .16);
+    background: linear-gradient(180deg, rgba(10, 26, 42, .82), rgba(7, 17, 29, .76));
+    backdrop-filter: blur(18px) saturate(1.25);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    box-shadow: 0 26px 70px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .04);
+    transform-origin: top left;
+  }
+  .credits-widget::before {
+    content: ""; position: absolute; inset: 0; border-radius: 14px; pointer-events: none;
+    background: radial-gradient(800px 240px at 50% -20%, rgba(112, 216, 255, .10), transparent 70%);
+  }
+  .corner {
+    position: absolute; width: 13px; height: 13px;
+    border-color: rgba(112, 216, 255, .45); border-style: solid; pointer-events: none; z-index: 3;
+  }
+  .corner.tl { top: 6px; left: 6px; border-width: 1.2px 0 0 1.2px; }
+  .corner.tr { top: 6px; right: 6px; border-width: 1.2px 1.2px 0 0; }
+  .corner.bl { bottom: 6px; left: 6px; border-width: 0 0 1.2px 1.2px; }
+  .corner.br { bottom: 6px; right: 6px; border-width: 0 1.2px 1.2px 0; }
+
+  .tile {
+    position: relative;
+    height: 114px;
+    border-radius: 9px;
+    border: 1px solid rgba(112, 216, 255, .14);
+    background: linear-gradient(180deg, rgba(10, 26, 42, .66), rgba(8, 20, 34, .54));
+    padding: 7px 9px;
+    overflow: hidden;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035);
+    cursor: default;
+  }
+  .tile::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(240px 80px at 20% -10%, rgba(112, 216, 255, .06), transparent 70%);
+  }
+  .tile.refreshing { animation: tile-refresh .65s ease; }
+  @keyframes tile-refresh {
+    0% { border-color: rgba(112, 216, 255, .14); }
+    35% { border-color: rgba(112, 216, 255, .38); }
+    100% { border-color: rgba(112, 216, 255, .14); }
+  }
+
+  .tile-head { position: relative; z-index: 2; display: flex; align-items: center; gap: 5px; height: 20px; }
+  .led { width: 5px; height: 5px; background: var(--cyan); flex: none; box-shadow: 0 0 6px rgba(112, 216, 255, .5); }
+  .led.amber { background: var(--amber); box-shadow: 0 0 6px rgba(255, 196, 107, .45); }
+  .led.red { background: var(--red); box-shadow: 0 0 6px rgba(255, 138, 122, .45); }
+  .led.off { background: transparent; box-shadow: none; border: 1px solid rgba(126, 176, 206, .55); }
+  .name {
+    font-size: 10.5px; font-weight: 600; letter-spacing: .01em;
+    color: var(--paper); white-space: nowrap;
+  }
+
+  /* 顶行右侧：带文字的打开按钮，不再是独立小图标 */
+  .open-btn {
+    margin-left: auto; flex: none;
+    appearance: none;
+    height: 20px; min-width: 54px; padding: 0 9px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    border: 1px solid rgba(226, 246, 255, .22);
+    border-radius: 6px;
+    background: rgba(226, 246, 255, .035);
+    color: rgba(226, 246, 255, .86);
+    font-family: var(--sans); font-size: 9px; font-weight: 600; letter-spacing: .02em;
+    line-height: 1; white-space: nowrap; cursor: pointer;
+    transition: color .14s ease, border-color .14s ease, background .14s ease, transform .12s ease;
+  }
+  .open-btn .open-arrow {
+    display: block; width: 9px; height: 9px; flex: none;
+    color: rgba(112, 216, 255, .72);
+    transition: color .14s ease;
+  }
+  .open-btn:hover {
+    border-color: rgba(112, 216, 255, .55);
+    background: rgba(112, 216, 255, .09);
+    color: var(--paper);
+  }
+  .open-btn:hover .open-arrow { color: var(--cyan-bright); }
+  .open-btn:active { background: rgba(112, 216, 255, .16); transform: translateY(.5px); }
+  .open-btn:focus-visible, .pill:focus-visible { outline: 1px solid var(--cyan-bright); outline-offset: 1px; }
+  .open-btn.firing { animation: open-fire .34s cubic-bezier(.2, .8, .2, 1); }
+  @keyframes open-fire {
+    0% { box-shadow: 0 0 0 0 rgba(112, 216, 255, .45); }
+    100% { box-shadow: 0 0 0 6px rgba(112, 216, 255, 0); }
+  }
+
+  .plan {
+    position: relative; z-index: 1;
+    margin-top: 1px; height: 8px; line-height: 8px;
+    font-family: var(--mono); font-size: 7.4px; letter-spacing: .02em;
+    color: rgba(226, 246, 255, .72);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .plan .warn { color: var(--amber); }
+
+  .balance {
+    position: relative; z-index: 1;
+    margin-top: 2px; height: 22px; line-height: 22px;
+    display: flex; align-items: baseline; gap: 4px;
+    font-family: var(--mono); font-size: 22px; font-weight: 700;
+    letter-spacing: -.02em; color: var(--paper);
+    font-variant-numeric: tabular-nums;
+  }
+  .balance .unit { font-size: 7.5px; font-weight: 400; color: rgba(226, 246, 255, .72); letter-spacing: 0; }
+
+  /* 状态行：今日结果 + 最近签到 + 手动签到胶囊 */
+  .status {
+    position: relative; z-index: 2;
+    margin-top: 3px; height: 13px;
+    display: flex; align-items: center; gap: 6px;
+    font-size: 9.5px; font-weight: 600; color: var(--cyan);
+  }
+  .status.amber { color: var(--amber); }
+  .status.red { color: var(--red); }
+  .status.muted { color: var(--muted); }
+  .status-text {
+    flex: 1 1 auto; min-width: 0; line-height: 13px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .last-event {
+    flex: none; font-family: var(--mono); font-size: 7.8px; font-weight: 500;
+    line-height: 13px; color: rgba(226, 246, 255, .78); letter-spacing: .01em; white-space: nowrap;
+  }
+  .status.amber .last-event { color: rgba(126, 176, 206, .76); }
+  .status.red .last-event { display: none; }
+
+  .pill {
+    --pill-color: var(--cyan);
+    --pill-border: rgba(112, 216, 255, .85);
+    --pill-bg: rgba(112, 216, 255, .10);
+    flex: none;
+    appearance: none;
+    height: 13px; min-width: 34px; padding: 0 5px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--pill-border);
+    border-radius: 6.5px;
+    background: var(--pill-bg);
+    color: var(--pill-color);
+    font-family: var(--mono); font-size: 7.5px; font-weight: 700; line-height: 1;
+    white-space: nowrap; cursor: pointer;
+    transition: filter .14s ease, transform .12s ease;
+  }
+  .pill.amber { --pill-color: var(--amber); --pill-border: rgba(255, 196, 107, .85); --pill-bg: rgba(255, 196, 107, .08); }
+  .pill.red { --pill-color: var(--red); --pill-border: rgba(255, 138, 122, .82); --pill-bg: rgba(255, 138, 122, .08); }
+  .pill.muted { --pill-color: var(--muted); --pill-border: rgba(126, 176, 206, .40); --pill-bg: rgba(126, 176, 206, .05); }
+  .pill:hover { filter: brightness(1.18); }
+  .pill:active { transform: translateY(.5px); }
+
+  .record-inline {
+    position: absolute; z-index: 2;
+    left: 9px; right: 9px; top: 79px; height: 9px;
+    display: flex; align-items: baseline; gap: 3px;
+    white-space: nowrap;
+  }
+  .record-inline .rlabel { font-size: 7px; line-height: 9px; color: rgba(226, 246, 255, .70); letter-spacing: .02em; }
+  .record-inline .rvalue {
+    font-family: var(--mono); font-size: 9.2px; line-height: 9px; font-weight: 700;
+    color: var(--paper); letter-spacing: -.01em; font-variant-numeric: tabular-nums;
+  }
+  .record-inline .runit { font-family: var(--mono); font-size: 6.8px; color: rgba(226, 246, 255, .68); }
+  .record-inline .rdate { margin-left: auto; font-family: var(--mono); font-size: 7px; color: rgba(226, 246, 255, .72); }
+  .record-inline.new .rvalue { color: var(--cyan-bright); text-shadow: 0 0 8px rgba(178, 238, 255, .45); }
+  .record-inline.new .rdate { color: var(--cyan-bright); }
+  .record-inline.flash .rvalue, .record-inline.flash .rdate { animation: record-flash 1s cubic-bezier(.2, .8, .2, 1); }
+  @keyframes record-flash {
+    0% { color: var(--cyan-bright); text-shadow: 0 0 12px rgba(178, 238, 255, .85); }
+    100% { color: inherit; text-shadow: none; }
+  }
+  .tri {
+    width: 0; height: 0; align-self: center; margin-left: 1px;
+    border-left: 2.6px solid transparent; border-right: 2.6px solid transparent;
+    border-bottom: 4px solid var(--cyan-bright);
+    filter: drop-shadow(0 0 3px rgba(178, 238, 255, .55));
+  }
+
+  .record-rail {
+    position: absolute; z-index: 2;
+    left: 9px; right: 9px; top: 89.5px; height: 4px;
+    display: flex; align-items: flex-end; gap: .45px;
+  }
+  .record-rail::before {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px;
+    background: rgba(126, 176, 206, .12);
+  }
+  .record-rail i {
+    position: relative; display: block; flex: 1 1 0; min-width: 0;
+    height: 2px; background: rgba(112, 216, 255, .30);
+  }
+  .record-rail i.gap { height: 1px; background: rgba(126, 176, 206, .10); }
+  .record-rail i.peak { height: 4px; background: var(--cyan-bright); box-shadow: 0 0 5px rgba(178, 238, 255, .55); }
+  .record-rail i.today { height: 3px; background: var(--amber); }
+  .record-rail i.today.peak { background: var(--cyan-bright); }
+  .record-rail i.today.peak::after {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--amber);
+  }
+
+  .tile-foot {
+    position: absolute; z-index: 2;
+    left: 9px; right: 9px; bottom: 7px; height: 10px;
+    display: flex; align-items: center; gap: 5px;
+  }
+  .cycle { display: flex; gap: 2px; flex: none; }
+  .cycle i { width: 4px; height: 4px; background: rgba(126, 176, 206, .22); }
+  .cycle i.on { background: var(--cyan); }
+  .cycle i.ring { background: var(--cyan-bright); box-shadow: 0 0 0 .8px var(--cyan-bright); }
+  .cycle i.pending { background: var(--amber); box-shadow: 0 0 0 .8px var(--amber); }
+  .loginbar { width: 40px; height: 3px; background: rgba(126, 176, 206, .16); flex: none; }
+  .loginbar i { display: block; height: 3px; width: 73%; background: var(--cyan); }
+  .claim { display: flex; align-items: center; gap: 4px; flex: none; }
+  .claim .chip {
+    font-family: var(--mono); font-size: 6.8px; line-height: 1;
+    color: var(--cyan); border: 1px solid rgba(112, 216, 255, .26);
+    background: rgba(112, 216, 255, .05); border-radius: 4px; padding: 1px 3.5px;
+    white-space: nowrap;
+  }
+  .claim .dot { width: 4px; height: 4px; background: var(--cyan); }
+  .foot-text {
+    flex: 1; min-width: 0;
+    font-family: var(--mono); font-size: 8px; color: var(--paper);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tile.qoder .foot-text { color: var(--muted); }
+
+  /* 命中区高亮 */
+  body.zones .tile { outline: 1px dashed rgba(112, 216, 255, .34); outline-offset: -2px; }
+  body.zones .open-btn { outline: 1px dashed rgba(178, 238, 255, .95); outline-offset: 1px; }
+  body.zones .pill { outline: 1px dashed rgba(255, 196, 107, .95); outline-offset: 1px; }
+
+  .legend-row {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
+    padding: 12px 4px 0;
+    font-family: var(--mono); font-size: 9px; color: rgba(126, 176, 206, .76);
+  }
+  .legend-row .spacer { flex: 1; }
+  .legend-row span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .sw { width: 12px; height: 9px; border: 1px solid rgba(112, 216, 255, .5); display: inline-block; }
+  .sw.open { width: 16px; border-color: rgba(178, 238, 255, .95); border-radius: 2px; }
+  .sw.sw-tile { border-color: rgba(112, 216, 255, .34); border-style: dashed; border-radius: 2px; }
+  .sw.pill { border-color: rgba(255, 196, 107, .95); border-radius: 999px; }
+  .legend-row b { color: var(--paper); font-weight: 600; }
+
+  /* 事件日志 */
+  .event-log {
+    margin-top: 12px; border: 1px solid rgba(112, 216, 255, .10);
+    border-radius: 10px; background: rgba(4, 12, 20, .55);
+    overflow: hidden;
+  }
+  .log-head {
+    display: flex; justify-content: space-between; gap: 12px;
+    padding: 7px 11px;
+    font-family: var(--mono); font-size: 9px; letter-spacing: .1em;
+    color: rgba(126, 176, 206, .66);
+    border-bottom: 1px solid rgba(112, 216, 255, .07);
+  }
+  .log-head span:last-child { color: rgba(226, 246, 255, .52); letter-spacing: .02em; }
+  #logList { list-style: none; margin: 0; padding: 6px 11px 8px; min-height: 34px; max-height: 96px; overflow: auto; }
+  #logList li {
+    display: grid; grid-template-columns: 58px 42px 1fr; gap: 8px; align-items: baseline;
+    padding: 3px 0; font-family: var(--mono); font-size: 10px;
+    color: rgba(226, 246, 255, .72);
+  }
+  #logList time { color: rgba(126, 176, 206, .55); }
+  #logList .tag {
+    justify-self: start; font-size: 8px; letter-spacing: .04em;
+    border: 1px solid rgba(112, 216, 255, .22); border-radius: 999px;
+    padding: 1px 5px; color: var(--muted);
+  }
+  #logList .tag.open { color: var(--cyan-bright); border-color: rgba(178, 238, 255, .35); background: rgba(112, 216, 255, .06); }
+  #logList .tag.sign { color: var(--amber); border-color: rgba(255, 196, 107, .35); background: rgba(255, 196, 107, .06); }
+  #logList .tag.refresh { color: var(--cyan); border-color: rgba(112, 216, 255, .3); }
+  #logList .tag.warn { color: var(--red); border-color: rgba(255, 138, 122, .35); background: rgba(255, 138, 122, .05); }
+  #logList .log-empty { color: rgba(126, 176, 206, .55); grid-template-columns: 1fr; }
+
+  .launch-toast {
+    position: absolute; z-index: 20; top: 58px; right: 26px;
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 11px;
+    border: 1px solid rgba(112, 216, 255, .28);
+    border-radius: 9px;
+    background: rgba(6, 18, 30, .92);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, .5), 0 0 22px rgba(112, 216, 255, .08);
+    font-family: var(--mono); font-size: 10px; color: var(--paper);
+    opacity: 0; transform: translateY(-6px); pointer-events: none;
+    transition: opacity .18s ease, transform .18s ease;
+  }
+  .launch-toast.show { opacity: 1; transform: translateY(0); }
+  .launch-toast .lt-icon {
+    width: 18px; height: 18px; border-radius: 5px;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: #06141f; background: var(--cyan);
+    font-family: var(--mono); font-size: 10px; font-weight: 700;
+  }
+
+  .tooltip {
+    position: fixed; z-index: 100; pointer-events: none;
+    padding: 4px 7px; border-radius: 5px;
+    border: 1px solid rgba(112, 216, 255, .25);
+    background: rgba(6, 16, 26, .96);
+    color: var(--paper); font-family: var(--mono); font-size: 9.5px; white-space: nowrap;
+    box-shadow: 0 8px 18px rgba(0, 0, 0, .45);
+    opacity: 0; transform: translate(-50%, -100%) translateY(-7px);
+    transition: opacity .12s ease;
+  }
+  .tooltip.show { opacity: 1; }
+
+  /* 规格区 */
+  .specs { margin-top: 34px; display: grid; grid-template-columns: 1.1fr 1.15fr 1fr; gap: 14px; }
+  .spec-card {
+    border: 1px solid rgba(112, 216, 255, .12); border-radius: 14px;
+    background: rgba(8, 18, 30, .5); padding: 16px 17px;
+  }
+  .spec-card h2 {
+    margin: 0 0 12px; font-size: 10px; font-family: var(--mono);
+    letter-spacing: .12em; color: var(--cyan); font-weight: 500;
+  }
+  .spec-card h2 span { color: var(--muted); margin-left: 6px; letter-spacing: .04em; }
+  .spec-card p { margin: 0; font-size: 12px; line-height: 1.75; color: #a9c6d8; }
+  .spec-card p + p { margin-top: 8px; }
+  .spec-card b { color: var(--paper); font-weight: 600; }
+  .spec-card code {
+    font-family: var(--mono); font-size: 10.5px; color: var(--cyan);
+    border: 1px solid rgba(112, 216, 255, .16); border-radius: 4px;
+    padding: 1px 4px; background: rgba(112, 216, 255, .04);
+  }
+  .spec-list { display: grid; gap: 7px; }
+  .spec-list div { display: grid; grid-template-columns: 70px 1fr; gap: 8px; font-size: 11.5px; color: #a9c6d8; }
+  .spec-list b { font-family: var(--mono); font-size: 9px; letter-spacing: .04em; color: rgba(126, 176, 206, .8); font-weight: 500; padding-top: 2px; }
+  .target-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  .target-table td { padding: 6px 0; border-bottom: 1px solid rgba(112, 216, 255, .07); color: #a9c6d8; vertical-align: top; }
+  .target-table tr:last-child td { border-bottom: 0; }
+  .target-table td:first-child { color: var(--paper); font-weight: 600; white-space: nowrap; padding-right: 10px; }
+  .target-table code { font-family: var(--mono); font-size: 10px; color: var(--cyan); }
+  .target-table .fallback { color: rgba(126, 176, 206, .66); }
+
+  .footnote {
+    margin-top: 26px; padding-top: 14px;
+    border-top: 1px solid rgba(112, 216, 255, .08);
+    display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: .04em; color: rgba(126, 176, 206, .62);
+  }
+
+  @media (max-width: 900px) {
+    .page { padding: 20px 18px 60px; }
+    .hero { grid-template-columns: 1fr; gap: 22px; }
+    .hero-side { border-left: 0; border-top: 1px solid rgba(112, 216, 255, .12); padding: 16px 0 0; }
+    .specs { grid-template-columns: 1fr; }
+    .stage { padding-left: 14px; padding-right: 14px; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <header class="topbar">
+    <div class="brand"><span class="dot"></span> DESKBOARD <b>·</b> CREDITS <b>·</b> OPEN APP</div>
+    <div class="badge">DEMO · 700×132 · 本体 1×</div>
+  </header>
+
+  <section class="hero">
+    <div>
+      <div class="eyebrow">SIGN-IN WIDGET / OPEN APP</div>
+      <h1>签到组件上的<br><em>打开应用</em>按钮</h1>
+      <p>
+        把顶行那个 16×13 的 ↗ 小图标换成一颗 <b>54×20 的「打开」按钮</b>：和平台名同一行，明确写着「打开」，
+        整块 54×20 都是命中区。签到胶囊移到状态行右侧，保留原来的「签到 / 授权 / 登录 / 设置 / 重试」文案和色调。
+        顶行抬到 20pt，组件仍是 <b>700×132</b>。
+      </p>
+    </div>
+    <aside class="hero-side">
+      <div><b>打开按钮</b><span>顶行右侧 54×20，带文字</span></div>
+      <div><b>签到胶囊</b><span>状态行右侧 34×13，原语义</span></div>
+      <div><b>状态</b><span>已签 / 待签 / 未登录</span></div>
+      <div><b>命中</b><span>按钮打开 · 胶囊签到 · 槽体刷新</span></div>
+    </aside>
+  </section>
+
+  <section class="demo-panel">
+    <div class="controls">
+      <div class="control-group">
+        <span class="control-label">状态</span>
+        <button type="button" data-state-btn="signed" class="on">已签</button>
+        <button type="button" data-state-btn="pending">待签</button>
+        <button type="button" data-state-btn="auth">未登录</button>
+      </div>
+      <div class="control-group">
+        <span class="control-label">缩放</span>
+        <button type="button" data-zoom-btn="fit" class="on">适配</button>
+        <button type="button" data-zoom-btn="1">1×</button>
+        <button type="button" data-zoom-btn="2">2×</button>
+      </div>
+      <div class="control-group">
+        <button type="button" id="btnZones">命中区</button>
+        <button type="button" id="btnReset">重置</button>
+      </div>
+    </div>
+
+    <div class="stage" id="stage">
+      <div class="stage-marker"><i></i> DESKTOP · TOP-LEFT · 默认位</div>
+      <div class="stage-inner">
+        <div class="widget-shell" id="widgetShell">
+          <div class="credits-widget" id="widget">
+            <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+
+            <!-- Trae -->
+            <div class="tile" data-platform="trae" data-state="signed">
+              <div class="tile-head">
+                <span class="led"></span>
+                <span class="name">Trae</span>
+                <button type="button" class="open-btn" data-open data-tip="打开 Trae CN" aria-label="打开 Trae CN">
+                  <span>打开</span>
+                  <svg class="open-arrow" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 7.4 L7.4 2.6 M3.6 2.6 H7.4 V6.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+              <div class="plan">CN · Pro · 本机登录态</div>
+              <div class="balance">3,483 <span class="unit">积分</span></div>
+              <div class="status">
+                <span class="status-text" data-status>已签 +100</span>
+                <span class="last-event" data-last>上次 11/10</span>
+                <button type="button" class="pill" data-pill data-tip="立即签到">签到</button>
+              </div>
+              <div class="record-inline">
+                <span class="rlabel">90天最高</span>
+                <span class="rvalue">3,500</span>
+                <span class="runit">积分</span>
+                <span class="rdate">9/14</span>
+              </div>
+              <div class="record-rail" data-rail="trae"></div>
+              <div class="tile-foot">
+                <span class="loginbar"><i></i></span>
+                <span class="foot-text" data-foot>登录态 22 天</span>
+              </div>
+            </div>
+
+            <!-- WorkBuddy -->
+            <div class="tile" data-platform="workbuddy" data-state="signed">
+              <div class="tile-head">
+                <span class="led"></span>
+                <span class="name">WorkBuddy</span>
+                <button type="button" class="open-btn" data-open data-tip="打开 WorkBuddy" aria-label="打开 WorkBuddy">
+                  <span>打开</span>
+                  <svg class="open-arrow" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 7.4 L7.4 2.6 M3.6 2.6 H7.4 V6.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+              <div class="plan">国内版 · 浏览器登录</div>
+              <div class="balance">1,860 <span class="unit">积分</span></div>
+              <div class="status">
+                <span class="status-text" data-status>已签 +100</span>
+                <span class="last-event" data-last>上次 11/10</span>
+                <button type="button" class="pill" data-pill data-tip="立即签到">签到</button>
+              </div>
+              <div class="record-inline">
+                <span class="rlabel">90天最高</span>
+                <span class="rvalue">2,300</span>
+                <span class="runit">积分</span>
+                <span class="rdate">9/14</span>
+              </div>
+              <div class="record-rail" data-rail="workbuddy"></div>
+              <div class="tile-foot">
+                <span class="cycle"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span>
+                <span class="foot-text" data-foot>连签 4 天 · 明日 +100</span>
+              </div>
+            </div>
+
+            <!-- Qoder -->
+            <div class="tile qoder" data-platform="qoder" data-state="signed">
+              <div class="tile-head">
+                <span class="led"></span>
+                <span class="name">Qoder</span>
+                <button type="button" class="open-btn" data-open data-tip="打开 Qoder CN" aria-label="打开 Qoder CN">
+                  <span>打开</span>
+                  <svg class="open-arrow" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 7.4 L7.4 2.6 M3.6 2.6 H7.4 V6.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+              <div class="plan">Qoder CN · 个人标准版 · PT</div>
+              <div class="balance">2,133 <span class="unit">Credits</span></div>
+              <div class="status">
+                <span class="status-text" data-status>已领 +100</span>
+                <span class="last-event" data-last>上次 11/10</span>
+                <button type="button" class="pill" data-pill data-tip="立即领取">签到</button>
+              </div>
+              <div class="record-inline new">
+                <span class="rlabel">90天最高</span>
+                <span class="tri"></span>
+                <span class="rvalue">2,200</span>
+                <span class="runit">Credits</span>
+                <span class="rdate">11/10</span>
+              </div>
+              <div class="record-rail" data-rail="qoder"></div>
+              <div class="tile-foot">
+                <span class="claim"><span class="chip">1 项活动</span><span class="dot"></span></span>
+                <span class="foot-text" data-foot>已领 · 明日 10:00 刷新</span>
+              </div>
+            </div>
+
+            <!-- MiniMax -->
+            <div class="tile" data-platform="minimax" data-state="signed">
+              <div class="tile-head">
+                <span class="led"></span>
+                <span class="name">MiniMax</span>
+                <button type="button" class="open-btn" data-open data-tip="打开 MiniMax Code" aria-label="打开 MiniMax Code">
+                  <span>打开</span>
+                  <svg class="open-arrow" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 7.4 L7.4 2.6 M3.6 2.6 H7.4 V6.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+              <div class="plan">EXPLORE · 独立 OAuth</div>
+              <div class="balance">4,000 <span class="unit">积分</span></div>
+              <div class="status">
+                <span class="status-text" data-status>已签 +400</span>
+                <span class="last-event" data-last>上次 11/10</span>
+                <button type="button" class="pill" data-pill data-tip="立即签到">签到</button>
+              </div>
+              <div class="record-inline">
+                <span class="rlabel">90天最高</span>
+                <span class="rvalue">4,800</span>
+                <span class="runit">积分</span>
+                <span class="rdate">9/14</span>
+              </div>
+              <div class="record-rail" data-rail="minimax"></div>
+              <div class="tile-foot">
+                <span class="cycle"><i class="on"></i><i class="on"></i><i class="on"></i><i class="ring"></i><i></i><i></i><i></i></span>
+                <span class="foot-text" data-foot>本轮 4/7 · 明日 +400</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="launch-toast" id="launchToast">
+        <span class="lt-icon">↗</span>
+        <span id="launchText">正在打开 Trae CN…</span>
+      </div>
+    </div>
+
+    <div class="legend-row">
+      <span><i class="sw open"></i>打开按钮 54×20</span>
+      <span><i class="sw pill"></i>签到胶囊 34×13</span>
+      <span><i class="sw sw-tile"></i>槽体 单击刷新 / 双击签到</span>
+      <span class="spacer"></span>
+      <span>组件本体 700×132 · 舞台 <b id="scaleBadge">100%</b></span>
+    </div>
+
+    <div class="event-log">
+      <div class="log-head"><span>EVENT LOG</span><span id="eventHint">等待操作</span></div>
+      <ol id="logList"><li class="log-empty">点「打开」启动应用，点胶囊签到，点槽体刷新；双击槽体立即签到。</li></ol>
+    </div>
+  </section>
+
+  <section class="specs">
+    <article class="spec-card">
+      <h2>OPEN BUTTON <span>54×20</span></h2>
+      <div class="spec-list">
+        <div><b>位置</b><span>顶行右侧，和平台名同一行</span></div>
+        <div><b>尺寸</b><span>54×20（min-width，内容自适应）</span></div>
+        <div><b>内容</b><span>「打开」9pt + ↗ 9pt</span></div>
+        <div><b>默认</b><span>边框 paper 22% · 底 3.5% · 文字 86%</span></div>
+        <div><b>悬停</b><span>边框 cyan 55% · 底 cyan 9% · 箭头 cyanBright</span></div>
+        <div><b>按下</b><span>底 cyan 16% · 下移 0.5px</span></div>
+        <div><b>命中</b><span>54×20 整块可点；小手光标</span></div>
+      </div>
+    </article>
+
+    <article class="spec-card">
+      <h2>OPEN TARGET <span>原生优先</span></h2>
+      <table class="target-table">
+        <tr><td>Trae</td><td><code>cn.trae.app</code> / Trae CN.app<br><span class="fallback">未安装时保持菜单现有行为</span></td></tr>
+        <tr><td>WorkBuddy</td><td><code>com.tencent.workbuddy.mac</code><br><span class="fallback">→ WorkBuddy.app → 浏览器登录</span></td></tr>
+        <tr><td>Qoder</td><td><code>com.qodercn.app</code> → <code>com.qoder.app</code><br><span class="fallback">→ qoder.cn/account/usage</span></td></tr>
+        <tr><td>MiniMax</td><td><code>com.minimax.agent.cn</code><br><span class="fallback">→ agent.minimax.cn</span></td></tr>
+      </table>
+    </article>
+
+    <article class="spec-card">
+      <h2>LAYOUT / INTERACTION <span>互不抢手势</span></h2>
+      <div class="spec-list">
+        <div><b>顶行</b><span>20pt；平台名在左，打开按钮在右</span></div>
+        <div><b>状态行</b><span>今日结果 + 上次日期 + 签到胶囊</span></div>
+        <div><b>打开</b><span>只启动应用，不签到、不刷新</span></div>
+        <div><b>胶囊</b><span>签到 / 授权 / 登录 / 设置 / 重试</span></div>
+        <div><b>槽体</b><span>单击刷新，双击立即签到</span></div>
+        <div><b>拖动</b><span>整块移动；锁定后按钮仍可点</span></div>
+      </div>
+      <p style="margin-top:10px">Demo 只写日志，不会真的启动应用；接入时用 <code>NSWorkspace</code> 打开对应 bundle / URL。</p>
+    </article>
+  </section>
+
+  <div class="footnote">
+    <span>CREDITS · OPEN APP BUTTON · 54×20 · STATUS-LINE PILL</span>
+    <span>组件尺寸不变 · 100% 命中区分离</span>
+  </div>
+</main>
+
+<div class="tooltip" id="tooltip" role="tooltip"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var PLATFORMS = {
+    trae: {
+      name: "Trae", app: "Trae CN", amount: 100, verb: "签到",
+      foot: "登录态 22 天",
+      authFoot: "打开 Trae 登录后自动读取"
+    },
+    workbuddy: {
+      name: "WorkBuddy", app: "WorkBuddy", amount: 100, verb: "签到",
+      foot: "连签 4 天 · 明日 +100",
+      authFoot: "浏览器登录一次即可"
+    },
+    qoder: {
+      name: "Qoder", app: "Qoder CN", amount: 100, verb: "领取",
+      foot: "已领 · 明日 10:00 刷新",
+      authFoot: "设置 PT 后自动恢复"
+    },
+    minimax: {
+      name: "MiniMax", app: "MiniMax Code", amount: 400, verb: "签到",
+      foot: "本轮 4/7 · 明日 +400",
+      authFoot: "浏览器授权后自动签到"
+    }
+  };
+
+  var STATES = {
+    signed: {
+      trae:     { status: "已签 +100", last: "上次 11/10", pill: "签到", tone: "cyan", led: "cyan" },
+      workbuddy:{ status: "已签 +100", last: "上次 11/10", pill: "签到", tone: "cyan", led: "cyan" },
+      qoder:    { status: "已领 +100", last: "上次 11/10", pill: "签到", tone: "cyan", led: "cyan" },
+      minimax:  { status: "已签 +400", last: "上次 11/10", pill: "签到", tone: "cyan", led: "cyan" }
+    },
+    pending: {
+      trae:     { status: "待签 +100", last: "上次 11/9", pill: "签到", tone: "amber", led: "amber" },
+      workbuddy:{ status: "待签 +100", last: "上次 11/9", pill: "签到", tone: "amber", led: "amber" },
+      qoder:    { status: "可领 +100", last: "上次 11/9", pill: "签到", tone: "amber", led: "amber" },
+      minimax:  { status: "待签 +400", last: "上次 11/9", pill: "签到", tone: "amber", led: "amber" }
+    },
+    auth: {
+      trae:     { status: "登录过期 · 点此打开", last: "", pill: "打开", tone: "red", led: "red" },
+      workbuddy:{ status: "未登录 · 点此登录", last: "", pill: "登录", tone: "red", led: "red" },
+      qoder:    { status: "PT 失效 · 点此更换", last: "", pill: "设置", tone: "red", led: "red" },
+      minimax:  { status: "未授权 · 点此授权", last: "", pill: "授权", tone: "red", led: "red" }
+    }
+  };
+
+  var RAILS = {
+    trae:      { peak: 74, today: 89, gaps: 18 },
+    workbuddy: { peak: 58, today: 89, gaps: 30 },
+    qoder:     { peak: 89, today: 89, gaps: 12 },
+    minimax:   { peak: 68, today: 89, gaps: 8 }
+  };
+
+  var widget = document.getElementById("widget");
+  var shell = document.getElementById("widgetShell");
+  var stage = document.getElementById("stage");
+  var tooltip = document.getElementById("tooltip");
+  var logList = document.getElementById("logList");
+  var eventHint = document.getElementById("eventHint");
+  var launchToast = document.getElementById("launchToast");
+  var launchText = document.getElementById("launchText");
+  var scaleBadge = document.getElementById("scaleBadge");
+
+  var zoomMode = "fit";
+  var logCount = 0;
+  var toastTimer = null;
+
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+
+  function buildRail(el, spec) {
+    if (!el) return;
+    el.textContent = "";
+    for (var i = 0; i < 90; i++) {
+      var tick = document.createElement("i");
+      if (i < spec.gaps) tick.classList.add("gap");
+      if (i === spec.peak) tick.classList.add("peak");
+      if (i === spec.today) tick.classList.add("today");
+      el.appendChild(tick);
+    }
+  }
+
+  Object.keys(RAILS).forEach(function (key) {
+    buildRail($('[data-rail="' + key + '"]'), RAILS[key]);
+  });
+
+  function nowText() {
+    var d = new Date();
+    function p(n) { return n < 10 ? "0" + n : "" + n; }
+    return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+
+  function logEvent(label, kind, text) {
+    if (logCount === 0) logList.textContent = "";
+    var li = document.createElement("li");
+    var time = document.createElement("time");
+    var tag = document.createElement("span");
+    var msg = document.createElement("span");
+    time.textContent = nowText();
+    tag.className = "tag " + (kind || "");
+    tag.textContent = label;
+    msg.textContent = text;
+    li.appendChild(time);
+    li.appendChild(tag);
+    li.appendChild(msg);
+    logList.insertBefore(li, logList.firstChild);
+    logCount++;
+    while (logList.children.length > 5) logList.removeChild(logList.lastChild);
+    eventHint.textContent = "最近 " + nowText();
+  }
+
+  function setTileState(tile, state) {
+    var key = tile.getAttribute("data-platform");
+    var p = PLATFORMS[key];
+    var d = STATES[state][key];
+    var pill = $("[data-pill]", tile);
+    var status = $(".status", tile);
+    var statusText = $("[data-status]", tile);
+    var last = $("[data-last]", tile);
+    var led = $(".led", tile);
+    var foot = $("[data-foot]", tile);
+
+    tile.setAttribute("data-state", state);
+    pill.classList.remove("amber", "red", "muted");
+    if (d.tone !== "cyan") pill.classList.add(d.tone);
+    pill.textContent = d.pill;
+    pill.setAttribute("data-tip", state === "auth" ? "去" + d.pill : "立即" + p.verb);
+    status.classList.remove("amber", "red", "muted");
+    if (d.tone !== "cyan") status.classList.add(d.tone);
+    statusText.textContent = d.status;
+    last.textContent = d.last || "";
+    last.style.display = d.last ? "" : "none";
+    led.className = "led" + (d.led === "cyan" ? "" : " " + d.led);
+    foot.textContent = state === "auth" ? p.authFoot : p.foot;
+  }
+
+  function flashRecord(tile) {
+    var rec = $(".record-inline", tile);
+    if (!rec) return;
+    rec.classList.remove("flash");
+    void rec.offsetWidth;
+    rec.classList.add("flash");
+  }
+
+  function showToast(app) {
+    launchText.textContent = "正在打开 " + app + "…";
+    launchToast.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      launchToast.classList.remove("show");
+    }, 1500);
+  }
+
+  function openApp(tile, btn) {
+    var key = tile.getAttribute("data-platform");
+    var p = PLATFORMS[key];
+    btn.classList.remove("firing");
+    void btn.offsetWidth;
+    btn.classList.add("firing");
+    showToast(p.app);
+    logEvent("打开", "open", p.app + " · 只启动应用，不签到");
+  }
+
+  function signTile(tile, viaDouble) {
+    var key = tile.getAttribute("data-platform");
+    var p = PLATFORMS[key];
+    if (tile.getAttribute("data-state") === "auth") {
+      logEvent("授权", "warn", p.name + " · 未登录，先走登录 / 授权流程");
+      return;
+    }
+    setTileState(tile, "signed");
+    flashRecord(tile);
+    logEvent("签到", "sign", p.name + " " + (p.verb === "领取" ? "领取" : "签到") +
+      " +" + p.amount + (viaDouble ? " · 双击槽体" : " · 胶囊"));
+  }
+
+  function refreshTile(tile) {
+    var key = tile.getAttribute("data-platform");
+    var p = PLATFORMS[key];
+    if (tile.getAttribute("data-state") === "auth") {
+      logEvent("刷新", "warn", p.name + " · 未登录，先点胶囊完成登录 / 授权");
+      return;
+    }
+    var statusText = $("[data-status]", tile);
+    var before = statusText.textContent;
+    statusText.textContent = "刷新中…";
+    tile.classList.add("refreshing");
+    logEvent("刷新", "refresh", p.name + " · 额度与状态");
+    setTimeout(function () {
+      tile.classList.remove("refreshing");
+      if (tile.getAttribute("data-state") !== "auth") statusText.textContent = before;
+    }, 680);
+  }
+
+  function setState(state) {
+    $all("[data-state-btn]").forEach(function (b) {
+      b.classList.toggle("on", b.getAttribute("data-state-btn") === state);
+    });
+    $all(".credits-widget .tile").forEach(function (tile) { setTileState(tile, state); });
+    var label = state === "signed" ? "已签" : state === "pending" ? "待签" : "未登录";
+    logEvent("状态", state === "auth" ? "warn" : "refresh", "切换为「" + label + "」预览");
+  }
+
+  function fit() {
+    var available = Math.max(280, stage.clientWidth - 48);
+    var scale = zoomMode === "1" ? 1 : zoomMode === "2" ? 2 : Math.min(1.9, available / 700);
+    if (zoomMode === "fit") scale = Math.max(0.55, scale);
+    widget.style.transform = "scale(" + scale + ")";
+    shell.style.width = (700 * scale) + "px";
+    shell.style.height = (132 * scale) + "px";
+    scaleBadge.textContent = Math.round(scale * 100) + "%";
+  }
+
+  function setZoom(mode) {
+    zoomMode = mode;
+    $all("[data-zoom-btn]").forEach(function (b) {
+      b.classList.toggle("on", b.getAttribute("data-zoom-btn") === mode);
+    });
+    fit();
+    logEvent("缩放", "refresh", mode === "fit" ? "适配舞台" : mode + "×");
+  }
+
+  // ---- 命中：打开按钮 ----
+  $all("[data-open]").forEach(function (btn) {
+    btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      openApp(btn.closest(".tile"), btn);
+    });
+    btn.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+  });
+
+  // ---- 命中：签到胶囊 ----
+  $all("[data-pill]").forEach(function (btn) {
+    btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var tile = btn.closest(".tile");
+      if (tile.getAttribute("data-state") === "auth") {
+        var p = PLATFORMS[tile.getAttribute("data-platform")];
+        logEvent("授权", "warn", p.name + " · " + btn.textContent + "（走浏览器授权 / 打开应用）");
+        return;
+      }
+      signTile(tile, false);
+    });
+    btn.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+  });
+
+  // ---- 命中：槽体单击刷新 / 双击签到 ----
+  $all(".credits-widget .tile").forEach(function (tile) {
+    var timer = null;
+    tile.addEventListener("click", function (e) {
+      if (e.target.closest("button")) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(function () {
+        timer = null;
+        refreshTile(tile);
+      }, 250);
+    });
+    tile.addEventListener("dblclick", function (e) {
+      if (e.target.closest("button")) return;
+      if (timer) { clearTimeout(timer); timer = null; }
+      signTile(tile, true);
+    });
+  });
+
+  // ---- 工具条 ----
+  $all("[data-state-btn]").forEach(function (btn) {
+    btn.addEventListener("click", function () { setState(btn.getAttribute("data-state-btn")); });
+  });
+  $all("[data-zoom-btn]").forEach(function (btn) {
+    btn.addEventListener("click", function () { setZoom(btn.getAttribute("data-zoom-btn")); });
+  });
+
+  var btnZones = document.getElementById("btnZones");
+  btnZones.addEventListener("click", function () {
+    var on = document.body.classList.toggle("zones");
+    btnZones.classList.toggle("on", on);
+    logEvent("命中区", "refresh", on ? "显示 3 个命中区" : "隐藏命中区");
+  });
+
+  document.getElementById("btnReset").addEventListener("click", function () {
+    setState("signed");
+    setZoom("fit");
+    document.body.classList.remove("zones");
+    btnZones.classList.remove("on");
+    logEvent("重置", "refresh", "回到已签 · 适配 · 无命中区");
+  });
+
+  // ---- tooltip ----
+  function showTip(el) {
+    var text = el.getAttribute("data-tip");
+    if (!text) return;
+    var r = el.getBoundingClientRect();
+    tooltip.textContent = text;
+    tooltip.style.left = (r.left + r.width / 2) + "px";
+    var above = r.top > 34;
+    tooltip.style.top = above ? r.top + "px" : (r.bottom + 24) + "px";
+    tooltip.style.transform = above ? "translate(-50%, -100%) translateY(-7px)" : "translate(-50%, 0)";
+    tooltip.classList.add("show");
+  }
+  function hideTip() { tooltip.classList.remove("show"); }
+  document.addEventListener("pointerover", function (e) {
+    var el = e.target.closest("[data-tip]");
+    if (el) showTip(el);
+  });
+  document.addEventListener("pointerout", function (e) {
+    var el = e.target.closest("[data-tip]");
+    if (el && !el.contains(e.relatedTarget)) hideTip();
+  });
+  document.addEventListener("scroll", hideTip, true);
+
+  // ---- resize / init ----
+  window.addEventListener("resize", function () {
+    if (zoomMode === "fit") fit();
+  });
+  $all(".credits-widget .tile").forEach(function (tile) { setTileState(tile, "signed"); });
+  requestAnimationFrame(fit);
+  setTimeout(fit, 80);
+})();
+</script>
+</body>
+</html>

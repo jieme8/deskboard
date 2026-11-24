@@ -1,0 +1,752 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeskBoard · 活动监视器 · 竖排模式</title>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",Arial,sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,Monaco,monospace;
+  --cyan:#70D8FF; --cyan-b:#B2EEFF; --paper:#E2F6FF; --muted:#7EB0CE;
+  --cpu:#5BB8FF; --mem:#86E0BF; --energy:#FFB26B; --net:#B4A4FF;
+  --ui:#CFE6F2; --ui-muted:#8FB0C4;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{
+  font-family:var(--font);color:var(--ui);
+  background:
+    radial-gradient(120% 80% at 18% 0%, rgba(38,86,130,.55), rgba(6,16,30,0) 55%),
+    radial-gradient(90% 70% at 88% 10%, rgba(74,58,128,.30), rgba(6,16,30,0) 60%),
+    linear-gradient(165deg,#081726 0%,#050d18 52%,#03080f 100%);
+  background-attachment:fixed;-webkit-font-smoothing:antialiased;
+}
+body::before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background-image:
+    linear-gradient(rgba(112,216,255,.035) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(112,216,255,.035) 1px,transparent 1px);
+  background-size:48px 48px;
+  mask-image:radial-gradient(120% 90% at 50% 0%,#000 20%,transparent 78%);
+  -webkit-mask-image:radial-gradient(120% 90% at 50% 0%,#000 20%,transparent 78%);
+}
+.page{position:relative;z-index:1;padding-bottom:48px}
+.topbar{
+  position:sticky;top:0;z-index:80;display:flex;flex-wrap:wrap;align-items:center;gap:12px 22px;
+  padding:13px 28px;background:rgba(5,13,24,.78);
+  backdrop-filter:blur(18px) saturate(1.1);-webkit-backdrop-filter:blur(18px) saturate(1.1);
+  border-bottom:.5px solid rgba(112,216,255,.14);
+}
+.brand{display:flex;align-items:center;gap:9px;font:600 13px/1.2 var(--font);color:#EDF9FF;letter-spacing:.2px}
+.brand .dot{width:6px;height:6px;border-radius:50%;background:var(--cyan);box-shadow:0 0 9px rgba(112,216,255,.85)}
+.brand small{font:500 11px/1 var(--mono);color:#7FA6BC;letter-spacing:.08em}
+.top-hint{font:11px/1.5 var(--font);color:var(--ui-muted)}
+.top-chips{margin-left:auto;display:flex;gap:7px;flex-wrap:wrap}
+.chip{
+  font:600 10px/1 var(--mono);color:#CCEBFA;padding:5px 8px;border-radius:20px;
+  background:rgba(112,216,255,.07);border:.5px solid rgba(112,216,255,.24);white-space:nowrap;
+}
+.chip b{color:#F2FBFF;font-weight:600}
+.chip.warn{color:#FFD9A8;border-color:rgba(255,176,32,.34);background:rgba(255,176,32,.08)}
+.chip.done{color:#A6EBD2;border-color:rgba(134,224,191,.32);background:rgba(134,224,191,.08)}
+main{max-width:1560px;margin:0 auto;padding:0 28px}
+.hero{padding:38px 0 10px}
+.kicker{font:600 10px/1 var(--mono);letter-spacing:.18em;color:#6E9AB4;text-transform:uppercase}
+h1{margin:10px 0 8px;font:600 30px/1.18 var(--font);letter-spacing:-.02em;color:#F3FBFF}
+h1 em{font-style:normal;color:#B2EEFF}
+.lede{margin:0;max-width:760px;font:13.5px/1.7 var(--font);color:#9FBDCE}
+.lede b{color:#E7F7FF;font-weight:600}
+.lede .todo{display:inline-block;margin-top:8px;padding:4px 9px;border-radius:5px;background:rgba(255,176,32,.08);border:.5px solid rgba(255,176,32,.30);color:#FFD9A8;font:10.5px/1.5 var(--mono)}
+.lede .todo.ok{background:rgba(134,224,191,.08);border-color:rgba(134,224,191,.30);color:#A6EBD2}
+
+.stage-row{display:flex;gap:28px;align-items:flex-end;flex-wrap:wrap;margin-top:26px}
+.stage{
+  position:relative;overflow:hidden;border-radius:18px;
+  background:url(bg.jpg) center/cover no-repeat;
+  border:.5px solid rgba(112,216,255,.14);
+  box-shadow:inset 0 0 90px rgba(1,7,15,.30),0 22px 60px rgba(0,0,0,.38);
+  isolation:isolate;
+}
+.stage::after{
+  content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:
+    linear-gradient(90deg,rgba(3,8,18,.16) 0%,rgba(3,8,18,0) 36%,rgba(3,8,18,0) 70%,rgba(3,8,18,.18) 100%),
+    radial-gradient(120% 100% at 50% 118%,rgba(3,8,18,.28),rgba(3,8,18,0) 58%);
+}
+.stage > *{position:relative;z-index:2}
+.stage-chip{
+  position:absolute;left:16px;top:14px;z-index:9;display:inline-flex;align-items:center;gap:7px;
+  padding:5px 9px;border-radius:20px;background:rgba(4,12,24,.52);border:.5px solid rgba(112,216,255,.24);
+  font:600 8.5px/1 var(--mono);letter-spacing:.14em;color:#CDEFFF;backdrop-filter:blur(8px);
+}
+.stage-chip i{width:5px;height:5px;border-radius:50%;background:var(--cyan);box-shadow:0 0 7px rgba(112,216,255,.9)}
+
+.hero-stage{
+  width:100%;min-height:620px;display:flex;align-items:flex-end;justify-content:center;
+  gap:18px;padding:26px 24px 42px;
+}
+.slot{position:relative;flex:none}
+.slot-cap{
+  position:absolute;left:0;right:0;bottom:-30px;display:flex;align-items:center;justify-content:center;gap:7px;
+  font:10px/1.4 var(--mono);color:#D7EDF9;text-shadow:0 1px 4px rgba(0,0,0,.8);white-space:nowrap;
+}
+.slot-cap b{color:#F2FBFF;font-weight:600}
+.slot-cap .w{color:#9FC2D6;font-weight:400}
+
+.caption{font:10.5px/1.5 var(--font);color:#86A9BD;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.caption b{color:#DCEEF9;font-weight:600}
+.caption .mono{font:10px var(--mono);color:#B9D9EA}
+.dim{
+  display:inline-flex;align-items:center;gap:6px;padding:3px 7px;border-radius:5px;
+  background:rgba(112,216,255,.06);border:.5px solid rgba(112,216,255,.18);
+  font:10px/1.4 var(--mono);color:#BBD8E7;white-space:nowrap;
+}
+.dim i{display:inline-block;width:9px;height:1px;background:rgba(112,216,255,.5)}
+
+.section{margin-top:52px}
+.section-head{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+.section-head h2{margin:0;font:600 18px/1.3 var(--font);color:#EDF9FF;letter-spacing:-.01em}
+.section-head p{margin:0;font:12px/1.6 var(--font);color:#8FB0C4;max-width:820px}
+.section-head .rule{flex:1;height:1px;background:linear-gradient(90deg,rgba(112,216,255,.22),rgba(112,216,255,0))}
+
+.panel{
+  position:relative;border-radius:14px;padding:20px;
+  background:rgba(7,18,32,.55);border:.5px solid rgba(112,216,255,.11);
+  box-shadow:inset 0 0 30px rgba(1,7,15,.4);
+}
+.panel h3{margin:0 0 8px;font:600 13px/1.4 var(--font);color:#E9F8FF}
+.panel p{margin:0;font:12px/1.65 var(--font);color:#93B3C6}
+.panel p+p{margin-top:6px}
+.panel .note{margin-top:10px;font:10.5px/1.6 var(--font);color:#7899AD}
+.panel .note b{color:#BBDCEA;font-weight:600}
+ul.tight{margin:8px 0 0;padding-left:16px}
+ul.tight li{font:12px/1.75 var(--font);color:#9FBDCE;margin:2px 0}
+ul.tight li b{color:#DCEFF9;font-weight:600}
+ul.tight li code{font:10.5px var(--mono);color:#B7DBEC;background:rgba(112,216,255,.07);padding:1px 4px;border-radius:3px}
+
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+@media(max-width:1100px){.grid3{grid-template-columns:1fr 1fr}}
+@media(max-width:760px){.grid2,.grid3{grid-template-columns:1fr}}
+
+/* ---------- 组件本体 ---------- */
+.monitor{position:relative;flex:none;border-radius:14px;isolation:isolate}
+.monitor .reticle{position:absolute;inset:0;z-index:3;pointer-events:none}
+.monitor .reticle i{position:absolute;width:13px;height:13px;border:0 solid rgba(112,216,255,.45);border-radius:1px}
+.monitor .reticle i:nth-child(1){left:6px;top:6px;border-left-width:1.2px;border-top-width:1.2px}
+.monitor .reticle i:nth-child(2){right:6px;top:6px;border-right-width:1.2px;border-top-width:1.2px}
+.monitor .reticle i:nth-child(3){left:6px;bottom:6px;border-left-width:1.2px;border-bottom-width:1.2px}
+.monitor .reticle i:nth-child(4){right:6px;bottom:6px;border-right-width:1.2px;border-bottom-width:1.2px}
+
+.style-plate{
+  background:
+    linear-gradient(180deg,rgba(4,16,34,.50) 0%,rgba(4,16,34,.42) 16%,rgba(5,22,46,.28) 52%,rgba(5,22,46,.15) 100%);
+  border:.5px solid rgba(112,216,255,.16);
+  box-shadow:inset 0 0 22px rgba(2,10,22,.42),0 12px 34px rgba(0,0,0,.42);
+}
+.style-feather{background:none;border:none;box-shadow:none}
+.style-feather::before{
+  content:"";position:absolute;inset:-18px;z-index:0;border-radius:50%;
+  background:radial-gradient(60% 60% at 50% 50%,rgba(2,9,18,.72) 0%,rgba(2,9,18,.56) 46%,rgba(2,9,18,0) 78%);
+  filter:blur(2px);
+}
+.style-feather::after{
+  content:"";position:absolute;inset:0;z-index:1;border-radius:14px;pointer-events:none;
+  border:.5px solid rgba(112,216,255,.10);
+}
+.style-bare{background:none;border:none;box-shadow:none}
+.style-hud{background:none;border:none;box-shadow:none}
+.style-hud .reticle{display:none}
+
+.board{position:absolute;border-radius:9px;background:rgba(8,26,46,.54);border:.5px solid rgba(112,216,255,.15);overflow:hidden}
+.style-feather .board{background:rgba(8,26,46,.30)}
+.style-bare .board{background:rgba(8,26,46,.12)}
+.style-hud .board{background:rgba(6,18,34,.56);border-color:rgba(112,216,255,.14);box-shadow:inset 0 0 18px rgba(2,10,22,.28)}
+.board.hot{background:rgba(112,216,255,.065);border-color:rgba(112,216,255,.38);box-shadow:inset 0 0 16px rgba(112,216,255,.05)}
+.style-hud .board.hot{background:rgba(112,216,255,.10)}
+
+.b-label{position:absolute;font:600 11px/1.15 var(--font);color:#E2F6FF;white-space:nowrap}
+.b-agg{position:absolute;font:500 10px/1.15 var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.b-badge{position:absolute;height:12px;padding:0 5px;border-radius:3px;display:flex;align-items:center;justify-content:center;
+  font:600 8px/1 var(--mono);white-space:nowrap;border:.5px solid transparent}
+.b-badge.ok{color:#8FE0FF;background:rgba(112,216,255,.14);border-color:rgba(112,216,255,.50)}
+.b-badge.high{color:#FFC978;background:rgba(255,176,32,.14);border-color:rgba(255,176,32,.52)}
+.b-badge.crit{color:#FF9E9E;background:rgba(255,90,90,.14);border-color:rgba(255,90,90,.52)}
+.b-badge.unknown{color:#A0B6C6;background:rgba(160,182,198,.12);border-color:rgba(160,182,198,.42)}
+
+.tbar{position:absolute;border-radius:3px;background:rgba(112,216,255,.14);overflow:hidden}
+.tbar .zone-h{position:absolute;top:0;bottom:0;background:rgba(255,176,32,.10)}
+.tbar .zone-c{position:absolute;top:0;bottom:0;background:rgba(255,90,90,.13)}
+.tbar .f{position:absolute;top:0;bottom:0;left:0}
+.tbar .tick{position:absolute;top:50%;width:1.5px;background:currentColor;transform:translate(-50%,-50%);border-radius:1px}
+.tbar .tick.h{color:#FFB020}
+.tbar .tick.c{color:#FF5A5A}
+.ticklab{position:absolute;font:500 8px/1 var(--mono);white-space:nowrap;transform:translateX(-50%);font-variant-numeric:tabular-nums}
+.ticklab.h{color:rgba(255,176,32,.95)}
+.ticklab.c{color:rgba(255,90,90,.98)}
+
+.cols{position:absolute;color:rgba(226,246,255,.90);white-space:nowrap}
+.cols .c1{font:500 8.5px/1 var(--mono)}
+.cols .c2{font:500 8.5px/1 var(--mono);position:absolute;white-space:nowrap}
+.cols .c3{font:500 10.5px/1 var(--mono);position:absolute;white-space:nowrap;color:rgba(226,246,255,.98)}
+
+.rrow{position:absolute;height:24px}
+.rrow .name{position:absolute;left:0;top:2px;font:400 10.5px/1.15 var(--font);color:rgba(226,246,255,.84);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rrow .now{position:absolute;top:2px;font:500 10.5px/1.15 var(--mono);color:#E2F6FF;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.rrow .hist{position:absolute;top:1px;font:500 13px/1.1 var(--mono);color:rgba(226,246,255,.98);white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.rrow .bar{position:absolute;left:0;height:2.5px;border-radius:1.25px;background:rgba(112,216,255,.14);overflow:hidden}
+.rrow .bar i{display:block;height:100%;border-radius:1.25px;background:var(--mc)}
+.rrow.hot::before{content:"";position:absolute;left:-3px;right:-3px;top:-1px;bottom:-1px;border-radius:5px;background:rgba(112,216,255,.10);z-index:0}
+.rrow.hot::after{content:"";position:absolute;left:-3px;top:2px;bottom:2px;width:2px;background:rgba(178,238,255,.80);border-radius:1px;z-index:0}
+.rrow > *{z-index:1}
+
+/* 简略格 */
+.tile{position:absolute;border-radius:8px;background:rgba(8,26,46,.54);border:.5px solid rgba(112,216,255,.15);overflow:hidden}
+.style-feather .tile{background:rgba(8,26,46,.30)}
+.style-bare .tile{background:rgba(8,26,46,.12)}
+.style-hud .tile{background:rgba(6,18,34,.56);border-color:rgba(112,216,255,.14);box-shadow:inset 0 0 18px rgba(2,10,22,.28)}
+.tile.hot{background:rgba(112,216,255,.065);border-color:rgba(112,216,255,.38)}
+.t-label{position:absolute;left:10px;top:5px;font:600 9px/1.15 var(--font);color:rgba(226,246,255,.96);white-space:nowrap}
+.t-agg{position:absolute;top:4px;font:600 9.5px/1.15 var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.t-badge{position:absolute;height:10px;padding:0 3px;border-radius:3px;display:flex;align-items:center;justify-content:center;
+  font:600 7px/1 var(--mono);white-space:nowrap;border:.5px solid transparent}
+.t-name{position:absolute;left:10px;top:22px;font:500 10.5px/1.15 var(--font);color:rgba(226,246,255,.95);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t-val{position:absolute;top:22px;font:500 10.5px/1.15 var(--mono);color:#E2F6FF;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.t-bar{position:absolute;height:2px;border-radius:1px;background:rgba(112,216,255,.14);overflow:hidden}
+.t-bar i{display:block;height:100%;border-radius:1px;background:var(--mc)}
+
+/* ---------- 四档外观竖排 ---------- */
+.style-stage{height:470px;display:flex;align-items:flex-start;justify-content:center;padding-top:18px}
+.style-stage .monitor{transform:scale(.8);transform-origin:top center}
+.style-card{padding:0 0 16px;border-radius:14px;overflow:hidden;background:rgba(7,18,32,.55);border:.5px solid rgba(112,216,255,.11)}
+.style-card .lab{padding:11px 14px 0;display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.style-card .lab b{font:600 12px/1.3 var(--font);color:#E9F8FF}
+.style-card .lab span{font:9.5px/1.3 var(--mono);color:#7FA6BC}
+.style-card .desc{padding:7px 14px 0;font:10.5px/1.55 var(--font);color:#8FB0C4}
+
+/* ---------- 桌面落位 ---------- */
+.desk-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.dbtn{font:600 10.5px/1.4 var(--mono);color:#BFD9E8;background:rgba(112,216,255,.06);
+  border:.5px solid rgba(112,216,255,.22);border-radius:6px;padding:7px 10px;cursor:pointer}
+.dbtn.on{color:#F2FBFF;background:rgba(112,216,255,.16);border-color:rgba(112,216,255,.52)}
+.dstat{font:10px/1.5 var(--mono);color:#8FB3C8}
+.desk-stage{width:811px;max-width:100%;height:527px;margin:0 auto;padding:0}
+.desk-wrap{position:absolute;inset:0;z-index:2}
+.mock-menubar{position:absolute;left:0;right:0;top:0;height:18px;z-index:4;
+  background:rgba(4,10,20,.55);border-bottom:.5px solid rgba(255,255,255,.08);
+  font:7px/18px var(--mono);letter-spacing:.12em;color:rgba(220,240,250,.55);text-align:center}
+.mock-dock{position:absolute;left:0;right:0;bottom:0;height:45px;z-index:4;
+  background:linear-gradient(180deg,rgba(6,14,26,.10),rgba(6,14,26,.55));
+  border-top:.5px solid rgba(255,255,255,.06);
+  font:7px/45px var(--mono);letter-spacing:.12em;color:rgba(220,240,250,.5);text-align:center}
+.desk-widget{position:absolute;border-radius:7px;border:.5px dashed rgba(112,216,255,.36);background:rgba(4,16,34,.30);
+  box-shadow:0 8px 24px rgba(0,0,0,.26)}
+.desk-widget .tag{position:absolute;left:7px;top:5px;font:600 8px/1.3 var(--mono);letter-spacing:.08em;color:rgba(210,240,255,.82);white-space:nowrap}
+.desk-widget.mon{border:none;background:none;box-shadow:none;overflow:hidden}
+.desk-widget.mon .mv{position:absolute;left:0;top:0;transform:scale(.6);transform-origin:top left;width:288px}
+
+/* ---------- 菜单 ---------- */
+.menu-demo{display:flex;gap:26px;flex-wrap:wrap;align-items:flex-start}
+.mac-menu{
+  width:262px;padding:5px;border-radius:9px;background:rgba(30,38,50,.94);
+  border:.5px solid rgba(255,255,255,.14);box-shadow:0 20px 45px rgba(0,0,0,.5);
+  backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);
+}
+.mac-menu .mi{display:flex;align-items:center;gap:8px;padding:4px 9px;border-radius:4px;font:12px/1.5 var(--font);color:#E6EDF4;white-space:nowrap}
+.mac-menu .mi .sig{width:12px;color:#DCE6F0;font:600 11px var(--font);text-align:center;flex:none}
+.mac-menu .mi .arrow{margin-left:auto;color:#9FAAB5;font:10px var(--font)}
+.mac-menu .mi.sep{padding:0;margin:4px 9px;height:.5px;background:rgba(255,255,255,.12)}
+.mac-menu .mi.hi{background:rgba(112,216,255,.22);color:#FFFFFF}
+.mac-menu .mi.on .sig{color:#B2EEFF}
+.menu-copy{flex:1 1 520px;min-width:300px}
+
+/* ---------- 规格表 ---------- */
+table.spec{width:100%;border-collapse:collapse;font:11.5px/1.6 var(--font)}
+table.spec th,table.spec td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:.5px solid rgba(112,216,255,.10)}
+table.spec th{font:600 9.5px/1.4 var(--mono);letter-spacing:.10em;color:#7FA6BC;text-transform:uppercase;border-bottom-color:rgba(112,216,255,.22)}
+table.spec td{color:#A9C7D8}
+table.spec td:first-child{color:#DFF2FC;font-weight:600;white-space:nowrap}
+table.spec code{font:10.5px var(--mono);color:#B7DBEC;background:rgba(112,216,255,.07);padding:1px 4px;border-radius:3px}
+table.spec .new{color:#A6EBD2}
+table.spec .keep{color:#BDE6F7}
+table.spec .drop{color:#FFB8AC}
+.badge{display:inline-block;padding:2px 6px;border-radius:4px;font:600 9px/1.4 var(--mono);letter-spacing:.04em;margin-right:5px}
+.badge.new{background:rgba(134,224,191,.09);border:.5px solid rgba(134,224,191,.28);color:#A6EBD2}
+.badge.keep{background:rgba(112,216,255,.10);border:.5px solid rgba(112,216,255,.26);color:#BDE6F7}
+.badge.chg{background:rgba(255,176,32,.08);border:.5px solid rgba(255,176,32,.28);color:#FFD9A8}
+
+.footer{margin-top:48px;padding:18px 0 0;border-top:.5px solid rgba(112,216,255,.12);display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap;font:10.5px/1.7 var(--font);color:#6F91A6}
+.footer b{color:#A9C9DA;font-weight:600}
+body.still *{transition:none!important;animation:none!important}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="topbar">
+    <div class="brand"><span class="dot"></span>DeskBoard <small>/ MONITOR</small></div>
+    <div class="top-hint">活动监视器 · 竖排模式设计稿</div>
+    <div class="top-chips">
+      <span class="chip">竖排 <b>288 × 534</b></span>
+      <span class="chip">竖排简略 <b>272 × 268</b></span>
+      <span class="chip done">已落地</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="kicker">ACTIVITY MONITOR · VERTICAL MODE</div>
+      <h1>四榜摞成一座塔：<em>竖排模式</em></h1>
+      <p class="lede">
+        现在完整模式是 <b>560 × 374</b> 的 2 × 2，简略模式是 <b>272 × 142</b> 的 2 × 2。
+        竖排模式把四榜改成 <b>1 × 4</b>：只占一条窄边，从上到下依次是 CPU / 内存 / 能耗 / 网络，每榜固定前 2 名。
+        你的可视高度是 <b>773pt</b>（菜单栏 + Dock 之外）：<b>288 × 534</b> 保留 8 行进程 + 12h 列，
+        和右上卡片还能留 65pt，四块共存。不做 4 名全高（730pt 会占 94% 并压住右上卡片）。
+        <span class="todo ok">已落地：菜单「竖排模式」· 存档 MonitorVertical · 每榜 2 名</span>
+      </p>
+
+      <div class="stage-row">
+        <div class="stage hero-stage" id="hero-stage">
+          <div class="stage-chip"><i></i>真实桌面壁纸 · 1× 实际尺寸</div>
+        </div>
+      </div>
+      <div class="caption" style="margin-top:12px">
+        <b>四种版面，同一块组件：</b>
+        <span class="dim"><i></i>横排完整 560 × 374</span>
+        <span class="dim"><i></i>竖排 288 × 534</span>
+        <span class="dim"><i></i>横排简略 272 × 142</span>
+        <span class="dim"><i></i>竖排简略 272 × 268</span>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>竖排推荐：每榜前 2 名，占一条窄边</h2>
+        <p>四榜一列，每榜 256 × 119：榜头 50 + 两行 48 + 上下内边距。竖排卡 = 上下 14 + 4 × 119 + 三缝 30 = 534。
+           进程名可用宽度 96pt（现在 99pt），12h 列、列名、榜头总量和临界条全保留。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid3">
+        <div class="panel">
+          <h3>尺寸账</h3>
+          <p>288 = 两边 16 + 榜宽 256；534 = 上下 14 + 四榜 476 + 三缝 30。</p>
+          <p class="note"><b>面积 153,792 pt²</b>，是横排完整的 73%；仍然保留 <b>8 行</b>实时进程，是简略模式的两倍。</p>
+        </div>
+        <div class="panel">
+          <h3>12h 一点没省</h3>
+          <p>每榜前 2 名，行高 24、榜头 50、行底 2.5pt 条；三列「进程 / 现在 / 12h」原样。</p>
+          <p class="note"><b>临界条、状态徽章、悬停、双击、12h 历史和横排共用同一套取数与绘制</b>，不是另写一份。</p>
+        </div>
+        <div class="panel">
+          <h3>和你现在的桌面共存</h3>
+          <p>屏幕 1352 × 878，菜单栏 + Dock 之外可视 <b>773pt</b>。534 + 上下 16 = 566；监视器上沿在 223，右上卡片下沿 158，<b>留 65pt</b>。</p>
+          <p class="note">默认仍锚<b>右下角 16pt</b>：从右下往上长，右边缘和下边缘都不漂。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>为什么只做每榜 2 名</h2>
+        <p>4 名全高（288 × 730）会占可视高度的 94%，右下锚点还会和右上卡片重叠 131pt，
+           与「壁纸当主角、四块共存」的桌面冲突。2 名版 534 高既保留 8 行进程 + 12h，又给右上卡片留 65pt。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid3">
+        <div class="panel">
+          <h3>2 名 · 288 × 534</h3>
+          <p>每榜 256 × 119：榜头 50 + 两行 + 内边距。8 行进程 + 12h 全保留。</p>
+          <p class="note">右下锚 16pt 时上沿 223，右上卡片下沿 158，<b>留 65pt</b>，四块共存。</p>
+        </div>
+        <div class="panel">
+          <h3>4 名 · 288 × 730（不做）</h3>
+          <p>16 行全保留，但占可视高度 94%，上沿 27pt 会盖住右上卡片下半（重叠 131pt）。</p>
+          <p class="note">只有挪走卡片 / 隐藏 Dock / 更高屏幕才划算，故不落地。</p>
+        </div>
+        <div class="panel">
+          <h3>简略组合 · 272 × 268</h3>
+          <p>竖排 + 简略 = 四格 248 × 55 一列，每榜 1 名，12h 收回悬停气泡。</p>
+          <p class="note">格宽翻倍，进程名约 160pt，不再被截成前缀。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>竖排简略：一榜一行，宽度翻倍</h2>
+        <p>简略模式也转过来，就是 272 × 268：四个 248 × 55 的格子从上往下摞。
+           格高不变，宽度从 120 变成 248 —— 进程名可用宽度约 160pt，之前被截得只剩前缀的名字能放全了。
+           12h 仍收回悬停气泡。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid2">
+        <div class="panel">
+          <h3>什么时候用</h3>
+          <ul class="tight">
+            <li><b>竖排（2 名）</b>：窄边 + 8 行实时进程，和右上卡片共存。</li>
+            <li><b>竖排简略（1 名）</b>：窄边也要矮，只看四项总量 + 每项第一名。</li>
+            <li><b>横排两档</b>：原来的位置、原来的尺寸，<b>渲染路径零改动</b>。</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3>不新增皮肤</h3>
+          <p>外观枚举和取色完全不动：实底卡 / 羽化 / 无底浮字 / 无边玻璃四档照旧，竖排只换版面几何。</p>
+          <p class="note">小字仍走简略模式的 <b>2pt 紧影</b>，不会把完整模式 7pt 柔影套到 9pt 字上。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>四档外观在竖排（2 名）下长什么样</h2>
+        <p>下面全部是竖排推荐 288 × 534，按 80% 缩放；底色贴的就是你的真实壁纸。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid2" id="style-grid"></div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>贴到桌面上：右边缘一条</h2>
+        <p>你的屏幕 1352 × 878，菜单栏 30 + Dock 75 之后可视 773pt，下面按 60% 缩放。
+           竖排 534 高贴右下，和右上卡片留 65pt，四块共存。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="desk-controls">
+        <span class="dstat" id="desk-stat">与右上卡片留 39px（≈65pt）</span>
+      </div>
+      <div class="stage desk-stage" id="desk-stage">
+        <div class="desk-wrap">
+          <div class="mock-menubar">MENU BAR · 30pt</div>
+          <div class="mock-dock">DOCK · 75pt</div>
+          <div class="desk-widget" id="dw-credits"><span class="tag">签到中心 · 700×132</span></div>
+          <div class="desk-widget" id="dw-card"><span class="tag">卡片 · 272×142</span></div>
+          <div class="desk-widget" id="dw-pay"><span class="tag">金钱计数器</span></div>
+          <div class="desk-widget mon" id="desk-mon"></div>
+        </div>
+      </div>
+      <div class="caption" style="margin-top:12px"><b>注：</b><span style="color:#7899AD">其他三块仅为位置示意，不是本次改动；Dock 按 75pt 估。</span></div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>菜单、存档与切换规则</h2>
+        <p>「竖排模式」是「简略模式」旁边的独立勾选项，每榜固定 2 名。存档键 <code>MonitorVertical</code>，默认关。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="menu-demo">
+        <div class="mac-menu">
+          <div class="mi hi"><span class="sig"></span>活动监视器 ACTIVITY<span class="arrow">▸</span></div>
+          <div class="mi"><span class="sig"></span>显示 / 隐藏</div>
+          <div class="mi"><span class="sig">✓</span>简略模式</div>
+          <div class="mi"><span class="sig">✓</span>竖排模式</div>
+          <div class="mi"><span class="sig"></span>总量临界条<span class="arrow">▸</span></div>
+          <div class="mi sep"></div>
+          <div class="mi"><span class="sig"></span>摆到（不用按住拖）<span class="arrow">▸</span></div>
+          <div class="mi"><span class="sig"></span>九宫格摆位<span class="arrow">▸</span></div>
+          <div class="mi"><span class="sig"></span>调角模式</div>
+        </div>
+        <div class="menu-copy panel">
+          <h3>切换时和简略模式同一条路</h3>
+          <ul class="tight">
+            <li>两个开关<b>互相独立</b>：勾「竖排」不改「简略」；组合 = 横排完整 / 横排简略 / 竖排（2 名）/ 竖排简略。</li>
+            <li>竖排每榜固定 <b>2 名</b>；再勾「简略」则每榜 1 名（272 × 268）。</li>
+            <li>切换会<b>重建监视器窗口</b>；摆位仍按「角 + 16pt」落，右下角缩小或变高都不漂。</li>
+            <li>四角位移是点偏移，切换时按新卡片尺寸<b>重新夹紧</b>；若在调角模式会先退出（和简略一致）。</li>
+            <li>采样 10 秒一拍、前 4 名排序、12h 缓存、悬停气泡、双击打开原生活动监视器<b>全部不动</b>。</li>
+          </ul>
+          <p class="note"><b>零影响承诺：</b>不是竖排时，<code>quadRectForMetric:</code> 仍返回原来的 2 × 2 几何，横排两档的绘制、命中、存档路径不改。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>规格与验证</h2>
+        <p>已改 monitor_view.h/.m、main.m、preview_monitor.m、verify.m、dump_window.m 和 README；不改 palette、procs、history。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid2">
+        <div class="panel">
+          <h3>四种版面</h3>
+          <table class="spec">
+            <tr><th>版面</th><th>卡片</th><th>榜 / 格</th><th>每榜行数</th><th>12h</th></tr>
+            <tr><td><span class="badge keep">现有</span>横排完整</td><td>560 × 374</td><td>259 × 168</td><td>4</td><td class="keep">有</td></tr>
+            <tr><td><span class="badge new">新增</span>竖排</td><td>288 × 534</td><td>256 × 119</td><td>2</td><td class="keep">有</td></tr>
+            <tr><td><span class="badge keep">现有</span>横排简略</td><td>272 × 142</td><td>120 × 55</td><td>1</td><td class="drop">无</td></tr>
+            <tr><td><span class="badge new">新增</span>竖排简略</td><td>272 × 268</td><td>248 × 55</td><td>1</td><td class="drop">无</td></tr>
+          </table>
+          <p class="note">竖排进程名 96pt（横排 99pt）；竖排简略进程名约 160pt（横排简略约 50pt）。</p>
+        </div>
+        <div class="panel">
+          <h3>验证清单</h3>
+          <ul class="tight">
+            <li><b>preview_monitor</b>：<code>vertical</code> / <code>vertical-compact</code> 两组离屏图，各外观 + 临界条四态 + 空榜。</li>
+            <li><b>verify.m</b>：新增 <b>22 条</b>竖排断言（尺寸、榜/格矩形、2 行、命中、12h、形变素材源、简略组合）全绿。</li>
+            <li><b>主程序</b>：<code>./build.sh --check</code> 438/0；隔离自检 <code>DESKBOARD_SELFTEST=9</code> 量到 288×534 / 272×268 实窗与每榜行数。</li>
+            <li><b>真机</b>：真实壁纸离屏渲染各外观；窄边不压菜单栏 / Dock，悬停气泡照常。</li>
+          </ul>
+          <p class="note">竖排几何常数、菜单、存档和取舍已写进 <code>README.md</code>「组件 3」，和简略模式同一节。</p>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div><b>DeskBoard · 活动监视器竖排设计稿</b> · 2026-11-20 · 真实壁纸 1× / 80% / 60% 对照</div>
+      <div>已落地 · 菜单：竖排模式（每榜 2 名）</div>
+    </footer>
+  </main>
+</div>
+
+<script>
+const METRICS = [
+  { key:'cpu', label:'CPU 10s', color:'#5BB8FF', agg:'整机 38%', totalFrac:0.38,
+    high:70, crit:90, ticks:['70%','90%'], badge:'正常', tone:'ok',
+    rows:[
+      ['WindowServer','23.4%','1.2%'],
+      ['kernel_task','12.3%','3.4%'],
+      ['Google Chrome','6.8%','0.9%'],
+      ['Qoder Helper','4.1%','0.6%']
+    ], fracs:[1,.526,.291,.175], shares:[.234,.123,.068,.041] },
+  { key:'mem', label:'内存 GiB', color:'#86E0BF', agg:'16.4/24 GiB', totalFrac:0.68,
+    high:75, crit:90, ticks:['75%','90%'], badge:'正常', tone:'ok',
+    rows:[
+      ['Google Chrome','2.1G','1.8G'],
+      ['Qoder','1.6G','1.4G'],
+      ['WindowServer','840M','780M'],
+      ['kernel_task','620M','600M']
+    ], fracs:[1,.76,.39,.29], shares:[.0875,.0667,.035,.0258] },
+  { key:'energy', label:'能耗', color:'#FFB26B', agg:'前4名占全部 63%', totalFrac:0.72,
+    high:60, crit:85, ticks:['18W','25.5W'], badge:'过高', tone:'high',
+    rows:[
+      ['Qoder','18%','14%'],
+      ['Google Chrome','12%','9%'],
+      ['WindowServer','9%','7%'],
+      ['mds_stores','6%','4%']
+    ], fracs:[1,.667,.5,.333], shares:[.18,.12,.09,.06] },
+  { key:'net', label:'网络', color:'#B4A4FF', agg:'系统 ↓7.1M ↑1.9M', totalFrac:0.57,
+    high:60, crit:85, ticks:['7.5M','10.6M'], badge:'正常', tone:'ok',
+    rows:[
+      ['Qoder','↓4.8M ↑1.2M','1.2G'],
+      ['Google Chrome','↓850K ↑120K','320M'],
+      ['Dropbox','↓240K ↑60K','96M'],
+      ['iCloud','↓120K ↑40K','38M']
+    ], fracs:[1,.19,.06,.035], shares:[.70,.12,.03,.018] }
+];
+
+const SPEC = {
+  vFull2: { w:288, h:534, padX:16, padTop:14, padBottom:14, gap:10, boardW:256, boardH:119, rows:2 },
+  hFull:  { w:560, h:374, padX:16, padTop:14, padBottom:14, gap:10, boardW:259, boardH:168, rows:4 },
+  vComp:  { w:272, h:268, pad:12, gap:8, tileW:248, tileH:55 },
+  hComp:  { w:272, h:142, pad:12, gap:8, tileW:120, tileH:55 }
+};
+
+function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function totalBarHTML(m, barW, barH, showTicks){
+  const highX = barW * m.high / 100, critX = barW * m.crit / 100;
+  const fx = Math.min(1, m.totalFrac) * barW;
+  const seg1 = Math.max(0, Math.min(fx, highX));
+  const seg2 = Math.max(0, Math.min(fx, critX) - highX);
+  const seg3 = Math.max(0, fx - critX);
+  const tickH = showTicks ? barH + 5 : barH + 4;
+  let html = '<div class="tbar" style="left:0;top:0;width:' + barW + 'px;height:' + barH + 'px">';
+  html += '<div class="zone-h" style="left:' + highX + 'px;width:' + (critX - highX) + 'px"></div>';
+  html += '<div class="zone-c" style="left:' + critX + 'px;right:0"></div>';
+  if (seg1 > 0) html += '<div class="f" style="width:' + seg1 + 'px;background:' + m.color + '"></div>';
+  if (seg2 > 0) html += '<div class="f" style="left:' + highX + 'px;width:' + seg2 + 'px;background:#FFB020"></div>';
+  if (seg3 > 0) html += '<div class="f" style="left:' + critX + 'px;width:' + seg3 + 'px;background:#FF5A5A"></div>';
+  html += '<div class="tick h" style="left:' + highX + 'px;height:' + tickH + 'px"></div>';
+  html += '<div class="tick c" style="left:' + critX + 'px;height:' + tickH + 'px"></div>';
+  html += '</div>';
+  if (showTicks){
+    html += '<div class="ticklab h" style="left:' + highX + 'px;top:' + (barH + 5) + 'px">' + esc(m.ticks[0]) + '</div>';
+    html += '<div class="ticklab c" style="left:' + critX + 'px;top:' + (barH + 5) + 'px">' + esc(m.ticks[1]) + '</div>';
+  }
+  return html;
+}
+
+function badgeHTML(m, compact){
+  return '<div class="' + (compact ? 't-badge' : 'b-badge') + ' ' + m.tone + '">' + esc(m.badge) + '</div>';
+}
+
+function boardHTML(m, w, h, rows){
+  const padX = 10, padY = 8, headerH = 50, rowH = 24;
+  const innerW = w - 2 * padX;
+  const area = h - 2 * padY - headerH - 4;
+  const slot = area / rows;
+  const nowW = 64, histW = 64, gap = 6;
+  const nameW = innerW - nowW - histW - 2 * gap;
+  const barW = innerW - histW - gap;
+  const histRight = innerW;
+  const nowRight = innerW - histW - gap;
+
+  let html = '<div class="board" style="left:0;top:0;width:' + w + 'px;height:' + h + 'px;--mc:' + m.color + '">';
+
+  // icon + label
+  const icon = iconSVG(m.key, 11);
+  html += '<div style="position:absolute;left:10px;top:10px;width:11px;height:11px">' + icon + '</div>';
+  html += '<div class="b-label" style="left:26px;top:8px">' + esc(m.label) + '</div>';
+
+  // badge + agg
+  const badgeW = 30;
+  html += badgeHTML(m, false).replace('class="b-badge', 'style="right:10px;top:7px" class="b-badge');
+  html += '<div class="b-agg" style="right:' + (10 + badgeW + 6) + 'px;top:7px;color:' + m.color + '">' + esc(m.agg) + '</div>';
+
+  // total bar
+  html += '<div style="position:absolute;left:10px;top:26px;width:' + innerW + 'px;height:6px">'
+        + totalBarHTML(m, innerW, 6, true) + '</div>';
+
+  // column names
+  const colY = 46;
+  html += '<div class="cols" style="left:10px;top:' + colY + 'px"><span class="c1">进程</span></div>';
+  html += '<div class="cols" style="right:' + (10 + histW + gap) + 'px;top:' + colY + 'px"><span class="c2" style="right:0">现在</span></div>';
+  html += '<div class="cols" style="right:15px;top:' + (colY - 0.5) + 'px"><span class="c3" style="right:0">' + (m.key === 'net' ? '12h 累计' : '12h 均') + '</span></div>';
+
+  // rows
+  for (let r = 0; r < rows; r++){
+    const p = m.rows[r];
+    const top = padY + headerH + 4 + r * slot + (slot - rowH) / 2;
+    html += '<div class="rrow" style="left:' + padX + 'px;top:' + top + 'px;width:' + innerW + 'px">';
+    html += '<span class="name" style="max-width:' + nameW + 'px">' + esc(p[0]) + '</span>';
+    html += '<span class="now" style="right:' + (histW + gap) + 'px">' + esc(p[1]) + '</span>';
+    html += '<span class="hist" style="right:5px">' + esc(p[2]) + '</span>';
+    html += '<div class="bar" style="width:' + barW + 'px;top:19.5px"><i style="width:' + (m.fracs[r] * 100) + '%"></i></div>';
+    html += '</div>';
+  }
+  html += '</div>';
+  return html;
+}
+
+function tileHTML(m, w, h){
+  const pad = 10;
+  const innerW = w - 2 * pad;
+  const badgeW = 24;
+  let html = '<div class="tile" style="left:0;top:0;width:' + w + 'px;height:' + h + 'px;--mc:' + m.color + '">';
+  html += '<div class="t-label">' + esc(m.label) + '</div>';
+  html += '<div class="t-agg" style="right:' + (pad + badgeW + 4) + 'px;color:' + m.color + '">' + esc(m.agg) + '</div>';
+  html += badgeHTML(m, true).replace('class="t-badge', 'style="right:' + pad + 'px;top:4px" class="t-badge');
+  const p = m.rows[0];
+  const valW = 58;
+  html += '<div class="t-name" style="max-width:' + Math.max(12, innerW - valW - 4) + 'px">' + esc(p[0]) + '</div>';
+  html += '<div class="t-val" style="right:' + pad + 'px' + (w < 150 ? ';font-size:8.5px' : '') + '">' + esc(p[1]) + '</div>';
+  html += '<div style="position:absolute;left:' + pad + 'px;top:' + (h - 5 - 2) + 'px;width:' + innerW + 'px;height:2px">'
+        + totalBarHTML(m, innerW, 2, false) + '</div>';
+  html += '</div>';
+  return html;
+}
+
+function iconSVG(kind, s){
+  const c = {
+    cpu:'<rect x="2" y="2" width="7" height="7" rx="1.4" fill="none" stroke="#5BB8FF" stroke-width="1.2"/><rect x="4.2" y="4.2" width="2.6" height="2.6" fill="#F4FAFF"/>',
+    mem:'<rect x="0" y="2" width="11" height="2.3" fill="#86E0BF"/><rect x="0" y="6.6" width="11" height="2.3" fill="rgba(134,224,191,.6)"/>',
+    energy:'<path d="M6 0 L11 0 L5.6 5.2 L8.6 5.2 L2.4 11 L4.2 5 L1 5 Z" fill="#FFB26B"/>',
+    net:'<path d="M1 6.5 L4.4 2 L7.8 6.5" fill="none" stroke="#B4A4FF" stroke-width="1.4"/><path d="M1 7 L6.6 11 L10 7" fill="none" stroke="rgba(180,164,255,.75)" stroke-width="1.4"/>'
+  };
+  return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 11 11" style="display:block">' + c[kind] + '</svg>';
+}
+
+function monitorHTML(layout, style){
+  const vertical = layout.indexOf('v') === 0;
+  const compact = /Comp$/.test(layout);
+  const spec = SPEC[layout];
+  const boardW = compact ? spec.tileW : spec.boardW;
+  const boardH = compact ? spec.tileH : spec.boardH;
+  let html = '<div class="monitor style-' + style + '" style="width:' + spec.w + 'px;height:' + spec.h + 'px">';
+  html += '<div class="reticle"><i></i><i></i><i></i><i></i></div>';
+  for (let m = 0; m < 4; m++){
+    let left, top;
+    if (compact){
+      if (vertical){
+        left = spec.pad; top = spec.pad + m * (spec.tileH + spec.gap);
+      } else {
+        const col = m % 2, row = Math.floor(m / 2);
+        left = spec.pad + col * (spec.tileW + spec.gap);
+        top = spec.pad + row * (spec.tileH + spec.gap);
+      }
+      html += tileHTML(METRICS[m], boardW, boardH).replace('left:0;top:0;', 'left:' + left + 'px;top:' + top + 'px;');
+    } else {
+      if (vertical){
+        left = spec.padX; top = spec.padTop + m * (spec.boardH + spec.gap);
+      } else {
+        const col = m % 2, row = Math.floor(m / 2);
+        left = spec.padX + col * (spec.boardW + spec.gap);
+        top = spec.padTop + row * (spec.boardH + spec.gap);
+      }
+      html += boardHTML(METRICS[m], boardW, boardH, spec.rows || 4).replace('left:0;top:0;', 'left:' + left + 'px;top:' + top + 'px;');
+    }
+  }
+  html += '</div>';
+  return html;
+}
+
+function slot(layout, cap, width){
+  return '<div class="slot" style="width:' + width + 'px">' + monitorHTML(layout, 'plate') + '<div class="slot-cap">' + cap + '</div></div>';
+}
+
+// hero：四种版面 1×
+(function(){
+  const stage = document.getElementById('hero-stage');
+  let html = '';
+  html += slot('hFull', '<b>横排完整</b><span class="w">560 × 374</span>', 560);
+  html += slot('vFull2', '<b>竖排</b><span class="w">288 × 534 · 2 名/榜</span>', 288);
+  html += slot('hComp', '<b>横排简略</b><span class="w">272 × 142</span>', 272);
+  html += slot('vComp', '<b>竖排简略</b><span class="w">272 × 268</span>', 272);
+  stage.insertAdjacentHTML('beforeend', html);
+})();
+
+// 四档外观（竖排完整 50%）
+(function(){
+  const grid = document.getElementById('style-grid');
+  const styles = [
+    ['plate','实底卡（采样模糊）','壁纸采样后压一层深蓝薄雾，四榜是带描边的瓷砖。'],
+    ['feather','羽化暗角','没有硬边界，一层羽化暗角垫在整块下面。'],
+    ['bare','无底浮字','完全没有底板，只有字、细边和 2.5pt 的条。'],
+    ['hud','无边玻璃','每榜补一块墨底玻璃，四周不留外框。']
+  ];
+  let html = '';
+  for (const [key, name, desc] of styles){
+    html += '<div class="style-card">'
+          + '<div class="lab"><b>' + name + '</b><span>' + (key === 'plate' ? '默认' : 'STYLE ' + (styles.findIndex(s => s[0] === key) + 1)) + '</span></div>'
+          + '<div class="stage style-stage">' + monitorHTML('vFull2', key) + '</div>'
+          + '<div class="desc">' + desc + '</div>'
+          + '</div>';
+  }
+  grid.innerHTML = html;
+})();
+
+// 桌面落位（60%，1352×878，visible 773）
+(function(){
+  const host = document.getElementById('desk-mon');
+  if (!host) return;
+  host.innerHTML = '<div class="mv mv-std">' + monitorHTML('vFull2','plate') + '</div>';
+  host.style.right = '10px';
+  host.style.bottom = '55px';
+  host.style.width = '173px';
+  host.style.height = '321px';
+  const credits = document.getElementById('dw-credits');
+  const card = document.getElementById('dw-card');
+  const pay = document.getElementById('dw-pay');
+  credits.style.left = '10px'; credits.style.top = '28px';
+  credits.style.width = '420px'; credits.style.height = '79px';
+  card.style.right = '10px'; card.style.top = '28px';
+  card.style.width = '163px'; card.style.height = '85px';
+  pay.style.left = '10px'; pay.style.bottom = '55px';
+  pay.style.width = '163px'; pay.style.height = '102px';
+})();
+
+// ?still=1 冻掉一切过渡，给无头截图用
+if (new URLSearchParams(location.search).get('still') === '1'){
+  document.body.classList.add('still');
+}
+// ?measure=1 把几何量出来写进标题，给校验/截图脚本用
+if (new URLSearchParams(location.search).get('measure') === '1'){
+  const boxes = [...document.querySelectorAll('.monitor')].slice(0, 6).map(el => ({
+    w: el.style.width, h: el.style.height,
+    parts: [...el.querySelectorAll('.board, .tile')].map(b => ({ l: b.style.left, t: b.style.top, w: b.style.width, h: b.style.height }))
+  }));
+  document.title = JSON.stringify(boxes);
+}
+</script>
+</body>
+</html>

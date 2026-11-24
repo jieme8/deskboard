@@ -1,0 +1,955 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5' fill='%2370D8FF'/%3E%3C/svg%3E">
+<title>DeskBoard · 监控总量条 · 临界设计稿</title>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",Arial,sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,Monaco,monospace;
+  --cyan:#70D8FF; --cyan-b:#B2EEFF; --paper:#E2F6FF; --muted:#7EB0CE;
+  --cpu:#5BB8FF; --mem:#86E0BF; --energy:#FFB26B; --net:#B4A4FF;
+  --hc:#FFB020; --cc:#FF5A5A;
+  --ui:#CFE6F2; --ui-muted:#8FB0C4;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:72px;scrollbar-color:rgba(112,216,255,.3) #040b14;scrollbar-width:thin}
+html,body{margin:0;min-height:100%}
+body{
+  font-family:var(--font);color:var(--ui);
+  background:
+    radial-gradient(120% 80% at 18% 0%, rgba(38,86,130,.55), rgba(6,16,30,0) 55%),
+    radial-gradient(90% 70% at 88% 10%, rgba(74,58,128,.30), rgba(6,16,30,0) 60%),
+    linear-gradient(165deg,#081726 0%,#050d18 52%,#03080f 100%);
+  background-attachment:fixed;
+  -webkit-font-smoothing:antialiased;
+}
+body::before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background-image:
+    linear-gradient(rgba(112,216,255,.035) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(112,216,255,.035) 1px,transparent 1px);
+  background-size:48px 48px;
+  mask-image:radial-gradient(120% 90% at 50% 0%,#000 20%,transparent 78%);
+  -webkit-mask-image:radial-gradient(120% 90% at 50% 0%,#000 20%,transparent 78%);
+}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:#040b14}
+::-webkit-scrollbar-thumb{background:rgba(112,216,255,.22);border-radius:5px;border:2px solid #040b14}
+::-webkit-scrollbar-thumb:hover{background:rgba(112,216,255,.42)}
+::selection{background:rgba(112,216,255,.28);color:#F2FBFF}
+
+.page{position:relative;z-index:1;padding-bottom:48px}
+.topbar{
+  position:sticky;top:0;z-index:80;display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;
+  padding:12px 28px;background:rgba(5,13,24,.72);
+  backdrop-filter:blur(18px) saturate(1.1);-webkit-backdrop-filter:blur(18px) saturate(1.1);
+  border-bottom:.5px solid rgba(112,216,255,.14);
+}
+.brand{display:flex;align-items:center;gap:9px;font:600 13px/1.2 var(--font);color:#EDF9FF;letter-spacing:.2px}
+.brand .dot{width:6px;height:6px;border-radius:50%;background:var(--cyan);box-shadow:0 0 9px rgba(112,216,255,.85)}
+.brand small{font:500 11px/1 var(--mono);color:#7FA6BC;letter-spacing:.08em}
+.topnav{display:flex;gap:2px;margin-left:6px}
+.topnav a{font:11px/1 var(--font);color:#8FB0C4;text-decoration:none;padding:5px 8px;border-radius:5px}
+.topnav a:hover{color:#EAF8FF;background:rgba(112,216,255,.10)}
+.top-chips{margin-left:auto;display:flex;gap:7px;flex-wrap:wrap}
+.chip{
+  font:600 10px/1 var(--mono);color:#CCEBFA;padding:5px 8px;border-radius:20px;
+  background:rgba(112,216,255,.07);border:.5px solid rgba(112,216,255,.24);white-space:nowrap;
+}
+.chip b{color:#F2FBFF;font-weight:600}
+main{max-width:1240px;margin:0 auto;padding:0 28px}
+.hero{padding:34px 0 6px}
+.kicker{font:600 10px/1 var(--mono);letter-spacing:.18em;color:#6E9AB4;text-transform:uppercase}
+h1{margin:10px 0 8px;font:600 29px/1.18 var(--font);letter-spacing:-.02em;color:#F3FBFF}
+.lede{margin:0;max-width:760px;font:13.5px/1.7 var(--font);color:#9FBDCE}
+.lede b{color:#E7F7FF;font-weight:600}
+
+.section{margin-top:44px}
+.section-head{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+.section-head h2{margin:0;font:600 18px/1.3 var(--font);color:#EDF9FF;letter-spacing:-.01em}
+.section-head p{margin:0;font:12px/1.6 var(--font);color:#8FB0C4;max-width:780px}
+.section-head .rule{flex:1;height:1px;background:linear-gradient(90deg,rgba(112,216,255,.22),rgba(112,216,255,0))}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+@media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}}
+.panel{
+  position:relative;border-radius:14px;padding:20px;
+  background:rgba(7,18,32,.55);border:.5px solid rgba(112,216,255,.11);
+  box-shadow:inset 0 0 30px rgba(1,7,15,.4);
+}
+.panel h3{margin:0 0 8px;font:600 13px/1.4 var(--font);color:#E9F8FF}
+.panel p{margin:0;font:12px/1.65 var(--font);color:#93B3C6}
+.panel .note{margin-top:10px;font:10.5px/1.6 var(--font);color:#7899AD}
+.panel .note b{color:#BBDCEA;font-weight:600}
+ul.tight{margin:8px 0 0;padding-left:16px}
+ul.tight li{font:12px/1.7 var(--font);color:#9FBDCE;margin:2px 0}
+ul.tight li b{color:#DCEFF9;font-weight:600}
+ul.tight li code, p code, td code{font:10.5px var(--mono);color:#B7DBEC;background:rgba(112,216,255,.07);padding:1px 4px;border-radius:3px}
+
+/* ---------- 试衣间：预览 + 控制台 ---------- */
+.lab{display:grid;grid-template-columns:minmax(0,1fr) 352px;gap:20px;margin-top:24px;align-items:start}
+@media(max-width:1080px){.lab{grid-template-columns:minmax(0,1fr)}}
+.stage{
+  position:relative;border-radius:18px;overflow:hidden;
+  background:
+    radial-gradient(90% 90% at 22% 12%, rgba(52,96,142,.50), rgba(6,16,30,0) 62%),
+    radial-gradient(80% 80% at 84% 82%, rgba(66,52,118,.38), rgba(6,16,30,0) 62%),
+    linear-gradient(150deg,#0a1c2e 0%,#061220 48%,#040b14 100%);
+  border:.5px solid rgba(112,216,255,.10);
+  box-shadow:inset 0 0 70px rgba(1,7,15,.55);
+  padding:30px 32px;min-height:420px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
+}
+.stage::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(120% 90% at 50% 0%,rgba(0,0,0,0),rgba(0,0,0,.35))}
+.stage-inner{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:14px;width:100%}
+#hero-card{width:100%;display:flex;justify-content:center}
+.caption{font:10.5px/1.6 var(--font);color:#86A9BD;display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
+.caption b{color:#DCEEF9;font-weight:600}
+.dim{
+  display:inline-flex;align-items:center;gap:6px;padding:3px 7px;border-radius:5px;
+  background:rgba(112,216,255,.06);border:.5px solid rgba(112,216,255,.18);
+  font:10px/1.4 var(--mono);color:#BBD8E7;white-space:nowrap;
+}
+.dim i{display:inline-block;width:9px;height:1px;background:rgba(112,216,255,.5)}
+
+.deck{
+  background:rgba(7,18,32,.66);border:.5px solid rgba(112,216,255,.15);border-radius:14px;
+  padding:14px 16px;display:flex;flex-direction:column;gap:11px;
+  box-shadow:inset 0 0 30px rgba(1,7,15,.4);
+}
+.deck-head{display:flex;align-items:center;justify-content:space-between;font:600 11px/1 var(--font);color:#E9F8FF;letter-spacing:.1em}
+.live{display:inline-flex;align-items:center;gap:5px;font:600 8.5px/1 var(--mono);color:#7EB0CE;letter-spacing:.14em}
+.live i{width:5px;height:5px;border-radius:50%;background:#70D8FF;box-shadow:0 0 7px rgba(112,216,255,.9);animation:livePulse 2s ease-in-out infinite}
+@keyframes livePulse{50%{opacity:.35}}
+.dgroup{border-top:.5px solid rgba(112,216,255,.10);padding-top:10px;display:flex;flex-direction:column;gap:8px}
+.dgroup:first-of-type{border-top:none;padding-top:0}
+.dtitle{font:600 8.5px/1 var(--mono);letter-spacing:.16em;color:#6E9AB4;text-transform:uppercase}
+.ctl{display:flex;flex-direction:column;gap:2px}
+.ctl-h{display:flex;justify-content:space-between;align-items:baseline;font:10.5px/1.4 var(--font);color:#A9C6D6}
+.ctl-h b{font:600 10px/1.4 var(--mono);color:#B6E7FF;font-variant-numeric:tabular-nums}
+.ctl-h .dotm{display:inline-block;width:5px;height:5px;border-radius:50%;margin-right:5px;vertical-align:1px}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:15px;background:transparent;cursor:pointer;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:3px;border-radius:2px;background:rgba(112,216,255,.18)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:11px;height:11px;border-radius:50%;background:#70D8FF;margin-top:-4px;box-shadow:0 0 7px rgba(112,216,255,.75);border:none}
+input[type=range]::-moz-range-track{height:3px;border-radius:2px;background:rgba(112,216,255,.18)}
+input[type=range]::-moz-range-thumb{width:11px;height:11px;border:none;border-radius:50%;background:#70D8FF;box-shadow:0 0 7px rgba(112,216,255,.75)}
+input[type=range]:disabled{opacity:.32;cursor:default}
+select{
+  font:11px/1.4 var(--font);color:#DDF2FC;background:rgba(10,28,46,.9);
+  border:.5px solid rgba(112,216,255,.28);border-radius:6px;padding:4px 7px;outline:none;cursor:pointer;
+}
+select:focus{border-color:rgba(112,216,255,.6)}
+.ctl-row{display:flex;gap:8px;align-items:center}
+.ctl-row label{font:10.5px/1.4 var(--font);color:#A9C6D6;flex:1}
+.ctl-row select{flex:1.2}
+.th-read{font:9.5px/1.5 var(--mono);color:#8FB0C4;background:rgba(112,216,255,.05);border:.5px solid rgba(112,216,255,.12);border-radius:5px;padding:4px 7px}
+.th-read b{color:#FFC24B;font-weight:600}
+.th-read b+b{color:#FF8A8A}
+.seg{display:flex;background:rgba(112,216,255,.06);border:.5px solid rgba(112,216,255,.16);border-radius:6px;padding:2px;gap:2px}
+.seg button{flex:1;font:600 10px/1.5 var(--font);color:#8FB0C4;background:none;border:none;padding:3px 6px;border-radius:4px;cursor:pointer}
+.seg button.on{background:rgba(112,216,255,.18);color:#EAF8FF}
+.switch{display:flex;align-items:center;gap:7px;cursor:pointer;font:10.5px/1.4 var(--font);color:#A9C6D6;-webkit-user-select:none;user-select:none}
+.switch input{display:none}
+.sw{width:26px;height:15px;border-radius:8px;background:rgba(112,216,255,.14);border:.5px solid rgba(112,216,255,.25);position:relative;transition:.2s;flex:none}
+.sw::after{content:"";position:absolute;left:2px;top:1.5px;width:10px;height:10px;border-radius:50%;background:#7EB0CE;transition:.2s}
+.switch input:checked + .sw{background:rgba(112,216,255,.4);border-color:rgba(112,216,255,.6)}
+.switch input:checked + .sw::after{left:12px;background:#EAF8FF;box-shadow:0 0 6px rgba(112,216,255,.8)}
+.switch input:disabled + .sw{opacity:.35}
+.scen{display:flex;flex-wrap:wrap;gap:6px}
+.scen button{
+  font:600 10px/1 var(--font);color:#CCEBFA;padding:5px 9px;border-radius:14px;cursor:pointer;
+  background:rgba(112,216,255,.07);border:.5px solid rgba(112,216,255,.24);
+}
+.scen button:hover{background:rgba(112,216,255,.16);color:#F2FBFF}
+.scen button.warn{background:rgba(255,176,32,.08);border-color:rgba(255,176,32,.3);color:#FFD9A0}
+.scen button.warn:hover{background:rgba(255,176,32,.16)}
+
+/* ---------- 总量条本体 ---------- */
+.totals{
+  position:relative;width:560px;padding:14px 16px;border-radius:14px;isolation:isolate;flex:none;
+}
+.totals .reticle{position:absolute;inset:0;z-index:3;pointer-events:none}
+.totals .reticle i{position:absolute;width:13px;height:13px;border:0 solid rgba(112,216,255,.45);border-radius:1px}
+.totals .reticle i:nth-child(1){left:6px;top:6px;border-left-width:1.2px;border-top-width:1.2px}
+.totals .reticle i:nth-child(2){right:6px;top:6px;border-right-width:1.2px;border-top-width:1.2px}
+.totals .reticle i:nth-child(3){left:6px;bottom:6px;border-left-width:1.2px;border-bottom-width:1.2px}
+.totals .reticle i:nth-child(4){right:6px;bottom:6px;border-right-width:1.2px;border-bottom-width:1.2px}
+.style-plate{
+  background:linear-gradient(180deg,rgba(4,16,34,.50) 0%,rgba(4,16,34,.42) 16%,rgba(5,22,46,.28) 52%,rgba(5,22,46,.15) 100%);
+  border:.5px solid rgba(112,216,255,.16);
+  box-shadow:inset 0 0 22px rgba(2,10,22,.42),0 12px 34px rgba(0,0,0,.42);
+}
+.style-feather{background:none;border:none;box-shadow:none}
+.style-feather::before{
+  content:"";position:absolute;inset:-18px;z-index:0;border-radius:50%;
+  background:radial-gradient(60% 60% at 50% 50%,rgba(2,9,18,.72) 0%,rgba(2,9,18,.56) 46%,rgba(2,9,18,0) 78%);
+  filter:blur(2px);
+}
+.style-feather::after{content:"";position:absolute;inset:0;z-index:1;border-radius:14px;pointer-events:none;border:.5px solid rgba(112,216,255,.10)}
+.style-bare{background:none;border:none;box-shadow:none}
+.style-hud{background:none;border:none;box-shadow:none}
+.style-hud .reticle{display:none}
+.style-bare .t-label,.style-bare .t-val,.style-bare .t-title,
+.style-hud .t-label,.style-hud .t-val,.style-hud .t-title{text-shadow:0 1px 2px rgba(0,0,0,.9)}
+.style-hud .trow{border-top:.5px solid rgba(255,255,255,.09);padding-top:7px}
+.style-hud .trow:first-child{border-top:none;padding-top:0}
+
+.totals .thead{position:relative;z-index:2;display:flex;justify-content:space-between;align-items:center;height:14px;margin-bottom:10px}
+.t-title{font:600 9.5px/1 var(--font);letter-spacing:.16em;color:rgba(226,246,255,.9)}
+.t-legend{display:flex;gap:11px;font:8.5px/1 var(--mono);color:#7EB0CE}
+.t-legend span{display:inline-flex;align-items:center;gap:4px}
+.t-legend i{display:inline-block;width:1.5px;height:8px;border-radius:1px}
+.t-legend .lgh{background:var(--hc);box-shadow:0 0 4px rgba(255,176,32,.6)}
+.t-legend .lgc{background:var(--cc);box-shadow:0 0 4px rgba(255,90,90,.6)}
+.trows{position:relative;z-index:2;display:flex;flex-direction:column;gap:8px}
+.trow{--vc:#E2F6FF}
+.trow-h{display:flex;align-items:center;gap:6px;height:14px}
+.t-dot{width:5px;height:5px;border-radius:50%;background:var(--mc);box-shadow:0 0 6px var(--mc);flex:none}
+.t-label{font:600 9.5px/1.2 var(--font);color:rgba(226,246,255,.95);letter-spacing:.02em;white-space:nowrap}
+.t-val{margin-left:auto;font:600 10.5px/1.15 var(--mono);color:var(--vc);font-variant-numeric:tabular-nums;letter-spacing:-.02em;white-space:nowrap;transition:color .3s}
+.t-den{font:9px/1.15 var(--mono);color:#7EB0CE;font-variant-numeric:tabular-nums;white-space:nowrap}
+.t-badge{font:600 8px/1 var(--font);padding:2.5px 6px;border-radius:3px;letter-spacing:.08em;flex:none;white-space:nowrap}
+.t-badge.ok{color:#9CC4D8;background:rgba(112,216,255,.07);border:.5px solid rgba(112,216,255,.18)}
+.t-badge.high{color:#FFC24B;background:rgba(255,176,32,.12);border:.5px solid rgba(255,176,32,.45)}
+.t-badge.crit{color:#FF8A8A;background:rgba(255,90,90,.14);border:.5px solid rgba(255,90,90,.5);animation:badgePulse 1.6s ease-in-out infinite}
+.t-badge.unk{color:#8FB0C4;background:transparent;border:.5px dashed rgba(143,176,196,.4)}
+@keyframes badgePulse{50%{background:rgba(255,90,90,.26)}}
+.t-bar{position:relative;height:6px;margin-top:5px;border-radius:3px;background:rgba(112,216,255,.10)}
+.zone{position:absolute;top:0;bottom:0}
+.zone.zh{background:rgba(255,176,32,.09);border-radius:0 3px 3px 0}
+.zone.zc{background:rgba(255,90,90,.12);border-radius:0 3px 3px 0}
+.trow.unk .zone{opacity:.35}
+.t-fill{
+  position:absolute;left:0;top:0;bottom:0;border-radius:3px;overflow:hidden;
+  transition:width .45s cubic-bezier(.22,.9,.3,1);
+}
+.t-fill::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%);border-radius:inherit}
+.t-fill.high{box-shadow:0 0 8px rgba(255,176,32,.45)}
+.t-fill.crit{box-shadow:0 0 11px rgba(255,90,90,.6);animation:critPulse 1.6s ease-in-out infinite}
+@keyframes critPulse{50%{filter:brightness(1.3)}}
+.tick{position:absolute;top:-2.5px;bottom:-2.5px;width:1.5px;transform:translateX(-50%);border-radius:1px;z-index:2}
+.tick.th{background:var(--hc);box-shadow:0 0 5px rgba(255,176,32,.6)}
+.tick.tc{background:var(--cc);box-shadow:0 0 5px rgba(255,90,90,.6)}
+.t-scale{position:relative;height:11px;margin-top:3px}
+.t-scale span{position:absolute;top:0;transform:translateX(-50%);font:8px/1 var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums}
+.t-scale span.alt{top:9px}
+.t-scale .sh{color:rgba(255,176,32,.9)}
+.t-scale .sc{color:rgba(255,90,90,.95)}
+
+/* 简略版 */
+.totals.compact{width:272px;padding:12px}
+.totals.compact .thead{height:12px;margin-bottom:8px}
+.totals.compact .t-title{font-size:8.5px}
+.totals.compact .t-legend{font-size:7.5px;gap:8px}
+.totals.compact .trows{gap:7px}
+.totals.compact .trow-h{height:12px;gap:4px}
+.totals.compact .t-label{font-size:8.5px}
+.totals.compact .t-val{font-size:9px}
+.totals.compact .t-den{font-size:8px}
+.totals.compact .t-badge{font-size:7px;padding:2px 4px;letter-spacing:.04em}
+.totals.compact .t-bar{height:5px;margin-top:4px}
+.totals.compact .tick{top:-2px;bottom:-2px}
+.style-hud.totals.compact .trow{padding-top:5px}
+
+/* ---------- 状态矩阵 ---------- */
+.mx-panel .mrows{margin-top:12px}
+.mx-head{display:flex;align-items:center;gap:9px}
+.mx-head h3{margin:0}
+.mx-head p{margin:0;font:11px/1.5 var(--font);color:#8FB0C4}
+.trows.loose{gap:12px}
+
+/* ---------- 解剖 ---------- */
+.ana-stage{position:relative;height:190px;margin-top:6px}
+.ana-row{position:absolute;left:0;right:0;top:78px}
+.ana-row .trow-h{height:16px}
+.ana-row .t-label{font-size:11px}
+.ana-row .t-val{font-size:12px}
+.ana-row .t-badge{font-size:9px}
+.ana-bar{height:16px;border-radius:8px;margin-top:7px}
+.ana-bar .t-fill{border-radius:8px}
+.ana-bar .tick{top:-5px;bottom:-5px;width:2px}
+.ana-scale{height:14px;margin-top:6px}
+.ana-scale span{font-size:10px}
+.co{
+  position:absolute;transform:translateX(-50%);white-space:nowrap;
+  font:10px/1.4 var(--font);color:#BBDCEA;background:rgba(7,18,32,.85);
+  border:.5px solid rgba(112,216,255,.2);border-radius:5px;padding:3px 8px;z-index:3;
+}
+.co b{font-weight:600}
+.co::after{content:"";position:absolute;left:50%;width:.5px;background:rgba(112,216,255,.35)}
+.co.top{top:0}
+.co.top::after{top:100%;height:24px}
+.co.bot{bottom:0}
+.co.bot::after{bottom:100%;height:24px}
+.co .swatch{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:5px;vertical-align:0}
+.ana-cap{font:10.5px/1.5 var(--font);color:#86A9BD;margin-top:4px}
+.ana-cap b{color:#DCEEF9}
+
+/* ---------- 规格表 ---------- */
+table.spec{width:100%;min-width:520px;border-collapse:collapse;font:11.5px/1.6 var(--font)}
+.panel:has(> table.spec){overflow-x:auto}
+table.spec th,table.spec td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:.5px solid rgba(112,216,255,.10)}
+table.spec th{font:600 9.5px/1.4 var(--mono);letter-spacing:.10em;color:#7FA6BC;text-transform:uppercase;border-bottom-color:rgba(112,216,255,.22)}
+table.spec td{color:#A9C7D8}
+table.spec td:first-child{color:#DFF2FC;font-weight:600;white-space:nowrap}
+.badge{display:inline-block;padding:2px 6px;border-radius:4px;font:600 9px/1.4 var(--mono);letter-spacing:.04em}
+.badge.keep{background:rgba(112,216,255,.10);border:.5px solid rgba(112,216,255,.26);color:#BDE6F7}
+.badge.new{background:rgba(134,224,191,.09);border:.5px solid rgba(134,224,191,.28);color:#A6EBD2}
+.badge.high{background:rgba(255,176,32,.10);border:.5px solid rgba(255,176,32,.35);color:#FFC24B}
+.badge.crit{background:rgba(255,90,90,.10);border:.5px solid rgba(255,90,90,.4);color:#FF8A8A}
+.badge.unk{background:transparent;border:.5px dashed rgba(143,176,196,.45);color:#8FB0C4}
+
+/* ---------- 外观 / 集成 ---------- */
+.style-cell{display:flex;justify-content:center;padding:16px 0 18px;position:relative;overflow:hidden}
+.mock-wrap{border:.5px dashed rgba(112,216,255,.25);border-radius:14px;padding:12px;background:rgba(112,216,255,.02)}
+.mock-sep{display:flex;align-items:center;gap:8px;margin:10px 2px 8px;font:8.5px/1 var(--mono);color:#6E9AB4;letter-spacing:.12em}
+.mock-sep::before,.mock-sep::after{content:"";flex:1;height:.5px;background:rgba(112,216,255,.14)}
+.mock-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mtile{background:rgba(8,26,46,.54);border:.5px solid rgba(112,216,255,.15);border-radius:8px;padding:6px 10px 7px;min-width:0;overflow:hidden}
+.mtile-h{display:flex;justify-content:space-between;align-items:baseline;gap:6px;height:13px}
+.mtile-h .l{font:600 9px/1.2 var(--font);color:rgba(226,246,255,.95);flex:none}
+.mtile-h .a{font:600 9px/1.15 var(--mono);color:var(--mc);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.mrow{display:flex;justify-content:space-between;gap:6px;height:13px;margin-top:4px;align-items:baseline}
+.mrow .n{font:500 10px/1.15 var(--font);color:rgba(226,246,255,.92);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrow .v{font:500 10px/1.15 var(--mono);color:#E2F6FF;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mbar{height:2px;margin-top:4px;border-radius:1px;background:rgba(112,216,255,.14);overflow:hidden}
+.mbar i{display:block;height:100%;background:var(--mc);border-radius:1px}
+
+.footer{margin-top:44px;padding:18px 0 0;border-top:.5px solid rgba(112,216,255,.12);display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap;font:10.5px/1.7 var(--font);color:#6F91A6}
+.footer b{color:#A9C9DA;font-weight:600}
+
+.reveal{opacity:0;transform:translateY(14px);transition:opacity .6s ease,transform .6s ease}
+.reveal.in{opacity:1;transform:none}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation:none !important;transition:none !important}
+  .reveal{opacity:1;transform:none}
+}
+@media(max-width:640px){
+  .topnav{display:none}
+  main{padding:0 16px}
+  .stage{padding:20px 12px}
+  .ana-stage{height:236px}
+  .ana-row{top:88px}
+  .co{font-size:8.5px;padding:2px 5px;max-width:104px;white-space:normal;text-align:center;line-height:1.35}
+  .co::after{height:16px}
+  .ana-a .c1{left:18% !important}.ana-a .c2{left:50% !important}.ana-a .c3{left:82% !important}.ana-a .c4{left:60% !important}
+  .ana-b .c1{left:20% !important}.ana-b .c2{left:54% !important}.ana-b .c3{left:82% !important}.ana-b .c4{left:46% !important}
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="topbar">
+    <div class="brand"><span class="dot"></span>DeskBoard <small>/ MONITOR TOTALS</small></div>
+    <nav class="topnav">
+      <a href="#states">状态矩阵</a><a href="#anatomy">解剖</a><a href="#spec">口径</a><a href="#styles">外观</a><a href="#integrate">集成</a>
+    </nav>
+    <div class="top-chips">
+      <span class="chip"><b>560 × 234</b> pt</span>
+      <span class="chip">4 指标 × <b>2</b> 临界</span>
+      <span class="chip">3 态 + <b>未知</b></span>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="kicker">SYSTEM TOTALS · THRESHOLD BARS</div>
+      <h1>四条总量，两道临界，一眼分级</h1>
+      <p class="lede">
+        给监控小组件加一排<b>系统总量进度条</b>：CPU / 内存 / 能耗 / 网络。
+        轨道按临界<b>分区着色</b>，两道<b>刻线带数字</b>，填充越界即<b>分段变色</b>，徽章直接写「正常 / 过高 / 很高」——
+        不读数字也能分级。能耗、网络没有天然上限，分母用<b>可调参考值</b>。右侧控制台全部实时生效。
+      </p>
+
+      <div class="lab">
+        <div class="stage">
+          <div class="stage-inner">
+            <div id="hero-card"></div>
+            <div class="caption">
+              <b>1× 实际大小</b>
+              <span class="dim"><i></i>560 × 234 pt</span>
+              <span class="dim">条高 6 · 圆角 3</span>
+              <span class="dim">刻线 1.5 × 11</span>
+            </div>
+            <div class="caption" style="color:#6E9AB4">拖滑杆 / 切场景 / 开「模拟负载」，看三态在条上流转</div>
+          </div>
+        </div>
+
+        <div class="deck" id="deck">
+          <div class="deck-head">实时控制台 <span class="live"><i></i>LIVE</span></div>
+
+          <div class="dgroup">
+            <div class="dtitle">指标值</div>
+            <div class="ctl">
+              <div class="ctl-h"><span><i class="dotm" style="background:var(--cpu)"></i>CPU 10s</span><b id="sv-cpu"></b></div>
+              <input type="range" id="sl-cpu" min="0" max="100" step="1">
+            </div>
+            <div class="ctl">
+              <div class="ctl-h"><span><i class="dotm" style="background:var(--mem)"></i>内存占用</span><b id="sv-mem"></b></div>
+              <input type="range" id="sl-mem" min="0" max="100" step="1">
+            </div>
+            <div class="ctl">
+              <div class="ctl-h"><span><i class="dotm" style="background:var(--energy)"></i>能耗功率</span><b id="sv-energy"></b></div>
+              <input type="range" id="sl-energy" min="0" max="30" step="0.1">
+            </div>
+            <div class="ctl">
+              <div class="ctl-h"><span><i class="dotm" style="background:var(--net)"></i>网络 收+发</span><b id="sv-net"></b></div>
+              <input type="range" id="sl-net" min="0" max="12.5" step="0.1">
+            </div>
+          </div>
+
+          <div class="dgroup">
+            <div class="dtitle">临界点 · 占分母 %</div>
+            <div class="ctl-row">
+              <label>编辑指标</label>
+              <select id="sel-edit">
+                <option value="cpu">CPU</option><option value="mem">内存</option>
+                <option value="energy">能耗</option><option value="net">网络</option>
+              </select>
+            </div>
+            <div class="ctl">
+              <div class="ctl-h"><span style="color:#FFC24B">过高 ≥</span><b id="tv-high"></b></div>
+              <input type="range" id="sl-high" min="5" max="95" step="1">
+            </div>
+            <div class="ctl">
+              <div class="ctl-h"><span style="color:#FF8A8A">很高 ≥</span><b id="tv-crit"></b></div>
+              <input type="range" id="sl-crit" min="10" max="100" step="1">
+            </div>
+            <div class="th-read" id="th-read"></div>
+          </div>
+
+          <div class="dgroup">
+            <div class="dtitle">参考分母 · 能耗 / 网络</div>
+            <div class="ctl-row">
+              <label>参考功率</label>
+              <select id="sel-refe"><option value="15">15 W</option><option value="30" selected>30 W</option><option value="45">45 W</option><option value="60">60 W</option></select>
+            </div>
+            <div class="ctl-row">
+              <label>参考带宽</label>
+              <select id="sel-refn"><option value="50">50 Mbps</option><option value="100" selected>100 Mbps</option><option value="300">300 Mbps</option><option value="1000">1 Gbps</option></select>
+            </div>
+          </div>
+
+          <div class="dgroup">
+            <div class="dtitle">显示</div>
+            <div class="ctl-row">
+              <label>外观</label>
+              <select id="sel-style"><option value="plate">实底卡 Plate</option><option value="feather">羽化 Feather</option><option value="bare">无底 Bare</option><option value="hud">无边玻璃 HUD</option></select>
+            </div>
+            <div class="ctl-row">
+              <label>填充</label>
+              <div class="seg" style="flex:1.2">
+                <button id="seg-segment" class="on">分段变色</button><button id="seg-solid">整色随态</button>
+              </div>
+            </div>
+            <label class="switch"><input type="checkbox" id="tg-scale" checked><span class="sw"></span>刻度数字</label>
+            <label class="switch"><input type="checkbox" id="tg-sim"><span class="sw"></span>模拟负载（1.4s 随机游走）</label>
+            <label class="switch"><input type="checkbox" id="tg-unk"><span class="sw"></span>断采样 · 哨兵 -1（未知态）</label>
+          </div>
+
+          <div class="dgroup">
+            <div class="dtitle">场景</div>
+            <div class="scen">
+              <button data-preset="office">日常办公</button>
+              <button data-preset="compile">编译满载</button>
+              <button data-preset="download">下载狂飙</button>
+              <button data-preset="memhog">内存吃紧</button>
+              <button id="btn-rand" class="warn">随机</button>
+              <button id="btn-reset">复位</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section reveal" id="states">
+      <div class="section-head">
+        <h2>状态矩阵：四指标 × 四态</h2>
+        <p>同一套刻线与分区，四种状态一眼可辨。未知态沿用组件哨兵规则：只留轨道，不印假 0。阈值随控制台联动。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid2">
+        <div class="panel mx-panel">
+          <div class="mx-head"><span class="badge keep">正常</span><p>低于「过高」刻线：整条指标色，徽章灰青</p></div>
+          <div class="mrows" id="mx-ok"></div>
+        </div>
+        <div class="panel mx-panel">
+          <div class="mx-head"><span class="badge high">过高</span><p>越过第一道刻线：越界段转琥珀，徽章琥珀</p></div>
+          <div class="mrows" id="mx-high"></div>
+        </div>
+        <div class="panel mx-panel">
+          <div class="mx-head"><span class="badge crit">很高</span><p>越过第二道刻线：末段转红＋脉冲辉光，徽章红</p></div>
+          <div class="mrows" id="mx-crit"></div>
+        </div>
+        <div class="panel mx-panel">
+          <div class="mx-head"><span class="badge unk">未知</span><p>哨兵 -1：只留轨道和刻线，数值印「—」，不伪造 0</p></div>
+          <div class="mrows" id="mx-unk"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section reveal" id="anatomy">
+      <div class="section-head">
+        <h2>一根条的解剖</h2>
+        <p>五重编码互相备份：分区底色、刻线数字、分段填充、状态徽章、辉光脉冲。色弱用户靠刻线位置和徽章文字也能分级。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid2">
+        <div class="panel ana-a">
+          <h3>填充越界即变色 <span class="badge crit">很高</span></h3>
+          <div class="ana-stage">
+            <div class="co top c1" style="left:16%"><span class="swatch" style="background:var(--cpu)"></span>① 正常段 · 指标色</div>
+            <div class="co top c2" style="left:52%"><span class="swatch" style="background:var(--hc)"></span>② 过高段 · 琥珀</div>
+            <div class="co top c3" style="left:86%"><span class="swatch" style="background:var(--cc)"></span>③ 很高段 · 红＋脉冲</div>
+            <div class="ana-row">
+              <div class="trow" style="--mc:var(--cpu)">
+                <div class="trow-h">
+                  <span class="t-dot"></span><span class="t-label">CPU 10s</span>
+                  <span class="t-val" style="color:#FF8A8A">93%</span><span class="t-den">/ 100%</span>
+                  <span class="t-badge crit">很高</span>
+                </div>
+                <div class="t-bar ana-bar">
+                  <i class="zone zh" style="left:70%;width:20%"></i><i class="zone zc" style="left:90%;width:10%"></i>
+                  <div class="t-fill crit" style="width:93%;background:linear-gradient(90deg,var(--cpu) 0 75.3%,var(--hc) 75.3% 96.8%,var(--cc) 96.8% 100%)"></div>
+                  <i class="tick th" style="left:70%"></i><i class="tick tc" style="left:90%"></i>
+                </div>
+                <div class="t-scale ana-scale"><span class="sh" style="left:70%">70%</span><span class="sc" style="left:90%">90%</span></div>
+              </div>
+            </div>
+            <div class="co bot c4" style="left:79%">④ 临界刻线＋数字，压在填充之上</div>
+          </div>
+          <div class="ana-cap"><b>分段填充：</b>0→70 指标色，70→90 琥珀，90→当前值 红。红色段越长，越界越深。</div>
+        </div>
+        <div class="panel ana-b">
+          <h3>轨道分区与刻线 <span class="badge keep">空轨</span></h3>
+          <div class="ana-stage">
+            <div class="co top c1" style="left:30%">① 正常区 · 雷达青薄底</div>
+            <div class="co top c2" style="left:72%"><span class="swatch" style="background:rgba(255,176,32,.5)"></span>② 过高区 · 琥珀底</div>
+            <div class="co top c3" style="left:94%"><span class="swatch" style="background:rgba(255,90,90,.55)"></span>③ 很高区</div>
+            <div class="ana-row">
+              <div class="trow" style="--mc:var(--mem)">
+                <div class="trow-h">
+                  <span class="t-dot"></span><span class="t-label">内存</span>
+                  <span class="t-val" style="color:#8FB0C4">—</span><span class="t-den"></span>
+                  <span class="t-badge unk">未知</span>
+                </div>
+                <div class="t-bar ana-bar">
+                  <i class="zone zh" style="left:75%;width:15%"></i><i class="zone zc" style="left:90%;width:10%"></i>
+                  <i class="tick th" style="left:75%"></i><i class="tick tc" style="left:90%"></i>
+                </div>
+                <div class="t-scale ana-scale"><span class="sh" style="left:75%">75%</span><span class="sc" style="left:90%">90%</span></div>
+              </div>
+            </div>
+            <div class="co bot c4" style="left:40%">④ 分区底色常驻：不填充也能读出临界位置</div>
+          </div>
+          <div class="ana-cap"><b>空轨即尺：</b>未知态 / 低负载时，轨道本身就是一张「多高算高」的地图。</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section reveal" id="spec">
+      <div class="section-head">
+        <h2>阈值口径与默认值</h2>
+        <p>全部阈值都是「占分母的百分比」，菜单可调、存档持久化。CPU / 内存有天然分母；能耗 / 网络用参考分母。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="panel">
+        <table class="spec">
+          <tr><th>指标</th><th>分母</th><th>过高默认</th><th>很高默认</th><th>口径说明</th></tr>
+          <tr><td>CPU 10s</td><td>整机 100%</td><td><span class="badge high">70%</span></td><td><span class="badge crit">90%</span></td><td>10 秒窗口，与进程榜同一把尺（<code>kDeskCPUWindowSeconds</code>）</td></tr>
+          <tr><td>内存</td><td>物理内存 <code>memTotal</code></td><td><span class="badge high">75%</span></td><td><span class="badge crit">90%</span></td><td><code>memUsed / memTotal</code>；75 / 90 近似内存压力黄 / 红线</td></tr>
+          <tr><td>能耗</td><td>参考功率，默认 30W（15/30/45/60 可调）</td><td><span class="badge high">60% · 18W</span></td><td><span class="badge crit">85% · 25.5W</span></td><td>Σ 可读进程瓦数（<code>ri_energy_nj</code> 差分）；只覆盖本用户可读进程，口径在悬停里注明</td></tr>
+          <tr><td>网络</td><td>参考带宽，默认 100Mbps = 12.5MB/s（50/100/300/1000 可调）</td><td><span class="badge high">60% · 7.5M</span></td><td><span class="badge crit">85% · 10.6M</span></td><td>总量 = 系统 <code>netRecv + netSend</code>；十进制（1MB = 10⁶B），超参考值夹到 100% 但数字印真实值</td></tr>
+        </table>
+      </div>
+      <div class="grid2" style="margin-top:18px">
+        <div class="panel">
+          <h3>状态判定</h3>
+          <table class="spec">
+            <tr><th>状态</th><th>条件</th><th>表现</th></tr>
+            <tr><td><span class="badge keep">正常</span></td><td>占比 &lt; 过高</td><td>整条指标色，徽章灰青</td></tr>
+            <tr><td><span class="badge high">过高</span></td><td>过高 ≤ 占比 &lt; 很高</td><td>越界段琥珀＋柔光，徽章琥珀</td></tr>
+            <tr><td><span class="badge crit">很高</span></td><td>占比 ≥ 很高</td><td>末段红＋脉冲辉光，徽章红脉冲</td></tr>
+            <tr><td><span class="badge unk">未知</span></td><td>读数 &lt; 0（哨兵）</td><td>不填充、印「—」、徽章虚线；刻线保留</td></tr>
+          </table>
+          <div class="note"><b>防抖建议（实现时）：</b>状态回落加 2pt 滞回，避免贴着临界线时徽章每拍闪烁；本 demo 为可预期未加滞回。</div>
+        </div>
+        <div class="panel">
+          <h3>几何与字号（pt）</h3>
+          <table class="spec">
+            <tr><th>元素</th><th>完整 560 宽</th><th>简略 272 宽</th></tr>
+            <tr><td>卡片</td><td>560 × 234 · 圆角 14</td><td>272 × 151 · 圆角 14</td></tr>
+            <tr><td>外边距 / 行距</td><td>16 / 14 · 行距 8</td><td>12 · 行距 7</td></tr>
+            <tr><td>条 / 刻线</td><td>高 6 圆角 3 · 刻线 1.5×11</td><td>高 5 · 刻线 1.5×9</td></tr>
+            <tr><td>指标名 / 数值</td><td>9.5 Semibold / 10.5 Mono</td><td>8.5 / 9 Mono</td></tr>
+            <tr><td>刻度数字 / 徽章</td><td>8 Mono / 8 Semibold</td><td>刻度收起 / 7</td></tr>
+          </table>
+          <div class="note">刻度数字两线间距 &lt; 12% 时错行排布；非零填充最小 3pt；数值一律等宽 + tabular-nums。</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section reveal" id="styles">
+      <div class="section-head">
+        <h2>四档外观</h2>
+        <p>沿用组件现有外观枚举，不新增皮肤、不改取色；状态色（琥珀 / 红）是新增角色色，深浅两档 + HUD 各一份。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid2">
+        <div class="panel"><div class="style-cell" id="sc-plate"></div><h3>实底卡 Plate</h3><p>采样壁纸压成玻璃，四角准星最完整。</p></div>
+        <div class="panel"><div class="style-cell" id="sc-feather"></div><h3>羽化 Feather</h3><p>外圈羽化暗角，行内仍是薄雾。</p></div>
+        <div class="panel"><div class="style-cell" id="sc-bare"></div><h3>无底 Bare</h3><p>没有底板和描边，文字带投影。</p></div>
+        <div class="panel"><div class="style-cell" id="sc-hud"></div><h3>无边玻璃 HUD</h3><p>每行只留一条顶部细线，不分深浅。</p></div>
+      </div>
+    </section>
+
+    <section class="section reveal" id="integrate">
+      <div class="section-head">
+        <h2>简略模式与集成</h2>
+        <p>简略模式收起刻度数字，刻线、分区、徽章全保留。完整模式里总量区坐在进程榜上方，进程榜照旧。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid2">
+        <div class="panel">
+          <h3>简略 272 宽 <span class="badge new">NEW</span></h3>
+          <div class="compact-stage" style="display:flex;justify-content:center;padding:14px 0 16px"><div id="compact-card"></div></div>
+          <ul class="tight">
+            <li><b>收起：</b>刻度数字（272 宽放不下两条线的标注）。</li>
+            <li><b>保留：</b>分区底色、两道刻线、分段变色、状态徽章、未知态。</li>
+            <li><b>降级：</b>指标名 8.5 / 数值 9 / 徽章 7，条高 5。</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3>完整模式集成示意 <span class="badge keep">现有</span> + <span class="badge new">新增</span></h3>
+          <div class="mock-wrap">
+            <div id="integration-totals"></div>
+            <div class="mock-sep">进程榜 · 照旧</div>
+            <div class="mock-grid">
+              <div class="mtile" style="--mc:var(--cpu)">
+                <div class="mtile-h"><span class="l">CPU 10s</span><span class="a">整机 37%</span></div>
+                <div class="mrow"><span class="n">Chrome</span><span class="v">1.7%</span></div><div class="mbar"><i style="width:14%"></i></div>
+                <div class="mrow"><span class="n">kernel_task</span><span class="v">1.2%</span></div><div class="mbar"><i style="width:10%"></i></div>
+              </div>
+              <div class="mtile" style="--mc:var(--mem)">
+                <div class="mtile-h"><span class="l">内存 GiB</span><span class="a">16.4/24 GiB</span></div>
+                <div class="mrow"><span class="n">Chrome</span><span class="v">2.1G</span></div><div class="mbar"><i style="width:30%"></i></div>
+                <div class="mrow"><span class="n">WindowServer</span><span class="v">1.4G</span></div><div class="mbar"><i style="width:20%"></i></div>
+              </div>
+              <div class="mtile" style="--mc:var(--energy)">
+                <div class="mtile-h"><span class="l">能耗</span><span class="a">前4名占全部 69%</span></div>
+                <div class="mrow"><span class="n">DeskBoard</span><span class="v">0.34W</span></div><div class="mbar"><i style="width:40%"></i></div>
+                <div class="mrow"><span class="n">Chrome</span><span class="v">0.21W</span></div><div class="mbar"><i style="width:25%"></i></div>
+              </div>
+              <div class="mtile" style="--mc:var(--net)">
+                <div class="mtile-h"><span class="l">网络</span><span class="a">系统 ↓1.2M ↑340K</span></div>
+                <div class="mrow"><span class="n">Dropbox</span><span class="v">↓17K ↑262K</span></div><div class="mbar"><i style="width:32%"></i></div>
+                <div class="mrow"><span class="n">mail</span><span class="v">↓8K ↑40K</span></div><div class="mbar"><i style="width:9%"></i></div>
+              </div>
+            </div>
+          </div>
+          <div class="note">总量区开关独立存档（<code>MonitorTotals</code>），默认开；关掉即回到现版 560 × 330。开时卡片长高约 246pt（总量区 234 + 分隔），到约 560 × 576，形变画布随动。</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section reveal" id="touch">
+      <div class="section-head">
+        <h2>改动落点</h2>
+        <p>设计确认后再动代码；下面是这次会碰到的文件，不牵扯其他三块组件。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="panel">
+        <ul class="tight">
+          <li><code>palette.h / .m</code> — 新增状态角色色：过高琥珀 / 很高红 / 未知灰，深浅两档 + HUD 各一份（浅色档建议 <code>#C87F0A</code> / <code>#C82E2E</code>）。</li>
+          <li><code>model.h / .m</code> — 新增总量行模型：值、分母、两道阈值、状态枚举；格式化只此一份，哨兵规则沿用。</li>
+          <li><code>monitor_view.h / .m</code> — 顶部总量区绘制：分区轨道、刻线、刻度数字、分段填充、徽章；命中测试与形变画布高度随卡片尺寸。</li>
+          <li><code>main.m</code> — 菜单：总量条开关、参考功率 / 参考带宽子菜单、四指标阈值设置；<code>NSUserDefaults</code> 存档。</li>
+          <li><code>sysmon.m / procs.m</code> — 采集零改动：CPU / 内存 / 网络总量已有；能耗总量 = Σ 可读进程瓦数，视图层求和。</li>
+          <li><code>tools/verify.m</code> — 断言：阈值几何、三态配色、哨兵不印 0、刻度数字与阈值一致、超 100% 夹取、简略档收起刻度。</li>
+          <li><code>tools/preview_monitor.m</code> — 总量区四档外观 + 四态预览输出。</li>
+          <li><code>README.md</code> — 「组件 3」补总量条读数、临界口径和菜单入口。</li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="footer">
+      <div><b>说明：</b>这是 HTML 近似稿，用于确认临界编码与版面；玻璃、壁纸采样、文字阴影以 AppKit 实际渲染为准。</div>
+      <div>DeskBoard · 监控总量条 · 2026-11-13</div>
+    </div>
+  </main>
+</div>
+
+<script>
+const HC = '#FFB020', CC = '#FF5A5A';
+const ORDER = ['cpu','mem','energy','net'];
+const M = {
+  cpu:   { label:'CPU 10s', color:'#5BB8FF', high:70, crit:90 },
+  mem:   { label:'内存',    color:'#86E0BF', high:75, crit:90 },
+  energy:{ label:'能耗',    color:'#FFB26B', high:60, crit:85 },
+  net:   { label:'网络',    color:'#B4A4FF', high:60, crit:85 },
+};
+const S = {
+  v:{ cpu:76, mem:91, energy:12.4, net:8.9 },
+  refE:30, refN:100,
+  style:'plate', fill:'segment', scale:true, sim:false, unk:false,
+  edit:'cpu',
+};
+const DEF = { S:JSON.parse(JSON.stringify(S)), M:JSON.parse(JSON.stringify(M)) };
+const UNK = { cpu:-1, mem:-1, energy:-1, net:-1 };
+const VAL_COLORS = { ok:'#E2F6FF', high:'#FFC24B', crit:'#FF8A8A', unk:'#8FB0C4' };
+const BADGE = { ok:'正常', high:'过高', crit:'很高', unk:'未知' };
+
+function maxOf(k){ return k==='cpu'||k==='mem' ? 100 : k==='energy' ? S.refE : S.refN/8; }
+function fracPct(k,v){ return v/maxOf(k)*100; }
+function stateOf(k,v){ if(v<0) return 'unk'; const f=fracPct(k,v); return f>=M[k].crit?'crit':f>=M[k].high?'high':'ok'; }
+function fmt1(x){ return String(Math.round(x*10)/10); }
+function valText(k,v){
+  if(v<0) return '—';
+  if(k==='cpu'||k==='mem') return Math.round(v)+'%';
+  if(k==='energy') return v.toFixed(1)+'W';
+  return v.toFixed(1)+' MB/s';
+}
+function denText(k,v){
+  if(v<0) return '';
+  if(k==='cpu') return '/ 100%';
+  if(k==='mem') return (v/100*24).toFixed(1)+'/24 GiB';
+  if(k==='energy') return '/ '+S.refE+'W';
+  return '/ '+fmt1(S.refN/8)+' MB/s';
+}
+function tickText(k,p){
+  if(k==='cpu'||k==='mem') return p+'%';
+  const abs = maxOf(k)*p/100;
+  return k==='energy' ? fmt1(abs)+'W' : fmt1(abs)+'M';
+}
+function fillBG(k,v){
+  const st = stateOf(k,v), m = M[k];
+  if(st==='unk') return 'transparent';
+  const f = fracPct(k,v);
+  if(S.fill==='solid') return st==='crit'?CC : st==='high'?HC : m.color;
+  if(f<=m.high) return m.color;
+  const pH = Math.min(100, m.high/f*100), pC = Math.min(100, m.crit/f*100);
+  if(f<=m.crit) return `linear-gradient(90deg,${m.color} 0 ${pH}%,${HC} ${pH}% 100%)`;
+  return `linear-gradient(90deg,${m.color} 0 ${pH}%,${HC} ${pH}% ${pC}%,${CC} ${pC}% 100%)`;
+}
+
+function rowHTML(k, compact){
+  const m = M[k], close = (m.crit-m.high)<12;
+  return `<div class="trow" data-k="${k}" style="--mc:${m.color}">
+    <div class="trow-h">
+      <span class="t-dot"></span><span class="t-label">${m.label}</span>
+      <span class="t-val"></span><span class="t-den"></span><span class="t-badge"></span>
+    </div>
+    <div class="t-bar">
+      <i class="zone zh" style="left:${m.high}%;width:${m.crit-m.high}%"></i>
+      <i class="zone zc" style="left:${m.crit}%;width:${100-m.crit}%"></i>
+      <div class="t-fill"></div>
+      <i class="tick th" style="left:${m.high}%"></i>
+      <i class="tick tc" style="left:${m.crit}%"></i>
+    </div>
+    ${compact||!S.scale ? '' : `<div class="t-scale"${close?' style="height:20px"':''}>
+      <span class="sh" style="left:${m.high}%">${tickText(k,m.high)}</span>
+      <span class="sc${close?' alt':''}" style="left:${m.crit}%">${tickText(k,m.crit)}</span>
+    </div>`}
+  </div>`;
+}
+function cardHTML(style, compact){
+  return `<div class="totals style-${style}${compact?' compact':''}">
+    <div class="reticle"><i></i><i></i><i></i><i></i></div>
+    <div class="thead"><span class="t-title">系统总量</span>
+      <span class="t-legend"><span><i class="lgh"></i>过高</span><span><i class="lgc"></i>很高</span></span></div>
+    <div class="trows">${ORDER.map(k=>rowHTML(k,compact)).join('')}</div>
+  </div>`;
+}
+function paintRow(row,k,v){
+  const st = stateOf(k,v), f = Math.max(0,fracPct(k,v));
+  row.classList.toggle('unk', st==='unk');
+  const fill = row.querySelector('.t-fill');
+  fill.style.width = (st==='unk'||f<=0) ? '0' : `max(3px, ${Math.min(100,f)}%)`;
+  fill.style.background = fillBG(k,v);
+  fill.classList.toggle('high', st==='high');
+  fill.classList.toggle('crit', st==='crit');
+  const val = row.querySelector('.t-val');
+  val.textContent = valText(k,v);
+  val.style.color = VAL_COLORS[st];
+  row.querySelector('.t-den').textContent = denText(k,v);
+  const b = row.querySelector('.t-badge');
+  b.textContent = BADGE[st];
+  b.className = 't-badge '+st;
+}
+
+const roots = [];
+function mount(el, opts){ roots.push(Object.assign({el}, opts)); }
+function renderAll(){
+  roots.forEach(r=>{
+    r.el.innerHTML = r.card ? cardHTML(r.style(), r.compact) : `<div class="trows loose">${ORDER.map(k=>rowHTML(k,false)).join('')}</div>`;
+  });
+  updateAll();
+  fitAll();
+}
+function updateAll(){
+  roots.forEach(r=>{
+    const vals = r.vals();
+    r.el.querySelectorAll('.trow').forEach(row=>paintRow(row, row.dataset.k, vals[row.dataset.k]));
+  });
+}
+function fitAll(){
+  document.querySelectorAll('.stage-inner,.style-cell,.mock-wrap,.compact-stage').forEach(w=>{
+    const card = w.querySelector('.totals'); if(!card) return;
+    card.style.transform=''; card.style.marginLeft=''; card.style.marginBottom='';
+    const natural = card.offsetWidth;
+    const avail = w.clientWidth - (w.classList.contains('mock-wrap') ? 24 : 0);
+    const s = Math.min(1, avail/natural);
+    if(s < 0.999){
+      card.style.transform = `scale(${s})`;
+      card.style.marginBottom = (card.offsetHeight*(s-1))+'px';
+      if(w.classList.contains('mock-wrap')){
+        card.style.transformOrigin='top left';
+        card.style.marginLeft = Math.max(0,(avail-natural*s)/2)+'px';
+      } else {
+        card.style.transformOrigin='top center';
+      }
+    }
+  });
+}
+window.addEventListener('resize', fitAll);
+
+const liveVals = ()=> S.unk ? UNK : S.v;
+mount(document.getElementById('hero-card'), {card:true, style:()=>S.style, compact:false, vals:liveVals});
+['plate','feather','bare','hud'].forEach(k=>{
+  mount(document.getElementById('sc-'+k), {card:true, style:()=>k, compact:false, vals:liveVals});
+});
+mount(document.getElementById('compact-card'), {card:true, style:()=>S.style, compact:true, vals:liveVals});
+mount(document.getElementById('integration-totals'), {card:true, style:()=>S.style, compact:false, vals:liveVals});
+const MX = {
+  ok:  { cpu:32, mem:58, energy:9.2,  net:2.1 },
+  high:{ cpu:76, mem:81, energy:20.4, net:8.4 },
+  crit:{ cpu:96, mem:94, energy:27.2, net:11.6 },
+  unk: UNK,
+};
+Object.keys(MX).forEach(k=>{
+  mount(document.getElementById('mx-'+k), {card:false, vals:()=>MX[k]});
+});
+
+/* ---------- 控制台 ---------- */
+const $ = id=>document.getElementById(id);
+const PRESETS = {
+  office:  { cpu:22, mem:54, energy:6.8,  net:1.2 },
+  compile: { cpu:94, mem:83, energy:27.5, net:0.8 },
+  download:{ cpu:31, mem:62, energy:11.0, net:11.6 },
+  memhog:  { cpu:45, mem:95, energy:14.0, net:2.2 },
+};
+
+function syncControls(){
+  ORDER.forEach(k=>{
+    const sl = $('sl-'+k);
+    sl.max = maxOf(k);
+    sl.disabled = S.unk;
+    sl.value = S.v[k];
+    $('sv-'+k).textContent = valText(k, S.unk ? -1 : S.v[k]);
+  });
+  $('sel-edit').value = S.edit;
+  $('sl-high').value = M[S.edit].high;
+  $('sl-crit').value = M[S.edit].crit;
+  $('tv-high').textContent = M[S.edit].high+'%';
+  $('tv-crit').textContent = M[S.edit].crit+'%';
+  const m = M[S.edit];
+  const abs = k => k==='energy'||k==='net' ? `（${tickText(k,m.high)} / ${tickText(k,m.crit)}）` : '';
+  $('th-read').innerHTML = `过高 <b>≥ ${m.high}%</b> · 很高 <b>≥ ${m.crit}%</b>${abs(S.edit)}`;
+  $('sel-refe').value = String(S.refE);
+  $('sel-refn').value = String(S.refN);
+  $('sel-style').value = S.style;
+  $('tg-scale').checked = S.scale;
+  $('tg-sim').checked = S.sim;
+  $('tg-unk').checked = S.unk;
+  $('seg-segment').classList.toggle('on', S.fill==='segment');
+  $('seg-solid').classList.toggle('on', S.fill==='solid');
+}
+
+ORDER.forEach(k=>{
+  $('sl-'+k).addEventListener('input', e=>{
+    S.v[k] = parseFloat(e.target.value);
+    $('sv-'+k).textContent = valText(k, S.v[k]);
+    updateAll();
+  });
+  $('sl-'+k).addEventListener('pointerdown', ()=>{
+    if(S.sim){ S.sim = false; $('tg-sim').checked = false; }
+  });
+});
+$('sel-edit').addEventListener('change', e=>{ S.edit = e.target.value; syncControls(); });
+$('sl-high').addEventListener('input', e=>{
+  const m = M[S.edit];
+  m.high = Math.min(parseFloat(e.target.value), m.crit-1);
+  syncControls(); renderAll();
+});
+$('sl-crit').addEventListener('input', e=>{
+  const m = M[S.edit];
+  m.crit = Math.max(parseFloat(e.target.value), m.high+1);
+  syncControls(); renderAll();
+});
+$('sel-refe').addEventListener('change', e=>{
+  S.refE = parseFloat(e.target.value);
+  S.v.energy = Math.min(S.v.energy, S.refE);
+  syncControls(); renderAll();
+});
+$('sel-refn').addEventListener('change', e=>{
+  S.refN = parseFloat(e.target.value);
+  S.v.net = Math.min(S.v.net, S.refN/8);
+  syncControls(); renderAll();
+});
+$('sel-style').addEventListener('change', e=>{ S.style = e.target.value; renderAll(); });
+$('seg-segment').addEventListener('click', ()=>{ S.fill='segment'; syncControls(); updateAll(); });
+$('seg-solid').addEventListener('click', ()=>{ S.fill='solid'; syncControls(); updateAll(); });
+$('tg-scale').addEventListener('change', e=>{ S.scale = e.target.checked; renderAll(); });
+$('tg-sim').addEventListener('change', e=>{ S.sim = e.target.checked; });
+$('tg-unk').addEventListener('change', e=>{ S.unk = e.target.checked; syncControls(); updateAll(); });
+
+document.querySelectorAll('[data-preset]').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    S.v = Object.assign({}, PRESETS[btn.dataset.preset]);
+    S.v.energy = Math.min(S.v.energy, S.refE);
+    S.v.net = Math.min(S.v.net, S.refN/8);
+    S.unk = false; S.sim = false;
+    syncControls(); updateAll();
+  });
+});
+$('btn-rand').addEventListener('click', ()=>{
+  S.v = {
+    cpu: 5+Math.random()*94,
+    mem: 20+Math.random()*79,
+    energy: Math.random()*S.refE,
+    net: Math.random()*S.refN/8,
+  };
+  S.unk = false; S.sim = false;
+  syncControls(); updateAll();
+});
+$('btn-reset').addEventListener('click', ()=>{
+  Object.assign(S, JSON.parse(JSON.stringify(DEF.S)));
+  ORDER.forEach(k=>Object.assign(M[k], JSON.parse(JSON.stringify(DEF.M[k]))));
+  syncControls(); renderAll();
+});
+
+setInterval(()=>{
+  if(!S.sim || S.unk) return;
+  const step = { cpu:9, mem:4, energy:3, net:2.2 };
+  ORDER.forEach(k=>{
+    const mx = maxOf(k);
+    let v = S.v[k] + (Math.random()-0.47)*2*step[k];
+    if(Math.random()<0.07) v = mx*(0.55+Math.random()*0.45);
+    S.v[k] = Math.min(mx, Math.max(0, v));
+  });
+  syncControls(); updateAll();
+}, 1400);
+
+/* ---------- 入场 ---------- */
+const io = new IntersectionObserver(es=>{
+  es.forEach(e=>{ if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target); } });
+},{threshold:.08});
+document.querySelectorAll('.reveal').forEach(el=>io.observe(el));
+
+syncControls();
+renderAll();
+</script>
+</body>
+</html>

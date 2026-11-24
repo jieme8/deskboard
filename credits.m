@@ -42,10 +42,24 @@ static NSError *CreditsError(DeskCreditsErrorCode code, NSString *fmt, ...) {
                            userInfo:@{NSLocalizedDescriptionKey: msg ?: @"未知错误"}];
 }
 
+// API 响应和落盘 JSON 都是外部边界：字段可能是 NSNull，直接 integerValue/boolValue
+// 会因 unrecognized selector 崩掉。这两个助手和 NumberOr 同一款，缺省语义与 nil 消息一致。
+static NSInteger IntOr(id v, NSInteger fallback) {
+    if ([v isKindOfClass:[NSNumber class]]) return [v integerValue];
+    if ([v isKindOfClass:[NSString class]]) return [v integerValue];
+    return fallback;
+}
+
+static BOOL BoolOr(id v, BOOL fallback) {
+    if ([v isKindOfClass:[NSNumber class]]) return [v boolValue];
+    if ([v isKindOfClass:[NSString class]]) return [v boolValue];
+    return fallback;
+}
+
 static BOOL CheckBaseResp(NSDictionary *json, NSError **err) {
     id br = json[@"base_resp"];
     if (![br isKindOfClass:[NSDictionary class]]) return YES;
-    NSInteger code = [((NSDictionary *)br)[@"status_code"] integerValue];
+    NSInteger code = IntOr(((NSDictionary *)br)[@"status_code"], 0);
     if (code == 0) return YES;
     id raw = ((NSDictionary *)br)[@"status_msg"];
     NSString *msg = [raw isKindOfClass:[NSString class]] ? raw : @"未知错误";
@@ -258,11 +272,11 @@ NSString *DeskCreditsPKCEChallenge(NSString *verifier) {
 
 - (instancetype)initWithDictionary:(NSDictionary *)d {
     if ((self = [super init])) {
-        _dayNo = [d[@"day_no"] integerValue];
-        _status = [d[@"status"] integerValue];
+        _dayNo = IntOr(d[@"day_no"], 0);
+        _status = IntOr(d[@"status"], 0);
         _points = NumberOr(d[@"points"], -1);
         _bonusPoints = NumberOr(d[@"bonus_points"], 0);
-        _isToday = [d[@"is_today"] boolValue];
+        _isToday = BoolOr(d[@"is_today"], NO);
     }
     return self;
 }
@@ -390,8 +404,8 @@ NSString *DeskCreditsPKCEChallenge(NSString *verifier) {
 + (instancetype)snapshotWithDictionary:(NSDictionary *)dict {
     if (![dict isKindOfClass:[NSDictionary class]]) return nil;
     DeskCreditsSnapshot *s = [DeskCreditsSnapshot new];
-    s.phase = (DeskCreditsPhase)MIN(MAX([dict[@"phase"] integerValue], 0), (NSInteger)DeskCreditsPhaseError);
-    s.hasStatus = [dict[@"hasStatus"] boolValue];
+    s.phase = (DeskCreditsPhase)MIN(MAX(IntOr(dict[@"phase"], 0), 0), (NSInteger)DeskCreditsPhaseError);
+    s.hasStatus = BoolOr(dict[@"hasStatus"], NO);
     NSMutableArray<DeskCreditsDay *> *days = [NSMutableArray array];
     id rawDays = dict[@"days"];
     if ([rawDays isKindOfClass:[NSArray class]]) {
@@ -407,9 +421,9 @@ NSString *DeskCreditsPKCEChallenge(NSString *verifier) {
         return NSOrderedSame;
     }];
     s.days = days;
-    s.hasToday = [dict[@"hasToday"] boolValue];
-    s.todayDayNo = [dict[@"todayDayNo"] integerValue];
-    s.todayChecked = [dict[@"todayChecked"] boolValue];
+    s.hasToday = BoolOr(dict[@"hasToday"], NO);
+    s.todayDayNo = IntOr(dict[@"todayDayNo"], 0);
+    s.todayChecked = BoolOr(dict[@"todayChecked"], NO);
     s.todayPoints = NumberOr(dict[@"todayPoints"], -1);
     s.balance = NumberOr(dict[@"balance"], -1);
     s.freeBalance = NumberOr(dict[@"freeBalance"], -1);
@@ -419,8 +433,8 @@ NSString *DeskCreditsPKCEChallenge(NSString *verifier) {
     s.lastSyncAt = NumberOr(dict[@"lastSyncAt"], 0);
     id le = dict[@"lastError"];
     s.lastError = [le isKindOfClass:[NSString class]] && [le length] ? le : nil;
-    s.stale = [dict[@"stale"] boolValue];
-    s.claimFailed = [dict[@"claimFailed"] boolValue];
+    s.stale = BoolOr(dict[@"stale"], NO);
+    s.claimFailed = BoolOr(dict[@"claimFailed"], NO);
     id key = dict[@"dayKey"];
     s.dayKey = [key isKindOfClass:[NSString class]] ? key : @"";
     return s;
@@ -628,9 +642,9 @@ static DeskCreditsSlot *PlaceholderSlot(DeskCreditsPlatform platform,
 static DeskCreditsSlot *TraePlaceholder(void) {
     DeskCreditsSlot *s = PlaceholderSlot(
         DeskCreditsPlatformTrae, @"Trae", @"积分",
-        @"本机 storage.json · 不自动续期", @"每日签到", @"待导入登录态",
+        @"本机 storage.json · 自动续期", @"每日签到", @"待导入登录态",
         DeskCreditsVisualLoginLife,
-        @"从本机导入登录态…", @"不自动续期（刷新会踢掉 IDE）",
+        @"从本机导入登录态…", @"IDE 关闭时自动续期（开着让 IDE 自己续）",
         @[@"立即签到", @"刷新额度", @"从本机导入登录态…", @"打开 Trae"]);
     s.loginDays = 0;
     s.loginTotalDays = 30;
@@ -666,7 +680,7 @@ static DeskCreditsSlot *TraeSlotFromSnapshot(DeskTraeSnapshot *t) {
     } else if (t.phase == DeskTraePhaseNeedsAuth) {
         s.kind = DeskCreditsSlotKindNeedsAuth;
         s.statusText = @"登录过期 · 点此打开";
-        s.footerText = @"在 Trae 里重新登录";
+        s.footerText = @"打开 Trae 恢复登录态";
     } else if (t.claiming) {
         s.kind = DeskCreditsSlotKindWorking;
         s.statusText = @"签到中…";
@@ -923,7 +937,7 @@ static void RecomputeCenterCounts(DeskCreditsCenterSnapshot *c) {
     trae.connected = YES;
     trae.kind = DeskCreditsSlotKindPending;
     trae.balance = 3240;
-    trae.planLine = @"PRO · 不自动续期";
+    trae.planLine = @"PRO · 自动续期";
     trae.statusText = @"待签 +100";
     trae.footerText = @"登录态 22 天";
     trae.loginDays = 22;
@@ -1093,8 +1107,8 @@ DeskCreditsClaimResult *DeskCreditsClaimResultFromResponse(NSDictionary *json, N
     }
     NSDictionary *d = data;
     r.points = NumberOr(d[@"points"], -1);
-    r.dayNo = [d[@"day_no"] integerValue];
-    NSInteger cr = [d[@"claim_result"] integerValue];
+    r.dayNo = IntOr(d[@"day_no"], 0);
+    NSInteger cr = IntOr(d[@"claim_result"], 0);
     if (cr == 2) {
         r.outcome = DeskCreditsClaimOutcomeAlready;
         r.message = @"今日已领取";
@@ -1250,7 +1264,7 @@ DeskCreditsClaimResult *DeskCreditsClaimResultFromResponse(NSDictionary *json, N
         BOOL hasCred = _auth[@"accessToken"] != nil || _auth[@"refreshToken"] != nil;
         DeskCreditsSnapshot *s = [_snapshot copy];
         s.authorized = hasCred;
-        s.needsAuth = hasCred && [_auth[@"needsAuth"] boolValue];
+        s.needsAuth = hasCred && BoolOr(_auth[@"needsAuth"], NO);
         s.authorizing = NO;
         s.refreshing = NO;
         s.claiming = NO;
@@ -1403,7 +1417,7 @@ DeskCreditsClaimResult *DeskCreditsClaimResultFromResponse(NSDictionary *json, N
     a[@"expiresAtMs"] = @((now + expiresIn) * 1000.0);
     id tt = json[@"token_type"];
     a[@"tokenType"] = [tt isKindOfClass:[NSString class]] ? tt : @"Bearer";
-    a[@"generation"] = @([a[@"generation"] integerValue] + 1);
+    a[@"generation"] = @(IntOr(a[@"generation"], 0) + 1);
     a[@"savedAt"] = @(now * 1000.0);
     a[@"needsAuth"] = @NO;
     if (![self saveAuth:a]) {
@@ -1420,7 +1434,7 @@ DeskCreditsClaimResult *DeskCreditsClaimResultFromResponse(NSDictionary *json, N
 }
 
 - (BOOL)ensureToken:(NSError **)err {
-    if (_snapshot.needsAuth || [_auth[@"needsAuth"] boolValue]) {
+    if (_snapshot.needsAuth || BoolOr(_auth[@"needsAuth"], NO)) {
         if (err) *err = CreditsError(DeskCreditsErrorAuth, @"登录已过期，请重新授权");
         return NO;
     }
@@ -1429,7 +1443,7 @@ DeskCreditsClaimResult *DeskCreditsClaimResultFromResponse(NSDictionary *json, N
         if (err) *err = CreditsError(DeskCreditsErrorAuth, @"还没有授权");
         return NO;
     }
-    double exp = [_auth[@"expiresAtMs"] doubleValue] / 1000.0;
+    double exp = NumberOr(_auth[@"expiresAtMs"], 0) / 1000.0;
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
     if (exp > 0 && exp - kTokenEarlyRefresh <= now) {
         return [self refreshToken:err];

@@ -41,3 +41,7 @@ DeskQuadOffsets DeskQuadOffsetsFromString(NSString *s);
 
 // 把已经画好的平面卡片位图按 quad 投影到 canvas 大小的透明图（y 朝上，不会翻）
 NSImage *DeskQuadRender(NSBitmapImageRep *source, NSSize canvas, DeskQuad quad);
+
+// 拖动窗口时的位移（参数全是屏幕坐标，不涉及视图坐标）。
+// 视图是翻转坐标、屏幕是左下原点，两者直接相减会让组件在拖动第一帧瞬移。
+NSRect DeskDragFrame(NSRect frameAtStart, NSPoint mouseAtStart, NSPoint mouseNow);

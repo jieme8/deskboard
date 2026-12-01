@@ -70,6 +70,7 @@ typedef struct {
     unsigned long long _prevRecv, _prevSend;
     CFAbsoluteTime _prevNetAt;
     BOOL _hasNetBaseline;
+    NSDictionary<NSString *, NSArray<NSNumber *> *> *_prevNetCounters;
     CFAbsoluteTime _tempAt;       // 上一次读温度的时刻
     double _cpuTemp, _ssdTemp;    // 温度是分钟级慢变量，缓存 15 秒，别每拍去问 IOHID
     NSString *_gpuName;           // GPU 型号 / 核心数：静态，开机读一次
@@ -225,6 +226,56 @@ static BOOL ReadNetBytes(NSString *ifname, unsigned long long *recv, unsigned lo
     }
     free(buf);
     return ok;
+}
+
+BOOL DeskSysmonIsPhysicalNetInterface(NSString *name) {
+    return [name hasPrefix:@"en"] && name.length > 2;
+}
+
+BOOL DeskSysmonNetCountersContinuous(NSDictionary<NSString *, NSArray<NSNumber *> *> *previous,
+                                     NSDictionary<NSString *, NSArray<NSNumber *> *> *current) {
+    if (!previous || !current || previous.count != current.count) return NO;
+    for (NSString *name in current) {
+        NSArray<NSNumber *> *before = previous[name];
+        NSArray<NSNumber *> *after = current[name];
+        if (!before || !after || before.count < 2 || after.count < 2) return NO;
+        if ([after[0] unsignedLongLongValue] < [before[0] unsignedLongLongValue] ||
+            [after[1] unsignedLongLongValue] < [before[1] unsignedLongLongValue]) return NO;
+    }
+    return YES;
+}
+
+BOOL DeskSysmonWallSampleDue(NSTimeInterval now, NSTimeInterval last) {
+    return last <= 0 || now < last || now - last >= kDeskCPUWindowSeconds;
+}
+
+static BOOL ReadPhysicalNetBytes(NSDictionary<NSString *, NSArray<NSNumber *> *> **countersOut,
+                                 unsigned long long *recvOut,
+                                 unsigned long long *sendOut) {
+    struct ifaddrs *addrs = NULL;
+    if (getifaddrs(&addrs) != 0) return NO;
+    NSMutableSet<NSString *> *names = [NSMutableSet set];
+    for (struct ifaddrs *a = addrs; a; a = a->ifa_next) {
+        if (!a->ifa_addr || a->ifa_addr->sa_family != AF_LINK || !a->ifa_name) continue;
+        NSString *name = @(a->ifa_name);
+        if (DeskSysmonIsPhysicalNetInterface(name)) [names addObject:name];
+    }
+    freeifaddrs(addrs);
+    NSArray<NSString *> *sorted = [[names allObjects] sortedArrayUsingSelector:@selector(compare:)];
+    if (sorted.count == 0) return NO;
+    unsigned long long recv = 0, send = 0;
+    NSMutableDictionary *counters = [NSMutableDictionary dictionary];
+    for (NSString *name in sorted) {
+        unsigned long long r = 0, s = 0;
+        if (!ReadNetBytes(name, &r, &s)) return NO;
+        recv += r;
+        send += s;
+        counters[name] = @[@(r), @(s)];
+    }
+    if (countersOut) *countersOut = counters;
+    *recvOut = recv;
+    *sendOut = send;
+    return YES;
 }
 
 // 电池：IOPS 是公开、零权限的电源抽象。macOS 14+ 读 SSID 要定位授权，但读电量不需要。
@@ -419,14 +470,17 @@ static void ReadLoad(DeskStats *s) {
         _prevRead = r; _prevWrite = w; _prevAt = now; _hasIOBaseline = YES;
     }
 
-    // 网络收发速率：同一套"累计字节求差"，基准时间复用磁盘那一拍（同一个 now）
-    s.netRecv = -1; s.netSend = -1;
+    // 所有物理网卡收发速率与 64 位累计计数共用同一拍，界面实时值和滚动账本不会各采各的。
+    s.netRecv = -1; s.netSend = -1; s.netCounterValid = NO; s.netCounterContinuous = NO;
     unsigned long long rv = 0, sv = 0;
-    if (ReadNetBytes(s.netInterface, &rv, &sv)) {
-        // 网卡计数器是 unsigned：接口重连/计数器回绕时 rv 会小于上一拍，直接减会得到一个
-        // 接近 2^64 的"速率"，再乘 dt 写进 12h 历史，累计流量会被一桶带飞。
-        // 这一拍当成"没有基线"，只重置基准，不产出速率。
-        if (_hasNetBaseline && rv >= _prevRecv && sv >= _prevSend) {
+    NSDictionary<NSString *, NSArray<NSNumber *> *> *counters = nil;
+    if (ReadPhysicalNetBytes(&counters, &rv, &sv)) {
+        s.netRecvTotal = rv;
+        s.netSendTotal = sv;
+        s.netCounterValid = YES;
+        BOOL continuous = _hasNetBaseline && DeskSysmonNetCountersContinuous(_prevNetCounters, counters);
+        s.netCounterContinuous = continuous;
+        if (continuous) {
             double dt = now - _prevNetAt;
             if (dt > 0.2) {
                 s.netRecv = (double)(rv - _prevRecv) / dt;
@@ -434,6 +488,7 @@ static void ReadLoad(DeskStats *s) {
             }
         }
         _prevRecv = rv; _prevSend = sv; _prevNetAt = now; _hasNetBaseline = YES;
+        _prevNetCounters = [counters copy];
     }
 
     ReadPower(s);

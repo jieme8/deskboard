@@ -19,13 +19,13 @@ DeskPlace DeskPlaceClamp(DeskPlace p, NSSize card, NSRect visibleFrame);
 DeskPlace DeskPlaceFromFrame(NSRect cardFrame, NSSize card, NSRect visibleFrame);
 
 typedef NS_ENUM(NSInteger, DeskPlaceKind) {
-    DeskPlaceKindPanel = 0,
     DeskPlaceKindMonitor = 1,
     DeskPlaceKindCredits = 3,  // 保持原有数值，不让存档里的旧值换义
-    DeskPlaceKindPay = 4       // 金钱计数器：左下
+    DeskPlaceKindPay = 4,      // 金钱计数器：左下
+    DeskPlaceKindDisk = 5      // 磁盘空间：右下角往上（四个角已被占满，挂右边中上）
 };
 
-// 出厂锚点：系统状态右上、监视器右下、签到左上、金钱计数器左下。
+// 出厂锚点：监视器右下、签到左上、金钱计数器左下、磁盘空间右侧中上。
 DeskPlace DeskPlaceDefaultForKind(DeskPlaceKind kind);
 
 // 从屏幕指纹（currentScreenSignature）解析出每块屏上一档的 key。

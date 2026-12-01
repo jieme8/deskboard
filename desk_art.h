@@ -1,7 +1,7 @@
 // 公共绘制层：四块桌面组件共用的配色、玻璃底板、四角准星与描边瓷砖。
 // 只放与具体组件无关的绘制原语；各组件自己的图形、缩略图和交互各自实现。
 #import <AppKit/AppKit.h>
-#import "panel_view.h"
+#import "palette.h"
 
 NS_ASSUME_NONNULL_BEGIN
 

@@ -7,7 +7,162 @@ static const NSInteger kDeskPayDayStart = 8 * 3600 + 30 * 60;       // 08:30
 static const NSInteger kDeskPayBreakStart = 11 * 3600;              // 11:00
 static const NSInteger kDeskPayBreakEnd = 11 * 3600 + 30 * 60;      // 11:30
 static const NSInteger kDeskPayDayEnd = 17 * 3600;                  // 17:00
-static const double kDeskPayEffectiveSeconds = 8.0 * 3600.0;        // 28800
+
+NSString *DeskPayTimeText(NSInteger seconds) {
+    seconds = MIN(MAX(seconds, 0), 86399);
+    return [NSString stringWithFormat:@"%02ld:%02ld", (long)(seconds / 3600),
+            (long)((seconds % 3600) / 60)];
+}
+
+BOOL DeskPayParseTimeText(NSString *input, NSInteger *outSeconds) {
+    if (![input isKindOfClass:[NSString class]]) return NO;
+    NSString *s = [input stringByTrimmingCharactersInSet:
+                   [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSPredicate *plain = [NSPredicate predicateWithFormat:@"SELF MATCHES %@",
+                          @"([01][0-9]|2[0-3]):[0-5][0-9]"];
+    if (![plain evaluateWithObject:s]) return NO;
+    NSArray<NSString *> *parts = [s componentsSeparatedByString:@":"];
+    NSInteger value = parts[0].integerValue * 3600 + parts[1].integerValue * 60;
+    if (outSeconds) *outSeconds = value;
+    return YES;
+}
+
+static NSError *PayScheduleError(NSString *message) {
+    return [NSError errorWithDomain:@"DeskPay" code:2
+                           userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+DeskPaySchedule DeskPayDefaultSchedule(void) {
+    return (DeskPaySchedule){
+        .startSeconds = kDeskPayDayStart,
+        .breakStartSeconds = kDeskPayBreakStart,
+        .breakEndSeconds = kDeskPayBreakEnd,
+        .endSeconds = kDeskPayDayEnd,
+        .lunchEnabled = YES,
+    };
+}
+
+BOOL DeskPayScheduleFromInputs(NSString *start, NSString *breakStart, NSString *breakEnd,
+                               NSString *end, BOOL lunchEnabled,
+                               DeskPaySchedule *outSchedule, NSError **err) {
+    DeskPaySchedule schedule = {0};
+    if (!DeskPayParseTimeText(start, &schedule.startSeconds)) {
+        if (err) *err = PayScheduleError(@"上班时间格式应为 HH:mm。");
+        return NO;
+    }
+    if (!DeskPayParseTimeText(end, &schedule.endSeconds)) {
+        if (err) *err = PayScheduleError(@"下班时间格式应为 HH:mm。");
+        return NO;
+    }
+    schedule.lunchEnabled = lunchEnabled;
+    if (lunchEnabled) {
+        if (!DeskPayParseTimeText(breakStart, &schedule.breakStartSeconds)) {
+            if (err) *err = PayScheduleError(@"午休开始格式应为 HH:mm。");
+            return NO;
+        }
+        if (!DeskPayParseTimeText(breakEnd, &schedule.breakEndSeconds)) {
+            if (err) *err = PayScheduleError(@"午休结束格式应为 HH:mm。");
+            return NO;
+        }
+    } else {
+        DeskPayParseTimeText(breakStart, &schedule.breakStartSeconds);
+        DeskPayParseTimeText(breakEnd, &schedule.breakEndSeconds);
+    }
+    if (!DeskPayValidateSchedule(schedule, err)) return NO;
+    if (outSchedule) *outSchedule = schedule;
+    return YES;
+}
+
+static double PayEffectiveSeconds(DeskPaySchedule schedule);
+
+BOOL DeskPayValidateSchedule(DeskPaySchedule schedule, NSError **err) {
+    if (schedule.startSeconds < 0 || schedule.startSeconds >= 86400 ||
+        schedule.endSeconds < 0 || schedule.endSeconds >= 86400) {
+        if (err) *err = PayScheduleError(@"作息时间必须在 00:00–23:59 之间。");
+        return NO;
+    }
+    if (schedule.startSeconds % 60 != 0 || schedule.endSeconds % 60 != 0) {
+        if (err) *err = PayScheduleError(@"作息时间必须对齐整分钟。");
+        return NO;
+    }
+    if (schedule.startSeconds >= schedule.endSeconds) {
+        if (err) *err = PayScheduleError(@"下班时间必须晚于上班时间，暂不支持跨夜班次。");
+        return NO;
+    }
+    if (schedule.lunchEnabled) {
+        if (schedule.breakStartSeconds < schedule.startSeconds ||
+            schedule.breakEndSeconds > schedule.endSeconds) {
+            if (err) *err = PayScheduleError(@"午休必须完整落在上班与下班之间。");
+            return NO;
+        }
+        if (schedule.breakStartSeconds > schedule.breakEndSeconds) {
+            if (err) *err = PayScheduleError(@"午休结束不能早于午休开始。");
+            return NO;
+        }
+        if (schedule.breakStartSeconds % 60 != 0 || schedule.breakEndSeconds % 60 != 0) {
+            if (err) *err = PayScheduleError(@"午休时间必须对齐整分钟。");
+            return NO;
+        }
+    }
+    if (PayEffectiveSeconds(schedule) < 60.0) {
+        if (err) *err = PayScheduleError(@"每天必须至少保留 1 分钟有效工时。");
+        return NO;
+    }
+    return YES;
+}
+
+NSString *DeskPayScheduleString(DeskPaySchedule schedule) {
+    return [NSString stringWithFormat:@"%@|%@|%@|%@|%@",
+            DeskPayTimeText(schedule.startSeconds), DeskPayTimeText(schedule.breakStartSeconds),
+            DeskPayTimeText(schedule.breakEndSeconds), DeskPayTimeText(schedule.endSeconds),
+            schedule.lunchEnabled ? @"1" : @"0"];
+}
+
+BOOL DeskPayScheduleFromString(NSString *encoded, DeskPaySchedule *outSchedule, NSError **err) {
+    if (![encoded isKindOfClass:[NSString class]]) {
+        if (err) *err = PayScheduleError(@"作息存档格式无效。");
+        return NO;
+    }
+    NSArray<NSString *> *parts = [encoded componentsSeparatedByString:@"|"];
+    if (parts.count != 5 || ![@[@"0", @"1"] containsObject:parts[4]]) {
+        if (err) *err = PayScheduleError(@"作息存档格式无效。");
+        return NO;
+    }
+    return DeskPayScheduleFromInputs(parts[0], parts[1], parts[2], parts[3],
+                                     [parts[4] isEqualToString:@"1"], outSchedule, err);
+}
+
+static double PayEffectiveSeconds(DeskPaySchedule schedule) {
+    double seconds = (double)(schedule.endSeconds - schedule.startSeconds);
+    if (schedule.lunchEnabled) seconds -= (double)(schedule.breakEndSeconds - schedule.breakStartSeconds);
+    return seconds;
+}
+
+static NSString *PayHoursText(double seconds) {
+    double hours = seconds / 3600.0;
+    if (fabs(hours - round(hours)) < 1e-9) return [NSString stringWithFormat:@"%.0f", hours];
+    return [NSString stringWithFormat:@"%.2f", hours];
+}
+
+NSString *DeskPayScheduleSummaryText(DeskPaySchedule schedule) {
+    NSString *span = [NSString stringWithFormat:@"%@–%@", DeskPayTimeText(schedule.startSeconds),
+                      DeskPayTimeText(schedule.endSeconds)];
+    if (!schedule.lunchEnabled) return [span stringByAppendingString:@" · 无午休"];
+    return [NSString stringWithFormat:@"%@ · 午休 %@–%@", span,
+            DeskPayTimeText(schedule.breakStartSeconds), DeskPayTimeText(schedule.breakEndSeconds)];
+}
+
+NSString *DeskPayScheduleBasisText(DeskPaySchedule schedule) {
+    if (!DeskPayValidateSchedule(schedule, NULL)) schedule = DeskPayDefaultSchedule();
+    NSString *span = [NSString stringWithFormat:@"%@–%@", DeskPayTimeText(schedule.startSeconds),
+                      DeskPayTimeText(schedule.endSeconds)];
+    NSString *lunch = schedule.lunchEnabled
+        ? [NSString stringWithFormat:@"%@–%@ 冻结", DeskPayTimeText(schedule.breakStartSeconds),
+           DeskPayTimeText(schedule.breakEndSeconds)]
+        : @"无午休";
+    return [NSString stringWithFormat:@"%@ · %@ · %@ 小时 · 假日带薪", span, lunch,
+            PayHoursText(PayEffectiveSeconds(schedule))];
+}
 
 static NSCalendar *PayCalendar(NSCalendar *calendar) {
     if (calendar) return calendar;
@@ -45,9 +200,10 @@ static NSInteger PayDaysInMonth(NSInteger year, NSInteger month, NSCalendar *cal
     return (NSInteger)range.length;
 }
 
-// 距下一个出勤日 08:30 的秒数（休息日 / 下班后给调度器兜底用）
+// 距下一个出勤日上班时间的秒数（休息日 / 下班后给调度器兜底用）
 static double PaySecondsUntilNextWorkStart(NSDate *now, NSCalendar *calendar,
-                                           DeskHolidayCalendar *holidays) {
+                                           DeskHolidayCalendar *holidays,
+                                           DeskPaySchedule schedule) {
     NSDate *startOfToday = [calendar startOfDayForDate:now];
     for (NSInteger i = 1; i <= 14; i++) {
         NSDate *day = [calendar dateByAddingUnit:NSCalendarUnitDay
@@ -60,8 +216,8 @@ static double PaySecondsUntilNextWorkStart(NSDate *now, NSCalendar *calendar,
         BOOL workday = (PayWeekdayIsWorkday(dc.weekday) && ![holidays isHolidayKey:key])
                        || [holidays isSwapWorkdayKey:key];
         if (!workday) continue;
-        dc.hour = 8;
-        dc.minute = 30;
+        dc.hour = schedule.startSeconds / 3600;
+        dc.minute = (schedule.startSeconds % 3600) / 60;
         dc.second = 0;
         NSDate *target = [calendar dateFromComponents:dc];
         if (target) return MAX(0.0, [target timeIntervalSinceDate:now]);
@@ -75,6 +231,15 @@ DeskPaySnapshot DeskPayCompute(NSDate *now, double monthlySalary, NSCalendar *ca
 
 DeskPaySnapshot DeskPayComputeWithHolidays(NSDate *now, double monthlySalary,
                                            NSCalendar *calendar, DeskHolidayCalendar *holidays) {
+    return DeskPayComputeWithSchedule(now, monthlySalary, calendar, holidays,
+                                      DeskPayDefaultSchedule());
+}
+
+DeskPaySnapshot DeskPayComputeWithSchedule(NSDate *now, double monthlySalary,
+                                          NSCalendar *calendar, DeskHolidayCalendar *holidays,
+                                          DeskPaySchedule schedule) {
+    if (!DeskPayValidateSchedule(schedule, NULL)) schedule = DeskPayDefaultSchedule();
+    double effectiveSeconds = PayEffectiveSeconds(schedule);
     DeskPaySnapshot s;
     memset(&s, 0, sizeof s);
     s.holidayIndex = -1;
@@ -144,71 +309,71 @@ DeskPaySnapshot DeskPayComputeWithHolidays(NSDate *now, double monthlySalary,
     s.yearWorkdaysDone = yearDone;
     s.yearWorkdayIndex = workday ? yearDone + 1 : yearDone;
     s.dailyPay = monthlySalary / (double)totalPaid;
-    s.hourlyPay = s.dailyPay / 8.0;
+    s.hourlyPay = s.dailyPay / (effectiveSeconds / 3600.0);
+    s.effectiveSeconds = effectiveSeconds;
+    s.schedule = schedule;
+    s.isBreakWindow = schedule.lunchEnabled && sod >= schedule.breakStartSeconds && sod < schedule.breakEndSeconds;
 
     if (hol) {
         s.phase = DeskPayPhaseHoliday;
     } else if (!workday) {
         s.phase = DeskPayPhaseOffDay;
-    } else if (sod < kDeskPayDayStart) {
+    } else if (sod < schedule.startSeconds) {
         s.phase = DeskPayPhaseBeforeWork;
-    } else if (sod < kDeskPayBreakStart) {
-        s.phase = DeskPayPhaseWorking;
-    } else if (sod < kDeskPayBreakEnd) {
+    } else if (s.isBreakWindow) {
         s.phase = DeskPayPhaseBreak;
-    } else if (sod < kDeskPayDayEnd) {
+    } else if (sod < schedule.endSeconds) {
         s.phase = DeskPayPhaseWorking;
     } else {
         s.phase = DeskPayPhaseAfterWork;
     }
 
-    // 今日有效累计：08:30 起算，11:00–11:30 扣除，17:00 封顶 8 小时。
+    // 今日有效累计按配置窗口计算，午休冻结，下班封顶。
     // 工作日假日与出勤日同一窗口（带薪逐秒）；周末假日不计。
     BOOL accrues = paid && (workday || hol);
     double elapsed = 0;
     if (accrues) {
-        if (sod <= kDeskPayDayStart) {
+        if (sod <= schedule.startSeconds) {
             elapsed = 0;
-        } else if (sod >= kDeskPayDayEnd) {
-            elapsed = kDeskPayEffectiveSeconds;
-        } else if (sod < kDeskPayBreakStart) {
-            elapsed = (double)(sod - kDeskPayDayStart);
-        } else if (sod < kDeskPayBreakEnd) {
-            elapsed = (double)(kDeskPayBreakStart - kDeskPayDayStart);
+        } else if (sod >= schedule.endSeconds) {
+            elapsed = effectiveSeconds;
+        } else if (s.isBreakWindow) {
+            elapsed = (double)(schedule.breakStartSeconds - schedule.startSeconds);
         } else {
-            elapsed = (double)(sod - kDeskPayDayStart) - (double)(kDeskPayBreakEnd - kDeskPayBreakStart);
+            elapsed = (double)(sod - schedule.startSeconds);
+            if (schedule.lunchEnabled && sod >= schedule.breakEndSeconds) {
+                elapsed -= (double)(schedule.breakEndSeconds - schedule.breakStartSeconds);
+            }
         }
     }
-    elapsed = MIN(MAX(elapsed, 0.0), kDeskPayEffectiveSeconds);
+    elapsed = MIN(MAX(elapsed, 0.0), effectiveSeconds);
     s.elapsedSeconds = elapsed;
-    s.remainingSeconds = MAX(0.0, kDeskPayEffectiveSeconds - elapsed);
+    s.remainingSeconds = MAX(0.0, effectiveSeconds - elapsed);
 
-    s.todayProgress = elapsed / kDeskPayEffectiveSeconds;
+    s.todayProgress = elapsed / effectiveSeconds;
     s.todayEarned = s.dailyPay * s.todayProgress;
     s.totalEarned = (double)paidDone * s.dailyPay + s.todayEarned;
     s.yearEarned = (double)(month - 1) * monthlySalary + s.totalEarned;
     s.monthProgress = s.totalEarned / monthlySalary;
 
-    // 午休冻结：出勤日 Break 相位，或假日的 11:00–11:30 窗口
-    BOOL inBreak = (sod >= kDeskPayBreakStart && sod < kDeskPayBreakEnd);
-    BOOL paused = (s.phase == DeskPayPhaseBreak) || (hol && inBreak);
-    s.perSecond = (!paused && elapsed > 0 && elapsed < kDeskPayEffectiveSeconds)
-        ? s.dailyPay / kDeskPayEffectiveSeconds : 0.0;
+    BOOL paused = s.isBreakWindow;
+    s.perSecond = (!paused && elapsed > 0 && elapsed < effectiveSeconds)
+        ? s.dailyPay / effectiveSeconds : 0.0;
 
     if (accrues) {
-        if (sod < kDeskPayDayStart) {
-            s.secondsToNextPhase = (double)(kDeskPayDayStart - sod);
-        } else if (sod < kDeskPayBreakStart) {
-            s.secondsToNextPhase = (double)(kDeskPayBreakStart - sod);
-        } else if (sod < kDeskPayBreakEnd) {
-            s.secondsToNextPhase = (double)(kDeskPayBreakEnd - sod);
-        } else if (sod < kDeskPayDayEnd) {
-            s.secondsToNextPhase = (double)(kDeskPayDayEnd - sod);
+        if (sod < schedule.startSeconds) {
+            s.secondsToNextPhase = (double)(schedule.startSeconds - sod);
+        } else if (schedule.lunchEnabled && sod < schedule.breakStartSeconds) {
+            s.secondsToNextPhase = (double)(schedule.breakStartSeconds - sod);
+        } else if (s.isBreakWindow) {
+            s.secondsToNextPhase = (double)(schedule.breakEndSeconds - sod);
+        } else if (sod < schedule.endSeconds) {
+            s.secondsToNextPhase = (double)(schedule.endSeconds - sod);
         } else {
-            s.secondsToNextPhase = PaySecondsUntilNextWorkStart(now, cal, holidays);
+            s.secondsToNextPhase = PaySecondsUntilNextWorkStart(now, cal, holidays, schedule);
         }
     } else {
-        s.secondsToNextPhase = PaySecondsUntilNextWorkStart(now, cal, holidays);
+        s.secondsToNextPhase = PaySecondsUntilNextWorkStart(now, cal, holidays, schedule);
     }
     return s;
 }

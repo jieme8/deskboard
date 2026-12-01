@@ -1,7 +1,5 @@
 // 模型与布局的回归断言：不依赖界面，可直接跑。用法：verify <项目根目录>
 #import <Foundation/Foundation.h>
-#import "model.h"
-#import "panel_view.h"
 #import "places.h"
 #import "sysmon.h"
 #import "backdrop.h"
@@ -9,15 +7,14 @@
 #import "monitor_view.h"
 #import "procs.h"
 #import "history.h"
-#import "oilfeed.h"
+#import "net_usage.h"
 #import <net/route.h>
 #import <net/if.h>
 
-// oilfeed.m 的私有类方法，断言直接喂一行接口记录来验"下次窗口"的推算
-@interface DeskOilFeed (VerifyOil)
-+ (NSString *)bodyFromRow:(NSDictionary *)row facts:(NSMutableDictionary *)facts error:(NSString **)err;
-- (NSString *)bodyFromResponseData:(NSData *)data facts:(NSMutableDictionary *)facts error:(NSString **)err;
+@interface DeskMonitorView (VerifyCPUTemperature)
+- (NSString *)temperatureTextForMetric:(NSInteger)metric;
 @end
+
 
 #import <math.h>
 
@@ -28,7 +25,9 @@ static int gFail = 0;
 extern const CGFloat kMonitorViewWidth, kMonitorViewHeight;
 extern const CGFloat kMonitorViewCompactWidth, kMonitorViewCompactHeight;
 extern const CGFloat kMonitorViewVerticalWidth, kMonitorViewVerticalHeight;
+extern const CGFloat kMonitorViewVerticalGPUHeight;
 extern const CGFloat kMonitorViewVerticalCompactWidth, kMonitorViewVerticalCompactHeight;
+static const CGFloat kMonitorVerticalNetworkExtraForVerify = 36.0;
 static const CGFloat kMonitorPadXForVerify = 16.0;
 static const CGFloat kCompactPadForVerify = 12.0;
 static const CGFloat kCompactGapForVerify = 8.0;
@@ -38,15 +37,6 @@ static const CGFloat kMonitorPadBottomForVerify = 14.0;
 static const CGFloat kMonitorHistWForVerify = 64.0;
 static const CGFloat kMonitorColGapForVerify = 6.0;
 
-// panel_view.m 的玻璃卡片：9pt 上边、7pt 下边（和签到卡的 10/8 同一档节奏）、4 行、
-// 瓷砖内首行留 2pt、表尾 30pt 收在瓷砖里（行底到瓷砖底）。卡高 132，与签到卡同高。
-// 抬头已删，断言里按同一套常量复算，两边一漂就红。
-static const CGFloat kPanelPadTopForVerify = 9.0;
-static const CGFloat kPanelPadBottomForVerify = 7.0;
-static const CGFloat kPanelSidePadForVerify = 14.0;
-static const CGFloat kPanelRowHForVerify = 21.0;
-static const CGFloat kPanelTilePadForVerify = 2.0;
-static const CGFloat kPanelFooterHForVerify = 30.0;
 static NSRect MonitorGridInnerFor(NSRect b) {
     return NSMakeRect(NSMinX(b) + kMonitorPadXForVerify, kMonitorPadTopForVerify,
                       NSWidth(b) - 2 * kMonitorPadXForVerify,
@@ -65,9 +55,11 @@ static NSRect MonitorQuadFor(DeskMonitorView *v, NSInteger m) {
 static NSRect MonitorVerticalBoardFor(DeskMonitorView *v, NSInteger m) {
     NSRect b = v.bounds;
     CGFloat w = NSWidth(b) - 2 * kMonitorPadXForVerify;
-    CGFloat h = (NSHeight(b) - 2 * kMonitorPadTopForVerify - 3 * kMonitorQuadGapY) / 4.0;
+    CGFloat baseH = (NSHeight(b) - 2 * kMonitorPadTopForVerify - 3 * kMonitorQuadGapY
+                     - kMonitorVerticalNetworkExtraForVerify) / 4.0;
+    CGFloat h = m == DeskMonitorMetricNetwork ? baseH + kMonitorVerticalNetworkExtraForVerify : baseH;
     return NSMakeRect(kMonitorPadXForVerify,
-                      kMonitorPadTopForVerify + m * (h + kMonitorQuadGapY), w, h);
+                      kMonitorPadTopForVerify + m * (baseH + kMonitorQuadGapY), w, h);
 }
 
 static int gPass = 0;
@@ -82,14 +74,6 @@ static void Say(BOOL ok, NSString *fmt, ...) {
     if (ok) gPass++; else gFail++;
 }
 
-static DeskStatRow *StatAt(NSArray<DeskStatRow *> *a, NSUInteger i) {
-    return i < a.count ? a[i] : nil;   // 越界时打印 (null) 而不是让测试脚本崩掉
-}
-
-static DeskModel *LoadMock(NSString *root, NSString *name) {
-    NSString *path = [[root stringByAppendingPathComponent:@"mock"] stringByAppendingPathComponent:name];
-    return [DeskModel modelFromJSONFileAtPath:path];
-}
 
 // 四角分别染色的探针源图：红=左上 绿=右上 蓝=右下 黄=左下。
 // 拖哪个角、动的是哪个角，靠它就能量出来而不是靠猜。
@@ -154,37 +138,6 @@ static double IsBlue(NSColor *c) { return c.blueComponent > .5 && c.redComponent
 }
 @end
 
-// 不透明区的包围盒（点、左上原点），用来量"画面到底占了画布多大一块"
-static NSRect OpaqueBox(NSView *v, double thresh) {
-    NSRect bounds = v.bounds;
-    NSBitmapImageRep *rep = [v bitmapImageRepForCachingDisplayInRect:bounds];
-    [v cacheDisplayInRect:bounds toBitmapImageRep:rep];
-    double scale = rep.size.width > 0 ? rep.pixelsWide / rep.size.width : 1.0;
-    long minx = 1L << 30, miny = 1L << 30, maxx = -1, maxy = -1;
-    for (NSInteger y = 0; y < rep.pixelsHigh; y += 2) {
-        for (NSInteger x = 0; x < rep.pixelsWide; x += 2) {
-            if ([rep colorAtX:x y:y].alphaComponent < thresh) continue;
-            minx = MIN(minx, x); maxx = MAX(maxx, x);
-            miny = MIN(miny, y); maxy = MAX(maxy, y);
-        }
-    }
-    if (maxx < 0) return NSZeroRect;
-    return NSMakeRect(minx / scale, miny / scale, (maxx - minx) / scale, (maxy - miny) / scale);
-}
-
-// 数一下视图上有多少"实心"像素：只要 >0 就说明文字真的画上去了，而不是只剩底板
-static long InkOf(NSView *v) {
-    NSRect bounds = v.bounds;
-    NSBitmapImageRep *rep = [v bitmapImageRepForCachingDisplayInRect:bounds];
-    [v cacheDisplayInRect:bounds toBitmapImageRep:rep];
-    long ink = 0;
-    for (NSInteger y = 0; y < rep.pixelsHigh; y += 2) {
-        for (NSInteger x = 0; x < rep.pixelsWide; x += 2) {
-            if ([rep colorAtX:x y:y].alphaComponent > 0.55) ink++;
-        }
-    }
-    return ink;
-}
 
 // 两张画面逐点比，返回"差得超过阈值"的采样点占比。
 // 位图重烘带零星抖动，靠字节相等判"变了"是不行的；这个比例既能扛住抖动，
@@ -227,190 +180,7 @@ int main(int argc, const char *argv[]) {
             return 2;
         }
         NSString *root = @(argv[1]);
-        // 离屏窗口不会上屏，面板默认不播到点动效；断言里显式打开（只影响这一次进程）
-        setenv("DESK_PANEL_FORCE_ANIMATION", "1", 1);
 
-        printf("油价数据（mock/mock.json，由 ./tools/refresh.py 刷新）\n");
-        DeskModel *oil = LoadMock(root, @"mock.json");
-        // 期望值一律从这份数据自己算，别把日期和"还剩几天"钉死：
-        // 这两条本来只想验"日期和倒计时并进同一行"这个结构，
-        // 钉死具体值之后，每次 refresh.py 刷了新数据都会把它们打破——
-        // 那是数据变了，不是代码坏了。口径跟 model.m 的 DaysText 保持一致。
-        NSData *mockData = [NSData dataWithContentsOfFile:[[root stringByAppendingPathComponent:@"mock"]
-                                                            stringByAppendingPathComponent:@"mock.json"]];
-        id parsed = mockData ? [NSJSONSerialization JSONObjectWithData:mockData options:0 error:nil] : nil;
-        NSDictionary *mockJSON = [parsed isKindOfClass:[NSDictionary class]] ? parsed : @{};
-        id nextVal = mockJSON[@"nextDate"];
-        NSString *mockNext = [nextVal isKindOfClass:[NSString class]] ? nextVal : nil;
-        NSString *mockCountdown = nil;
-        id daysVal = mockJSON[@"daysLeft"];
-        if ([daysVal isKindOfClass:[NSNumber class]]) {
-            NSInteger d = [daysVal integerValue];
-            mockCountdown = d < 0 ? @"已过调价日" : (d == 0 ? @"今天"
-                                                          : [NSString stringWithFormat:@"还剩 %ld 天", (long)d]);
-        }
-        Say([oil.title isEqualToString:@"上海 · 92号汽油"], @"标题= %@", oil.title);
-        Say([oil.unit isEqualToString:@"元/升"], @"单位= %@", oil.unit);
-        double priceVal = [oil.price doubleValue];
-        Say(priceVal > 5.0 && priceVal < 12.0, @"上海 92 号现价= %@ 元/升", oil.price);
-        Say(mockNext.length && [oil.infoLine containsString:mockNext], @"油价说明行= %@", oil.infoLine);
-        Say(mockCountdown.length && [oil.infoLine containsString:mockCountdown],
-            @"倒计时并进同一行= %@", oil.infoLine);
-        Say(![oil.infoLine containsString:@"预计"] && ![oil.infoLine containsString:@"变化率"],
-            @"预计与参考原油变化率已去掉");
-        Say([oil.footer hasPrefix:@"更新于"], @"页脚= %@", oil.footer);
-        Say(oil.loadError == nil, @"无读取错误");
-
-        printf("\n边界输入\n");
-        DeskModel *today = [DeskModel modelFromDictionary:@{@"daysLeft": @0}];
-        Say([today.infoLine containsString:@"今天"], @"daysLeft=0 → %@", today.infoLine);
-        DeskModel *past = [DeskModel modelFromDictionary:@{@"daysLeft": @(-2)}];
-        Say([past.infoLine containsString:@"已过调价日"], @"daysLeft<0 → %@", past.infoLine);
-        DeskModel *bare = [DeskModel modelFromDictionary:@{}];
-        Say(bare.infoLine.length == 0, @"什么字段都没有时不硬凑占位说明（= \"%@\"）", bare.infoLine);
-        Say([bare.price isEqualToString:@"—"], @"缺价格 → %@", bare.price);
-        Say(bare.unit.length == 0, @"缺单位 → 空");
-        DeskModel *junk = [DeskModel modelFromDictionary:@{@"price": @"七块六", @"city": @42, @"daysLeft": @"10天"}];
-        Say([junk.price isEqualToString:@"—"], @"类型错误被挡住（price= %@）", junk.price);
-        Say([junk.title isEqualToString:@"油价"], @"类型错误被挡住（title= %@）", junk.title);
-        Say(junk.infoLine.length == 0, @"daysLeft 非数字就不显示该行");
-        Say([junk.footer isEqualToString:@"更新时间未知"], @"缺时间戳 → %@", junk.footer);
-        DeskModel *missing = [DeskModel modelFromJSONFileAtPath:@"/tmp/deskboard-no-such-file.json"];
-        Say(missing.loadError.length > 0 && missing.infoLine.length == 0, @"文件缺失走占位模型并带错误");
-        DeskModel *badJSON = [DeskModel modelFromJSONFileAtPath:[root stringByAppendingPathComponent:@"mock/broken.json"]];
-        Say(badJSON.loadError.length > 0, @"非法 JSON 走占位模型（%@）", badJSON.loadError);
-
-        printf("\n面板尺寸\n");
-        NSSize s2 = [DeskPanelView sizeForModel:oil];
-        Say(fabs(s2.width - kDeskPanelWidth) < 0.01, @"单列表格宽度= %.0f", s2.width);
-        Say(fabs(s2.height - (kPanelPadTopForVerify + kPanelPadBottomForVerify
-                             + kPanelTilePadForVerify
-                             + kPanelFooterHForVerify)) < 0.01,
-            @"没有系统指标时只剩瓷砖 + 表尾 = %.0fpt 高", s2.height);
-
-        printf("\n卡片内容刷新\n");
-        {
-            // 数据画在 DeskCardView 的 _panel 子视图里。只给卡片视图标脏的话，
-            // 子视图会停在建窗第一帧：实机表现就是 CPU 永远 "—"、GPU 0。
-            // AppKit 对没进 runloop 的测试窗口不维护 needsDisplay（离屏/可见窗口实测都是 0），
-            // 所以这道闸守源码里的标脏行，实机行为由窗口抓图验证。
-            NSString *src = [NSString stringWithContentsOfFile:@"panel_view.m"
-                                                      encoding:NSUTF8StringEncoding error:NULL];
-            Say(src.length > 0, @"读到了 panel_view.m 源码（这条断言的前提）");
-            Say([src rangeOfString:@"[self.panel setNeedsDisplay:YES]"].location != NSNotFound,
-                @"updateModel 里给 _panel 标脏的那行还在（少了它卡片会停在建窗第一帧）");
-            Say([src rangeOfString:@"CPU LOAD"].location == NSNotFound,
-                @"卡片不再画 CPU 大读数");
-            Say([src rangeOfString:@"SYS STATUS"].location == NSNotFound,
-                @"卡片抬头（芯片 + SYS STATUS 副标题）不再上屏");
-        }
-
-
-        printf("\n系统指标行格式化\n");
-        const double bytesPerGiB = 1024.0 * 1024.0 * 1024.0;
-        DeskStats *fake = [DeskStats new];
-        fake.cpu = 34.2; fake.cpuWindow = kDeskCPUWindowSeconds; fake.gpu = 8;
-        fake.memUsed = 12.0 * bytesPerGiB; fake.memTotal = 24.0 * bytesPerGiB;
-        fake.diskFree = 214e9; fake.diskTotal = 494e9; fake.diskIsSSD = YES;
-        fake.diskRead = 3.1e6; fake.diskWrite = 12.4e6;
-        fake.cpuTemp = 61.5; fake.thermal = 1; fake.netInterface = @"en8"; fake.netAddress = @"192.168.31.23"; fake.netIsWiFi = NO;
-        fake.ssdTemp = 33.0;
-        fake.netRecv = 1.24e6; fake.netSend = 340e3;
-        NSArray<DeskStatRow *> *statRows = [DeskModel statRowsForStats:fake];
-        Say(statRows.count == 4, @"指标行数= %lu（CPU/GPU/内存/网速已移除）", (unsigned long)statRows.count);
-        Say([StatAt(statRows, 0).label isEqualToString:@"温度"], @"温度行= %@", StatAt(statRows, 0).label);
-        Say([StatAt(statRows, 0).value isEqualToString:@"CPU 61.5°C · SSD 33°C"],
-            @"两个温度各自带名 = %@", StatAt(statRows, 0).value);
-        Say(fabs(StatAt(statRows, 0).fraction - 0.615) < 0.001,
-            @"温度条取 CPU 61.5 / SSD 33 中更热的：%.3f", StatAt(statRows, 0).fraction);
-        DeskStats *ssdHot = [DeskStats new];
-        ssdHot.cpuTemp = 40.0; ssdHot.ssdTemp = 90.0;
-        DeskStatRow *ssdHotRow = StatAt([DeskModel statRowsForStats:ssdHot], 0);
-        Say(fabs(ssdHotRow.fraction - 0.90) < 0.001,
-            @"CPU 40 / SSD 90 时温度条取 90：%.3f", ssdHotRow.fraction);
-        BOOL hasRate = NO;
-        for (DeskStatRow *r in statRows) if ([r.label isEqualToString:@"网速"]) hasRate = YES;
-        Say(!hasRate, @"网速行不再显示");
-        Say([StatAt(statRows, 1).label isEqualToString:@"磁盘 SSD"], @"磁盘标签= %@", StatAt(statRows, 1).label);
-        Say([StatAt(statRows, 1).value isEqualToString:@"57% · 剩 214G"], @"磁盘带百分比= %@", StatAt(statRows, 1).value);
-        Say([StatAt(statRows, 2).value isEqualToString:@"有线 · en8"], @"网络行= %@", StatAt(statRows, 2).value);
-        Say([StatAt(statRows, 3).value isEqualToString:@"192.168.31.23"], @"IPv4= %@", StatAt(statRows, 3).value);
-        BOOL hasRemoved = NO;
-        for (DeskStatRow *r in statRows) {
-            if ([r.label hasPrefix:@"CPU"] || [r.label isEqualToString:@"GPU"] ||
-                [r.label hasPrefix:@"内存"]) hasRemoved = YES;
-        }
-        Say(!hasRemoved, @"CPU / GPU / 内存 行都已移除");
-        BOOL hasIO = NO;
-        for (DeskStatRow *r in statRows) if ([r.label containsString:@"读写"]) hasIO = YES;
-        Say(!hasIO, @"读写 MB/s 行不再显示");
-        DeskStats *noNet = [DeskStats new];
-        noNet.cpu = -1; noNet.gpu = -1; noNet.netRecv = -1; noNet.netSend = -1;
-        NSArray<DeskStatRow *> *noNetRows = [DeskModel statRowsForStats:noNet];
-        BOOL noNetRate = NO;
-        for (DeskStatRow *r in noNetRows) if ([r.label isEqualToString:@"网速"]) noNetRate = YES;
-        Say(!noNetRate, @"速率还没取到基准时也不再占一行");
-        DeskStats *unknown = [DeskStats new];
-        unknown.cpu = -1; unknown.gpu = -1; unknown.diskRead = -1; unknown.diskWrite = -1;
-        NSArray<DeskStatRow *> *unkRows = [DeskModel statRowsForStats:unknown];
-        Say([StatAt(unkRows, 0).value isEqualToString:@"—"], @"温度取不到 → %@", StatAt(unkRows, 0).value);
-        DeskStats *cpuOnly = [DeskStats new];
-        cpuOnly.cpuTemp = 61.5;
-        Say([StatAt([DeskModel statRowsForStats:cpuOnly], 0).value isEqualToString:@"CPU 61.5°C"],
-            @"SSD 温度取不到时 CPU 温度也带名 = %@",
-            StatAt([DeskModel statRowsForStats:cpuOnly], 0).value);
-        DeskStats *nowifi = [DeskStats new]; nowifi.cpu = -1; nowifi.gpu = -1;
-        nowifi.diskRead = -1; nowifi.diskWrite = -1;
-        NSArray<DeskStatRow *> *offline = [DeskModel statRowsForStats:nowifi];
-        Say([StatAt(offline, 2).value isEqualToString:@"未连接"], @"没默认路由时= %@", StatAt(offline, 2).value);
-        Say([DeskModel statRowsForStats:nil].count == 0, @"没有指标就一行都不画");
-        (void)s2;
-
-        printf("\n卡片表尾（只剩电池）\n");
-        DeskStats *power = [DeskStats new];
-        power.batteryPercent = 100; power.batteryOnAC = YES; power.batteryCharged = YES;
-        Say([[DeskModel batteryStatusTextForStats:power] isEqualToString:@"100% · 交流电"],
-            @"满电 + 交流电 = %@", [DeskModel batteryStatusTextForStats:power]);
-        power.batteryPercent = 82; power.batteryOnAC = NO;
-        power.batteryCharging = NO; power.batteryMinutes = 192;
-        Say([[DeskModel batteryStatusTextForStats:power] isEqualToString:@"82% · 剩余 3:12"],
-            @"电池供电 + 剩余时间 = %@", [DeskModel batteryStatusTextForStats:power]);
-        power.batteryOnAC = YES; power.batteryCharging = YES; power.batteryMinutes = 40;
-        Say([[DeskModel batteryStatusTextForStats:power] isEqualToString:@"82% · 充电中"],
-            @"交流电 + 充电中 = %@", [DeskModel batteryStatusTextForStats:power]);
-        DeskStats *noPower = [DeskStats new];
-        Say([[DeskModel batteryStatusTextForStats:noPower] isEqualToString:@"—"],
-            @"没有电池 → %@", [DeskModel batteryStatusTextForStats:noPower]);
-
-        DeskStats *sw = [DeskStats new];
-        sw.swapUsed = 949e6; sw.swapTotal = 2e9;
-        Say([[DeskModel swapTextForStats:sw] isEqualToString:@"949M"],
-            @"交换 949M = %@", [DeskModel swapTextForStats:sw]);
-        sw.swapUsed = 1.5e9;
-        Say([[DeskModel swapTextForStats:sw] isEqualToString:@"1.5G"],
-            @"交换到 G 也换单位 = %@", [DeskModel swapTextForStats:sw]);
-        Say([[DeskModel swapTextForStats:noPower] isEqualToString:@"—"],
-            @"交换取不到 → %@", [DeskModel swapTextForStats:noPower]);
-
-        DeskStats *ld = [DeskStats new];
-        ld.load1 = 2.07;
-        Say([[DeskModel loadTextForStats:ld] isEqualToString:@"2.07"],
-            @"1 分钟负载 = %@", [DeskModel loadTextForStats:ld]);
-        Say([[DeskModel loadTextForStats:noPower] isEqualToString:@"—"],
-            @"负载取不到 → %@", [DeskModel loadTextForStats:noPower]);
-
-        // 表尾最长的组合：满电交流电 + 1.5G 交换 + 99.99 负载。
-        // 视图用 9pt 标签 + 9.5pt 等宽值，这里按同一套字体量，超了就直接红。
-        power.batteryPercent = 100; power.batteryOnAC = YES;
-        power.batteryCharging = NO; power.batteryMinutes = 0;
-        NSString *battText = [DeskModel batteryStatusTextForStats:power];
-        NSFont *footFont = [NSFont systemFontOfSize:8.5 weight:NSFontWeightRegular];
-        NSFont *footVal = [NSFont monospacedDigitSystemFontOfSize:9.0 weight:NSFontWeightMedium];
-        CGFloat footL = [@"电池 " sizeWithAttributes:@{NSFontAttributeName: footFont}].width
-                      + [battText sizeWithAttributes:@{NSFontAttributeName: footVal}].width;
-        Say(footL <= kDeskPanelWidth - 2 * kPanelSidePadForVerify,
-            @"表尾只显示电池文案，放得下：%.0f ≤ %.0fpt",
-            footL, kDeskPanelWidth - 2 * kPanelSidePadForVerify);
 
         printf("\n本机真硬件实测\n");
         DeskSysMonitor *mon = [DeskSysMonitor new];
@@ -442,302 +212,16 @@ int main(int argc, const char *argv[]) {
             live.netRecv / 1e3, live.netSend / 1e3);
         Say(live.batteryPercent >= 0 && live.batteryPercent <= 100,
             @"电池实测 %.0f%%（%@）", live.batteryPercent, live.batteryOnAC ? @"交流电" : @"电池供电");
-        Say([[DeskModel batteryStatusTextForStats:live] containsString:@"%"],
-            @"表尾电池文案 = %@", [DeskModel batteryStatusTextForStats:live]);
         // 没有分配交换文件的机器总量就是 0（本机实测），这不是采集失败；
         // 只要求"读到的数自洽"，总量为 0 时界面印 "—" 是诚实的。
         Say(live.swapUsed >= 0 && live.swapTotal >= 0 && live.swapUsed <= live.swapTotal,
-            @"交换实测 %@ / %@（总量可以为 0）", [DeskModel swapTextForStats:live],
-            [NSString stringWithFormat:@"%.1fG", live.swapTotal / 1e9]);
+            @"交换实测 %.1fG / %.1fG（总量可以为 0）", live.swapUsed / 1e9, live.swapTotal / 1e9);
         Say(live.load1 >= 0, @"1 分钟负载实测 %.2f", live.load1);
 
-        printf("\n带系统区的面板尺寸\n");
-        DeskModel *withStats = [DeskModel modelFromJSONFileAtPath:[root stringByAppendingPathComponent:@"mock/mock.json"]];
-        [withStats updateStats:fake];
-        NSSize sStats = [DeskPanelView sizeForModel:withStats];
-        CGFloat expect4 = kPanelPadTopForVerify + kPanelPadBottomForVerify
-                        + 4 * kPanelRowHForVerify
-                        + kPanelTilePadForVerify + kPanelFooterHForVerify;
-        Say(fabs(sStats.height - expect4) < 0.01,
-            @"4 行玻璃卡片 = %.0fx%.0fpt（瓷砖 + 4 行 + 表尾，无抬头）",
-            sStats.width, sStats.height);
-        NSMutableArray<DeskStatRow *> *extra = [withStats.statRows mutableCopy];
-        [extra addObject:[[DeskStatRow alloc] initWithLabel:@"额外" value:@"1" fraction:-1]];
-        withStats.statRows = extra;
-        Say(fabs([DeskPanelView sizeForModel:withStats].height - sStats.height - kPanelRowHForVerify) < 0.01,
-            @"单列：再加一行就是 +%.0fpt", kPanelRowHForVerify);
-        withStats.statRows = [withStats.statRows subarrayWithRange:NSMakeRange(0, 3)];
-        Say(fabs([DeskPanelView sizeForModel:withStats].height
-                 - (sStats.height - kPanelRowHForVerify)) < 0.01,
-            @"3 行比 4 行矮一行（-%.0fpt）", kPanelRowHForVerify);
 
-        printf("\n单列表格列宽不溢出（左标签 + 右读数）\n");
-        NSFont *labFont = [NSFont systemFontOfSize:10.5 weight:NSFontWeightRegular];
-        NSFont *valFont = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightMedium];
-        withStats.statRows = [DeskModel statRowsForStats:fake];
-        NSUInteger n = withStats.statRows.count;
-        BOOL overflow = NO;
-        for (NSUInteger i = 0; i < n; i++) {
-            DeskStatRow *r = withStats.statRows[i];
-            CGFloat cx, cw;
-            [DeskPanelView rowGeometryForIndex:i count:n x:&cx width:&cw];
-            CGFloat labelW = [r.label sizeWithAttributes:@{NSFontAttributeName: labFont}].width;
-            CGFloat valueW = [r.value sizeWithAttributes:@{NSFontAttributeName: valFont}].width;
-            // 状态词 pill 约 26pt，也要算进列宽
-            CGFloat need = labelW + 26.0 + 6.0 + valueW + 8.0;
-            if (need > cw) {
-                overflow = YES;
-                printf("    溢出：第 %lu 行 %s + 状态词 + %s = %.0fpt > 列宽 %.0fpt\n",
-                       (unsigned long)i, r.label.UTF8String, r.value.UTF8String, need, cw);
-            }
-        }
-        CGFloat cx0, cw0, cx7, cw7;
-        [DeskPanelView rowGeometryForIndex:0 count:n x:&cx0 width:&cw0];
-        [DeskPanelView rowGeometryForIndex:n - 1 count:n x:&cx7 width:&cw7];
-        Say(!overflow, @"4 行的标签+数值都放进单列宽度（%.0fpt @x%.0f）", cw0, cx0);
-        Say(cx0 == cx7 && cw0 == cw7, @"单列表格：4 行同一列，不是两列");
-        Say(cx0 >= 0 && cx0 + cw0 <= kDeskPanelWidth, @"列在卡片内（右边 %.0f ≤ %.0f）",
-            cx0 + cw0, kDeskPanelWidth);
-
-        printf("\n磁盘主读数（剩多少 G）列宽\n");
-        {
-            NSFont *labF = [NSFont systemFontOfSize:10.0 weight:NSFontWeightMedium];
-            NSFont *smallF = [NSFont monospacedSystemFontOfSize:7.5 weight:NSFontWeightRegular];
-            NSFont *freeF = [NSFont monospacedDigitSystemFontOfSize:13.5 weight:NSFontWeightSemibold];
-            NSFont *unitF = [NSFont monospacedSystemFontOfSize:8.5 weight:NSFontWeightRegular];
-            NSFont *gF = [NSFont monospacedDigitSystemFontOfSize:10.0 weight:NSFontWeightMedium];
-            NSString *meta = [NSString stringWithFormat:@"%.0f%% 已用 · %.0fG  ",
-                              fake.diskFraction * 100.0, fake.diskTotal / 1e9];
-            NSMutableAttributedString *line = [NSMutableAttributedString new];
-            [line appendAttributedString:[[NSAttributedString alloc] initWithString:meta
-                attributes:@{NSFontAttributeName: smallF, NSForegroundColorAttributeName: [NSColor grayColor]}]];
-            [line appendAttributedString:[[NSAttributedString alloc] initWithString:@"剩 "
-                attributes:@{NSFontAttributeName: unitF, NSForegroundColorAttributeName: [NSColor grayColor]}]];
-            [line appendAttributedString:[[NSAttributedString alloc] initWithString:
-                [NSString stringWithFormat:@"%.0f", fake.diskFree / 1e9]
-                attributes:@{NSFontAttributeName: freeF, NSForegroundColorAttributeName: [NSColor whiteColor]}]];
-            [line appendAttributedString:[[NSAttributedString alloc] initWithString:@"G"
-                attributes:@{NSFontAttributeName: gF, NSForegroundColorAttributeName: [NSColor whiteColor]}]];
-            [line appendAttributedString:[[NSAttributedString alloc] initWithString:@" 可用"
-                attributes:@{NSFontAttributeName: unitF, NSForegroundColorAttributeName: [NSColor grayColor]}]];
-            CGFloat lineW = [line size].width;
-            CGFloat labelW = [@"磁盘 SSD" sizeWithAttributes:@{NSFontAttributeName: labF}].width;
-            NSFont *statusF = [NSFont systemFontOfSize:8.0 weight:NSFontWeightSemibold];
-            CGFloat pillW = [@"正常" sizeWithAttributes:@{NSFontAttributeName: statusF}].width + 8.0;
-            CGFloat pillEnd = 8.0 + labelW + 6.0 + pillW;
-            Say(cw0 - lineW >= pillEnd + 4.0,
-                @"磁盘主读数 %.0fpt + 标签/状态词不重叠（值剩 %.0fpt，词尾 %.0fpt）",
-                lineW, cw0 - lineW, pillEnd);
-        }
-
-        printf("\n参数档位（正常 / 偏高 / 过高）\n");
-        Say(DeskPanelTempLevel(47.5, 44) == DeskPanelLevelNormal
-            && DeskPanelTempLevel(69.9, 44) == DeskPanelLevelNormal
-            && DeskPanelTempLevel(70, 44) == DeskPanelLevelWarn
-            && DeskPanelTempLevel(85, 44) == DeskPanelLevelWarn
-            && DeskPanelTempLevel(85.1, 44) == DeskPanelLevelCritical
-            && DeskPanelTempLevel(60, 90) == DeskPanelLevelCritical,
-            @"温度档位：<70 正常 / 70–85 偏高 / >85 过高，取 CPU/SSD 更热的");
-        Say(DeskPanelTempLevel(0, 0) == DeskPanelLevelUnknown
-            && DeskPanelTempLevel(0, 44) == DeskPanelLevelNormal,
-            @"温度：都没读到 = 未知；只有 SSD 也能判档");
-        Say(fabs(DeskPanelTempFraction(60, 90) - 0.90) < 0.001
-            && fabs(DeskPanelTempFraction(47.5, 44) - 0.475) < 0.001
-            && DeskPanelTempFraction(0, 0) < 0,
-            @"温度条也取更热的那个（和状态词同一个口径）");
-        Say(DeskPanelDiskLevel(0.44) == DeskPanelLevelNormal
-            && DeskPanelDiskLevel(0.80) == DeskPanelLevelWarn
-            && DeskPanelDiskLevel(0.90) == DeskPanelLevelWarn
-            && DeskPanelDiskLevel(0.91) == DeskPanelLevelCritical
-            && DeskPanelDiskLevel(-1) == DeskPanelLevelUnknown,
-            @"磁盘档位：<80%% 正常 / 80–90%% 偏高 / >90%% 将满");
-        Say(DeskPanelBatteryLevel(100, YES, NO) == DeskPanelLevelNormal
-            && DeskPanelBatteryLevel(15, NO, NO) == DeskPanelLevelWarn
-            && DeskPanelBatteryLevel(8, NO, NO) == DeskPanelLevelCritical
-            && DeskPanelBatteryLevel(100, NO, NO) == DeskPanelLevelNormal
-            && DeskPanelBatteryLevel(15, NO, YES) == DeskPanelLevelNormal
-            && DeskPanelBatteryLevel(-1, NO, NO) == DeskPanelLevelUnknown,
-            @"电池：交流电/充电中正常；电池供电 >20 正常 / 10–20 偏低 / <10 低");
-        Say(DeskPanelNetworkLevel(@"en8") == DeskPanelLevelNormal
-            && DeskPanelNetworkLevel(nil) == DeskPanelLevelCritical
-            && DeskPanelIPv4Level(@"192.168.31.23") == DeskPanelLevelNormal
-            && DeskPanelIPv4Level(@"") == DeskPanelLevelCritical,
-            @"网络 / IPv4 只有在线 / 离线");
-
-        printf("\n卡片动效（电平条 / 采样钟 / 到点缓动）\n");
-        // 换算函数是绘制和断言共用的，先把边界钉死
-        Say(DeskPanelMeterWidth(-1, 232) == 0 && DeskPanelMeterWidth(0, 232) == 0,
-            @"fraction<0 不画条（哨兵值不会印成负宽度）");
-        Say(DeskPanelMeterWidth(1, 232) == 232 && DeskPanelMeterWidth(2, 232) == 232,
-            @"fraction 超过 1 被夹到满格");
-        Say(fabs(DeskPanelMeterWidth(0.5, 232) - 116) < 0.01, @"半格 = 116pt");
-        Say(DeskPanelClockIndex(-1) == 0 && DeskPanelClockIndex(NAN) == 0
-            && DeskPanelClockIndex(0.99) == 0 && DeskPanelClockIndex(1.0) == 1
-            && DeskPanelClockIndex(9.9) == 9 && DeskPanelClockIndex(10.0) == 9
-            && DeskPanelClockIndex(1e9) == 9,
-            @"采样钟只走 0..9 格，10 秒封顶");
-
-        DeskStats *animOldStats = [DeskStats new];
-        animOldStats.cpuTemp = 30.0; animOldStats.ssdTemp = 28.0;
-        animOldStats.diskFree = 400e9; animOldStats.diskTotal = 494e9; animOldStats.diskIsSSD = YES;
-        animOldStats.netInterface = @"en8"; animOldStats.netAddress = @"192.168.31.23";
-        animOldStats.netRecv = 0; animOldStats.netSend = 0;
-        DeskModel *animOldModel = [DeskModel modelFromJSONFileAtPath:
-            [root stringByAppendingPathComponent:@"mock/mock.json"]];
-        [animOldModel updateStats:animOldStats];
-        DeskModel *animNewModel = [DeskModel modelFromJSONFileAtPath:
-            [root stringByAppendingPathComponent:@"mock/mock.json"]];
-        [animNewModel updateStats:fake];
-
-        NSSize animPanelSize = [DeskPanelView sizeForModel:animOldModel];
-        NSWindow *animWin = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, animPanelSize.width, animPanelSize.height)
-                                                        styleMask:NSWindowStyleMaskBorderless
-                                                          backing:NSBackingStoreBuffered defer:NO];
-        DeskPanelView *animPanel = [[DeskPanelView alloc] initWithFrame:NSMakeRect(0, 0, animPanelSize.width, animPanelSize.height)];
-        animWin.contentView = animPanel;
-        animPanel.model = animOldModel;
-        Say(fabs([animPanel meterFractionForRow:0] - 0.30) < 0.001
-            && fabs([animPanel tempColdFraction] - 0.28) < 0.001
-            && fabs([animPanel meterFractionForRow:1] - (1.0 - 400e9 / 494e9)) < 0.001,
-            @"第一帧条子直接到位：热 %.2f / 冷 %.2f / 磁盘 %.2f",
-            [animPanel meterFractionForRow:0], [animPanel tempColdFraction],
-            [animPanel meterFractionForRow:1]);
-        Say(![animPanel needsRedraw], @"第一帧不播到点动效（建窗时不闪）");
-
-        __block int animWakes = 0;
-        animPanel.onNeedFrames = ^{ animWakes++; };
-        animPanel.model = animNewModel;
-        Say(animWakes == 1, @"到点叫回了一次动画表（animWakes=%d）", animWakes);
-        Say([animPanel needsRedraw], @"到点后有缓动/闪烁要画");
-        Say([animPanel clockIndex] == 0, @"采样钟到点回到第 0 格");
-        [animPanel tick:0.15];
-        double mid = [animPanel meterFractionForRow:0];
-        Say(mid > 0.45 && mid < 0.58, @"0.15s 时热的温度计在中间：%.3f", mid);
-        double coldMid = [animPanel tempColdFraction];
-        Say(coldMid > 0.30 && coldMid < 0.33, @"0.15s 时冷的那支也在长：%.3f", coldMid);
-        [animPanel tick:0.35];
-        Say(fabs([animPanel meterFractionForRow:0] - 0.615) < 0.001
-            && fabs([animPanel tempColdFraction] - 0.33) < 0.001,
-            @"0.5s 两支都长到新值：热 %.3f / 冷 %.3f",
-            [animPanel meterFractionForRow:0], [animPanel tempColdFraction]);
-        [animPanel tick:0.3];
-        Say(![animPanel needsRedraw], @"0.8s 后动效收尾，不再要求逐帧");
-
-        // 0.4°C 的抖动不播条子动画，数字照常更新
-        animPanel.model = animOldModel;
-        [animPanel settle];
-        DeskStats *jitterStats = [DeskStats new];
-        jitterStats.cpuTemp = 30.4; jitterStats.ssdTemp = 28.0;
-        jitterStats.diskFree = 400e9; jitterStats.diskTotal = 494e9; jitterStats.diskIsSSD = YES;
-        jitterStats.netInterface = @"en8"; jitterStats.netAddress = @"192.168.31.23";
-        jitterStats.netRecv = 0; jitterStats.netSend = 0;
-        DeskModel *jitterModel = [DeskModel modelFromJSONFileAtPath:
-            [root stringByAppendingPathComponent:@"mock/mock.json"]];
-        [jitterModel updateStats:jitterStats];
-        animPanel.model = jitterModel;
-        Say(fabs([animPanel meterFractionForRow:0] - 0.304) < 0.001
-            && fabs([animPanel tempColdFraction] - 0.28) < 0.001,
-            @"0.4°C 抖动直接到位：热 %.3f / 冷 %.3f",
-            [animPanel meterFractionForRow:0], [animPanel tempColdFraction]);
-        [animPanel tick:0.35];
-        Say(![animPanel needsRedraw], @"抖动不拖 60fps 表");
-
-        // 69.9→70.0：数值只差 0.1°C，但跨进"偏高"档，条子直接到位、档位要闪一下
-        DeskStats *nearStats = [DeskStats new];
-        nearStats.cpuTemp = 69.9; nearStats.ssdTemp = 30.0;
-        nearStats.diskFree = 400e9; nearStats.diskTotal = 494e9; nearStats.diskIsSSD = YES;
-        nearStats.netInterface = @"en8"; nearStats.netAddress = @"192.168.31.23";
-        nearStats.netRecv = 0; nearStats.netSend = 0;
-        DeskModel *nearModel = [DeskModel modelFromJSONFileAtPath:
-            [root stringByAppendingPathComponent:@"mock/mock.json"]];
-        [nearModel updateStats:nearStats];
-        animPanel.model = nearModel;
-        [animPanel settle];
-
-        DeskStats *crossStats = [DeskStats new];
-        crossStats.cpuTemp = 70.0; crossStats.ssdTemp = 30.0;
-        crossStats.diskFree = 400e9; crossStats.diskTotal = 494e9; crossStats.diskIsSSD = YES;
-        crossStats.netInterface = @"en8"; crossStats.netAddress = @"192.168.31.23";
-        crossStats.netRecv = 0; crossStats.netSend = 0;
-        DeskModel *crossModel = [DeskModel modelFromJSONFileAtPath:
-            [root stringByAppendingPathComponent:@"mock/mock.json"]];
-        [crossModel updateStats:crossStats];
-        animPanel.model = crossModel;
-        Say(fabs([animPanel meterFractionForRow:0] - 0.700) < 0.001
-            && fabs([animPanel tempColdFraction] - 0.30) < 0.001,
-            @"69.9→70.0 跨档：两支温度计直接到位：热 %.3f / 冷 %.3f",
-            [animPanel meterFractionForRow:0], [animPanel tempColdFraction]);
-        Say([animPanel needsRedraw], @"跨档要闪一下，所以还要一帧");
-        [animPanel tick:0.35];
-        Say(![animPanel needsRedraw], @"档位闪完就停表");
-
-        // 变形时整张是位图：不逐帧重烘，也不报 needsRedraw
-        DeskCardView *animWarpedCard = [[DeskCardView alloc] initWithModel:animNewModel style:DeskStylePlate];
-        DeskQuadOffsets cornerOff = DeskQuadOffsetsZero();
-        cornerOff.tl = NSMakeSize(-20, -10);
-        animWarpedCard.quadOffsets = cornerOff;
-        [animWarpedCard tick:0.2];
-        Say(![animWarpedCard needsRedraw], @"变形卡不逐帧重烘位图");
-
-        NSString *panelSrc = [NSString stringWithContentsOfFile:
-                              [root stringByAppendingPathComponent:@"panel_view.m"]
-                                                        encoding:NSUTF8StringEncoding error:nil];
-        NSString *mainSrc = [NSString stringWithContentsOfFile:
-                             [root stringByAppendingPathComponent:@"main.m"]
-                                                       encoding:NSUTF8StringEncoding error:nil];
-        Say([panelSrc containsString:@"DeskPanelMeterWidth(frac, w)"],
-            @"绘制路径真的用了电平条换算（不是只给断言看的函数）");
-        Say([panelSrc rangeOfString:@"_sweepAge"].location == NSNotFound
-            && [panelSrc rangeOfString:@"流量点"].location == NSNotFound,
-            @"扫描带和流量点保持删除（不承载数据的动效不恢复）");
-        Say([panelSrc containsString:@"DeskPanelTempLevel"] && [panelSrc containsString:@"PanelStatusColor"],
-            @"卡片用了档位函数和状态色");
-        Say([panelSrc containsString:@"PanelStatusText"] && [panelSrc containsString:@"底分三段"],
-            @"状态词和三段条在绘制路径里");
-        Say([panelSrc rangeOfString:@"_variant"].location == NSNotFound
-            && [panelSrc rangeOfString:@"_scanAge"].location == NSNotFound,
-            @"没选中的灯列扫描/条子光点已移除");
-        Say([panelSrc containsString:@"drawDiskValueForStats"],
-            @"磁盘行用混合字号：剩多少 G 是主读数");
-        // 卡片 HUD/Bare 档曾经给整块设 5pt 全局柔影，7~10pt 小字被糊成一团。
-        // 这里守住 2pt 紧影和提档后的字号/标签亮度，别被顺手改回柔影。
-        Say([panelSrc containsString:@"sh.shadowBlurRadius = 2.0;"]
-            && [panelSrc containsString:@"sh.shadowColor = [NSColor colorWithWhite:0 alpha:0.90];"],
-            @"卡片 HUD/Bare 小字用 2pt 紧影，不再用 5pt 全局柔影");
-        Say([panelSrc rangeOfString:@"[sh set];"].location == NSNotFound
-            && [panelSrc containsString:@"NSShadowAttributeName: gPanelTextShadow"],
-            @"阴影只挂在文字属性上：药丸/电平条/瓷砖不再一起投影");
-        Say([panelSrc containsString:@"NSDictionary *ta = @{NSFontAttributeName: font, NSForegroundColorAttributeName: color};"],
-            @"药丸文字不叠阴影（药丸自带底，阴影会溢出成光圈）");
-        Say([panelSrc containsString:@"systemFontOfSize:10.5 weight:NSFontWeightMedium"]
-            && [panelSrc containsString:@"monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightSemibold"]
-            && [panelSrc containsString:@"systemFontOfSize:7.5 weight:NSFontWeightSemibold"],
-            @"卡片字号档位：标签 10.5 / 值 11.5 / 温度名 7.5");
-        Say([panelSrc containsString:@"colorWithAlphaComponent:0.82"],
-            @"卡片标签提到 paper 0.82，不再用低对比度的 muted");
-        Say([panelSrc containsString:@"drawTempSensorsForStats"]
-            && [panelSrc containsString:@"DrawTempGlyph"]
-            && [panelSrc containsString:@"coldFrac:_coldNow"]
-            && [panelSrc containsString:@"hasMeter && i != 0"]
-            && [panelSrc containsString:@"const CGFloat mh = 3.5"],
-            @"温度行是 CPU/SSD 两支温度计（都吃水位），底条只剩磁盘 3.5pt");
-        Say([panelSrc containsString:@"timerWithTimeInterval:1.0"],
-            @"采样钟是 1Hz 常驻表，不是 60fps");
-        Say([mainSrc containsString:@"card.onNeedFrames = ^{ [weakSelf resumeWidgetTicking]; }"],
-            @"到点动效能把停掉的动画表叫回来");
-        Say([mainSrc containsString:@"DeskCardView *v = (DeskCardView *)w.contentView;"],
-            @"卡片接进了 widgetTick 的逐帧循环");
 
         printf("\n四角变形\n");
-        NSSize card = [DeskPanelView sizeForModel:oil];
-        Say([DeskCardView windowSizeForModel:oil style:DeskStyleFeather warped:YES].width
-                == card.width + kDeskQuadPad * 2,
-            @"变形时窗口撑到 %.0f 宽（卡片 %.0f + 两侧 %.0f 余量）",
-            [DeskCardView windowSizeForModel:oil style:DeskStyleFeather warped:YES].width,
-            card.width, kDeskQuadPad);
-        Say([DeskCardView windowSizeForModel:oil style:DeskStyleFeather warped:NO].width == card.width,
-            @"没变形时窗口就是卡片大小");
-
+        NSSize card = NSMakeSize(272.0, 111.0);
         DeskQuadOffsets off = DeskQuadOffsetsZero();
         off.tl = NSMakeSize(-30, -20); off.tr = NSMakeSize(12, 8);
         NSString *round = DeskQuadOffsetsString(off);
@@ -838,23 +322,20 @@ int main(int argc, const char *argv[]) {
         DeskPlace noID = [reloaded placeForKey:@"9-1x1" displayID:nil];
         Say(noID.corner == 2, @"拿不到 displayID 时也不猜，走通用兜底");
 
-        printf("\n出厂摆位（系统状态右上 / 活动监视器右下）\n");
-        DeskPlace panelDef = DeskPlaceDefaultForKind(DeskPlaceKindPanel);
+        printf("\n出厂摆位（活动监视器右下）\n");
         DeskPlace monitorDef = DeskPlaceDefaultForKind(DeskPlaceKindMonitor);
-        Say(panelDef.corner == 1 && panelDef.dx == 16 && panelDef.dy == 16,
-            @"系统状态出厂锚点 = 右上 16/16");
         Say(monitorDef.corner == 3 && monitorDef.dx == 16 && monitorDef.dy == 16,
             @"活动监视器出厂锚点 = 右下 16/16");
         DeskPlaceStore *placeStore = [[DeskPlaceStore alloc] initWithDictionary:@{}
-                                                                  defaultPlace:panelDef];
+                                                                  defaultPlace:monitorDef];
         DeskPlace placeMiss = [placeStore placeForKey:@"999-1x1"];
-        Say(placeMiss.corner == 1 && placeMiss.dx == 16 && placeMiss.dy == 16,
+        Say(placeMiss.corner == 3 && placeMiss.dx == 16 && placeMiss.dy == 16,
             @"自定义兜底：没见过的档位走组件自己的默认值");
         DeskPlaceStore *dirtyStore = [[DeskPlaceStore alloc]
             initWithDictionary:@{ @"x": @{ @"corner": @9, @"dx": @(-5), @"dy": @3 } }
-                   defaultPlace:panelDef];
+                   defaultPlace:monitorDef];
         DeskPlace dirtyFixed = [dirtyStore placeForKey:@"x"];
-        Say(dirtyFixed.corner == 1 && dirtyFixed.dx == 16 && dirtyFixed.dy == 16,
+        Say(dirtyFixed.corner == 3 && dirtyFixed.dx == 16 && dirtyFixed.dy == 16,
             @"脏数据也回到组件自己的兜底，不串到别处");
 
         NSScreen *defScr = [NSScreen mainScreen];
@@ -862,22 +343,15 @@ int main(int argc, const char *argv[]) {
         NSRect (^defaultRect)(DeskPlace, NSSize) = ^NSRect(DeskPlace p, NSSize s) {
             CGFloat x = (p.corner == 1 || p.corner == 3) ? NSMaxX(defVF) - s.width - p.dx
                                                          : defVF.origin.x + p.dx;
-            CGFloat y = (p.corner >= 2) ? defVF.origin.y + p.dy : NSMaxY(defVF) - s.height - p.dy;
+            CGFloat y = (p.corner >= 2) ? NSMinY(defVF) + p.dy : NSMaxY(defVF) - s.height - p.dy;
             return NSMakeRect(x, y, s.width, s.height);
         };
-        NSRect defPanel = defaultRect(panelDef, NSMakeSize(272, 200));
-        NSRect defMon = defaultRect(monitorDef, NSMakeSize(560, 380));
-        Say(!NSIntersectsRect(defPanel, defMon), @"两块出厂摆位互不重叠");
-        Say(NSContainsRect(defVF, defPanel) && NSContainsRect(defVF, defMon),
-            @"两块出厂摆位都在可视区内");
-        Say(fabs(NSMaxX(defVF) - NSMaxX(defPanel) - 16) < 0.1 &&
-            fabs(NSMaxY(defVF) - NSMaxY(defPanel) - 16) < 0.1,
-            @"系统状态贴右上，边距 16（x=%.0f y=%.0f）", NSMinX(defPanel), NSMinY(defPanel));
+        NSRect defMon = defaultRect(monitorDef, NSMakeSize(560, 398));
+        Say(NSContainsRect(defVF, defMon), @"活动监视器出厂摆位在可视区内");
         Say(fabs(NSMaxX(defVF) - NSMaxX(defMon) - 16) < 0.1 &&
             fabs(NSMinY(defMon) - NSMinY(defVF) - 16) < 0.1,
             @"活动监视器贴右下，边距 16（x=%.0f y=%.0f）", NSMinX(defMon), NSMinY(defMon));
-        Say(NSMidX(defPanel) > NSMidX(defVF) && NSMidX(defMon) > NSMidX(defVF),
-            @"系统状态与活动监视器都在右半屏");
+        Say(NSMidX(defMon) > NSMidX(defVF), @"活动监视器在右半屏");
 
         printf("\n分辨率变化：当前摆位搬到新档位\n");
         NSDictionary<NSString *, NSString *> *sigKeys =
@@ -934,61 +408,6 @@ int main(int argc, const char *argv[]) {
             @"放弃待保存后不会污染存档（回到通用兜底 角%ld 距%.0f/%.0f）",
             (long)dropped.corner, dropped.dx, dropped.dy);
 
-        printf("\n每种风格都必须真的把文字挂上去（防止又出现'只剩底板没字'）\n");
-        for (NSInteger st = 0; st <= DeskStyleMacGlass; st++) {
-            DeskCardView *c = [[DeskCardView alloc] initWithModel:withStats style:(DeskStyle)st];
-            Say([[c subviews] containsObject:c.panel], @"风格 %ld 的面板挂载正确", (long)st);
-            DeskQuadOffsets wq = DeskQuadOffsetsZero();
-            wq.tl = NSMakeSize(-24, -14); wq.tr = NSMakeSize(10, 10);
-            DeskCardView *wc = [[DeskCardView alloc] initWithModel:withStats style:(DeskStyle)st
-                                                            warped:YES];
-            wc.quadOffsets = wq;
-            long flatInk = InkOf(c), warpInk = InkOf(wc);
-            Say(flatInk > 150, @"风格 %ld 画面上有 %ld 个实心像素（文字确实画出来了）", (long)st, flatInk);
-            Say(warpInk > 150, @"风格 %ld 变形后仍有 %ld 个实心像素（投影路径没画空）", (long)st, warpInk);
-        }
-
-        printf("\n无边玻璃垫签到槽同款墨底：白壁纸上小字才读得出来\n");
-        {
-            // 2026-11-09：用户在白壁纸下截图报"活动监视器和卡片看不清"，要求照签到槽补底色。
-            // 以前这里守的是"左侧留白必须全透明"；现在反过来守"墨底必须在"，
-            // 免得以后又被当成一层可删的暗雾抹掉。
-            DeskCardView *hud = [[DeskCardView alloc] initWithModel:withStats style:DeskStyleHUD];
-            NSSize hs = [DeskCardView windowSizeForModel:withStats style:DeskStyleHUD warped:NO];
-            hud.frame = NSMakeRect(0, 0, hs.width, hs.height);
-            NSBitmapImageRep *rep = [hud bitmapImageRepForCachingDisplayInRect:hud.bounds];
-            [hud cacheDisplayInRect:hud.bounds toBitmapImageRep:rep];
-            NSInteger px = MAX(1, (NSInteger)(rep.pixelsWide * 0.02));
-            NSInteger py = rep.pixelsHigh / 2;
-            NSColor *bg = [rep colorAtX:px y:py];
-            Say(bg.alphaComponent > 0.5,
-                @"无边玻璃左侧留白 alpha=%.3f —— 墨底在（签到槽同款 0.56）",
-                bg.alphaComponent);
-        }
-
-        printf("\n变形后文字仍要铺满卡片那一圈\n");
-        // 宿主窗口一旦被外窗尺寸带跑，素材会变成和窗口一样大，卡片内容只占它左上角那一块，
-        // 投影后文字就挤在框子的左上 80%×50% —— 底板是满的，所以必须量文字（用无底风格）。
-        NSSize warpedCard = [DeskPanelView sizeForModel:withStats];
-        DeskCardView *pc = [[DeskCardView alloc] initWithModel:withStats style:DeskStyleBare
-                                                        warped:YES];
-        DeskQuadOffsets tiny = DeskQuadOffsetsZero();
-        tiny.tl = NSMakeSize(1, 0);   // 只差 1pt，逼它走投影路径又不至于真的改变包围盒
-        pc.quadOffsets = tiny;
-        NSWindow *host = [[NSWindow alloc]
-            initWithContentRect:pc.frame styleMask:NSWindowStyleMaskBorderless
-                        backing:NSBackingStoreBuffered defer:NO];
-        host.backgroundColor = [NSColor clearColor];
-        host.opaque = NO;
-        host.contentView = pc;
-        [pc refreshSource];
-        NSRect ink = OpaqueBox(pc, 0.5);
-        CGFloat right = kDeskQuadPad + warpedCard.width, bottom = kDeskQuadPad + warpedCard.height;
-        // 文字离框角本来就差一圈内边距，所以只要求"铺到附近"；素材被撑大时会差 70pt 以上
-        Say(fabs(NSMaxX(ink) - right) < 30 && fabs(NSMaxY(ink) - bottom) < 30,
-            @"文字铺到 (%.0f,%.0f)，卡片右下角是 (%.0f,%.0f)；素材被撑大会只到 (%.0f,%.0f) 附近",
-            NSMaxX(ink), NSMaxY(ink), right, bottom,
-            kDeskQuadPad + warpedCard.width * 0.8, kDeskQuadPad + warpedCard.height * 0.5);
 
         printf("\n壁纸采样背景\n");
         NSApplicationLoad();
@@ -1005,7 +424,7 @@ int main(int argc, const char *argv[]) {
         } else {
         Say(YES, @"解析到桌面壁纸：%@", wp.lastPathComponent);
         NSRect vf = [NSScreen screens].firstObject.visibleFrame;
-        NSSize probe = [DeskPanelView sizeForModel:withStats];
+        NSSize probe = NSMakeSize(272.0, 111.0);
         NSRect posA = NSMakeRect(vf.origin.x + 12, vf.origin.y + 12, probe.width, probe.height);      // 左下
         NSRect posB = NSMakeRect(NSMaxX(vf) - probe.width - 12, NSMaxY(vf) - probe.height - 12,
                                  probe.width, probe.height);                                          // 右上
@@ -1096,6 +515,65 @@ int main(int argc, const char *argv[]) {
             }
         }
         Say(!escaped, @"16 行全部落在各自格子里");
+
+        Say(kMonitorViewHeight == 398.0, @"横排完整本体增高到 560×398");
+
+        mv.netInterface = @"en0";
+        mv.netAddress = @"192.168.31.23";
+        mv.netIsWiFi = YES;
+        Say([[mv networkConnectionText] isEqualToString:@"Wi-Fi · en0"],
+            @"网络连接与卡片面板同口径：%@", [mv networkConnectionText]);
+        Say([[mv networkIPv4Text] isEqualToString:@"192.168.31.23"],
+            @"IPv4 原样显示：%@", [mv networkIPv4Text]);
+
+        mv.netIsWiFi = NO;
+        Say([[mv networkConnectionText] isEqualToString:@"有线 · en0"],
+            @"有线接口显示为有线：%@", [mv networkConnectionText]);
+        mv.netInterface = nil;
+        Say([[mv networkConnectionText] isEqualToString:@"未连接"],
+            @"无接口显示未连接，不沿用旧接口");
+        mv.netInterface = @"en0";
+        mv.netAddress = nil;
+        Say([[mv networkIPv4Text] isEqualToString:@"—"],
+            @"无 IPv4 显示破折号，不伪造 0");
+
+        NSRect netCard = MonitorQuadFor(mv, DeskMonitorMetricNetwork);
+        NSRect statusRect = [mv networkStatusRectInCard:netCard];
+        Say(fabs(NSMinX(statusRect) - (NSMinX(netCard) + 10.0)) < 0.01
+            && fabs(NSMinY(statusRect) - (NSMinY(netCard) + 34.0)) < 0.01
+            && fabs(NSWidth(statusRect) - 239.0) < 0.01
+            && fabs(NSHeight(statusRect) - 18.0) < 0.01,
+            @"横排网络状态条落在卡内 y+34，尺寸 239×18");
+
+        NSRect usage0 = [mv networkUsageRectInCard:netCard column:0 compact:NO];
+        Say(fabs(NSMinY(usage0) - (NSMinY(netCard) + 56.0)) < 0.01
+            && fabs(NSHeight(usage0) - 16.0) < 0.01,
+            @"状态条加入后，横排流量汇总下移到 y+56，高度 16");
+
+        NSRect netRow0 = [mv rowRectAtMetric:DeskMonitorMetricNetwork row:0 in:mv.bounds];
+        NSRect netRow3 = [mv rowRectAtMetric:DeskMonitorMetricNetwork row:3 in:mv.bounds];
+        Say(NSMinY(netRow0) >= NSMinY(netCard) + 90.0
+            && NSMinY(netRow0) <= NSMinY(netCard) + 93.0
+            && fabs(NSHeight(netRow0) - 18.0) < 0.01
+            && NSContainsRect(netCard, netRow3),
+            @"网络榜仍保留 4 行，首行从 y+90 的槽位起、行高 18");
+
+        mv.vertical = YES;
+        NSRect verticalNet = [mv tileRectAtMetric:DeskMonitorMetricNetwork in:mv.bounds];
+        NSRect verticalStatusEarly = [mv networkStatusRectInCard:verticalNet];
+        Say(fabs(NSMinY(verticalStatusEarly) - (NSMinY(verticalNet) + 36.0)) < 0.01
+            && fabs(NSHeight(verticalStatusEarly) - 18.0) < 0.01,
+            @"竖排网络卡使用 18pt 状态条，位于 y+36");
+        NSRect verticalUsage = [mv networkUsageRectInCard:verticalNet column:0 compact:NO];
+        Say(fabs(NSMinY(verticalUsage) - (NSMinY(verticalNet) + 58.0)) < 0.01
+            && fabs(NSHeight(verticalUsage) - 28.0) < 0.01,
+            @"竖排流量汇总几何下移到 y+58、高 28");
+        mv.vertical = NO;
+        mv.compact = YES;
+        Say(NSIsEmptyRect([mv networkStatusRectInCard:netCard]),
+            @"简略网络格不新增状态条");
+        mv.compact = NO;
+
         // "和卡片一样"的落点：指标条是贴在文字下面的一根 2pt 整行宽细条（卡片面板 kBarH=2.0），
         // 不是横在字旁边的一段胶囊 —— 用户说的"字体下面有阴影"量的就是这个元素。
         BOOL barBad = NO, colBad = NO;
@@ -1108,7 +586,8 @@ int main(int argc, const char *argv[]) {
                 CGFloat barW = NSWidth(row) - kMonitorHistWForVerify - kMonitorColGapForVerify;
                 if (fabs(NSHeight(bar) - 2.5) > 0.001 || fabs(NSWidth(bar) - barW) > 0.001 ||
                     !NSContainsRect(row, bar)) barBad = YES;
-                if (NSMinY(bar) < NSMinY(row) + 17.0) barBad = YES;      // 文字带 10.5pt + 12h 底 18pt
+                CGFloat minBarY = m == DeskMonitorMetricNetwork ? 15.0 : 17.0;
+                if (NSMinY(bar) < NSMinY(row) + minBarY) barBad = YES;   // 网络 18pt 行 / 其它 24pt 行
                 if (NSMaxX(bar) > nowRight + 0.01) barBad = YES;         // 不许拱进 12h 列
                 if (nowRight <= NSMinX(row) + 30.0 || histRight <= nowRight + 20.0) colBad = YES;
                 if (fabs(NSWidth(row) - 239.0) > 1.0) colBad = YES;      // 560 版四宫格行宽 ≈ 239
@@ -1117,6 +596,59 @@ int main(int argc, const char *argv[]) {
         Say(!barBad, @"16 行都只有一根行底 2.5pt 条，且不压 10.5pt 文字、不拱进 12h 列");
         Say(!colBad, @"三列几何成立：名字 / 现在 64pt / 12h 64pt（行宽 %.0f）",
             NSWidth([mv rowRectAtMetric:0 row:0 in:mv.bounds]));
+        {
+            printf("\n活动监视器：CPU 子卡温度\n");
+            DeskMonitorView *tempView = [[DeskMonitorView alloc] initWithRows:@[]];
+            BOOL hasTempAPI = [tempView respondsToSelector:@selector(cpuTemp)]
+                && [tempView respondsToSelector:@selector(setCpuTemp:)]
+                && [tempView respondsToSelector:@selector(temperatureTextForMetric:)];
+            Say(hasTempAPI, @"CPU 子卡温度读数接口存在");
+            if (hasTempAPI) {
+                tempView.cpuTemp = 52.6;
+                Say([[tempView temperatureTextForMetric:DeskMonitorMetricCPU] isEqualToString:@"53°C"],
+                    @"CPU 温度按整数摄氏度显示：52.6 → 53°C");
+                tempView.cpuTemp = -1;
+                Say([[tempView temperatureTextForMetric:DeskMonitorMetricCPU] isEqualToString:@"—"],
+                    @"CPU 温度未知时显示破折号，不印 -1°C");
+                Say([tempView temperatureTextForMetric:DeskMonitorMetricMemory] == nil,
+                    @"只有 CPU 子卡显示温度，内存卡不显示");
+                BOOL hasStatsUpdate = [tempView respondsToSelector:@selector(updateSystemStats:)];
+                Say(hasStatsUpdate, @"活动监视器有统一的系统指标入口");
+                if (hasStatsUpdate) {
+                    DeskStats *tempStats = [DeskStats new];
+                    tempStats.cpu = 34.2; tempStats.cpuTemp = 52.6;
+                    tempStats.memUsed = 12e9; tempStats.memTotal = 24e9;
+                    tempStats.netRecv = 1.2e6; tempStats.netSend = 0.3e6;
+                    tempStats.gpu = 18.0;
+                    [tempView updateSystemStats:tempStats];
+                    Say(fabs(tempView.totalCPU - 34.2) < 0.001
+                        && fabs(tempView.cpuTemp - 52.6) < 0.001
+                        && [[tempView temperatureTextForMetric:DeskMonitorMetricCPU] isEqualToString:@"53°C"],
+                        @"系统指标入口把同一拍的 CPU 负载与温度送进 CPU 子卡");
+                    DeskQuadOffsets tempWarp = DeskQuadOffsetsZero();
+                    tempWarp.tl = NSMakeSize(1, 0);
+                    tempView.quadOffsets = tempWarp;
+                    DeskMonitorView *tempFlat = [tempView flatSourceForVerify];
+                    Say(tempFlat != nil && fabs(tempFlat.cpuTemp - 52.6) < 0.001
+                        && [[tempFlat temperatureTextForMetric:DeskMonitorMetricCPU] isEqualToString:@"53°C"],
+                        @"变形快照保留 CPU 温度，拖角后不会烘出未知值");
+                    tempView.quadOffsets = DeskQuadOffsetsZero();
+                    Say([[tempView metricLabelForVerify:DeskMonitorMetricCPU]
+                            isEqualToString:[NSString stringWithFormat:@"CPU %.0fs", kDeskCPUWindowSeconds]]
+                        && [[tempView aggregateTextForMetric:DeskMonitorMetricCPU] isEqualToString:@"整机 34%"],
+                        @"完整 CPU 子卡顶部保留 CPU 10s 与整机负载");
+                    tempView.compact = YES;
+                    Say([[tempView metricLabelForVerify:DeskMonitorMetricCPU] isEqualToString:@"CPU 53°C"]
+                        && [[tempView aggregateTextForMetric:DeskMonitorMetricCPU] isEqualToString:@"34%"],
+                        @"简略 CPU 子卡顶部显示 CPU 53°C 与 34%%，给状态徽章留位");
+                    tempView.cpuTemp = -1;
+                    Say([[tempView metricLabelForVerify:DeskMonitorMetricCPU] isEqualToString:@"CPU —"]
+                        && [[tempView aggregateTextForMetric:DeskMonitorMetricCPU] isEqualToString:@"34%"],
+                        @"简略 CPU 子卡温度未知时显示 CPU —，不印负温度");
+                    tempView.compact = NO;
+                }
+            }
+        }
         {
             // 用户原话："uu 显示 20.2 但总 cpu 显示 11.1，总数还没单个进程大"。
             // 根因是两套分母：sysmon 的 s.cpu 除以 total（整机 %），procs 的 p.cpu 除以 wall
@@ -1244,6 +776,23 @@ int main(int argc, const char *argv[]) {
                     @"配置存档往返一致（字符串编解码不丢值）");
                 Say(DeskTotalConfigFromString(@"垃圾").refPower == 30,
                     @"坏存档退回默认，不崩");
+                // 全 0 的阈值（存档写坏）必须退回默认，否则 pct>=0 恒成立，卡面永远「很高」
+                DeskTotalConfig zeroed = DeskTotalConfigFromString(
+                    @"0,0,0,0,0,0,0,0,30,12500000");
+                Say(zeroed.cpu.high == 70 && zeroed.cpu.crit == 90
+                    && zeroed.mem.high == 75 && zeroed.mem.crit == 90
+                    && zeroed.energy.high == 60 && zeroed.energy.crit == 85
+                    && zeroed.net.high == 60 && zeroed.net.crit == 85,
+                    @"全 0 阈值退回默认（0,0,0,0,0,0,0,0,30,12500000）");
+                Say(DeskTotalStateForFraction(DeskMonitorMetricCPU, 0.10, zeroed) == DeskTotalNormal,
+                    @"退回默认后 10%% 不再误判「很高」");
+                DeskTotalConfig halfbad = DeskTotalConfigFromString(@"70,90,75,90,0,85,60,85,30,12500000");
+                Say(halfbad.cpu.high == 70 && halfbad.cpu.crit == 90
+                    && halfbad.energy.high == 60 && halfbad.energy.crit == 85,
+                    @"只坏一项时，好项保留、坏项退回默认");
+                DeskTotalConfig inverted = DeskTotalConfigFromString(@"90,70,75,90,60,85,60,85,30,12500000");
+                Say(inverted.cpu.high == 70 && inverted.cpu.crit == 90,
+                    @"过高≥很高 这种倒置也退回默认");
                 DeskMonitorView *tv = [[DeskMonitorView alloc] initWithRows:@[]];
                 Say(tv.showTotals == YES, @"临界条默认开");
                 tv.totalCPU = 76; tv.totalMemUsed = 21.8 * 1073741824.0; tv.totalMemPhys = 24.0 * 1073741824.0;
@@ -1363,7 +912,7 @@ int main(int argc, const char *argv[]) {
             cv.compact = YES;
             Say(NSWidth(cv.bounds) == kMonitorViewCompactWidth
                 && NSHeight(cv.bounds) == kMonitorViewCompactHeight,
-                @"简略本体 %.0fx%.0fpt，和系统状态卡同尺寸",
+                @"简略本体 %.0fx%.0fpt",
                 kMonitorViewCompactWidth, kMonitorViewCompactHeight);
             Say([DeskMonitorView cardSizeCompact:YES].width == kMonitorViewCompactWidth
                 && [DeskMonitorView cardSizeCompact:NO].width == kMonitorViewWidth,
@@ -1431,14 +980,44 @@ int main(int argc, const char *argv[]) {
             Say([cv pidAtMetric:0 row:0] == cp[0].pid && [cv pidAtMetric:1 row:0] == cp[0].pid
                 && [cv pidAtMetric:2 row:0] == cp[0].pid && [cv pidAtMetric:3 row:0] == cp[0].pid,
                 @"四格各留第 1 名（本组数据四个榜都是 cp[0]）");
-            Say([[cv aggregateTextForMetric:0] isEqualToString:@"整机 30%"],
-                @"简略榜头和完整模式同一串：%@", [cv aggregateTextForMetric:0]);
+            Say([[cv aggregateTextForMetric:0] isEqualToString:@"30%"],
+                @"简略 CPU 榜头省略「整机」前缀，给温度留位：%@", [cv aggregateTextForMetric:0]);
             Say([[cv aggregateTextForMetric:1] isEqualToString:@"16.0/24 GiB"],
                 @"内存榜头同一串：%@", [cv aggregateTextForMetric:1]);
             Say([[cv aggregateTextForMetric:2] hasPrefix:@"前4名占全部"],
                 @"能耗榜头同一串：%@", [cv aggregateTextForMetric:2]);
-            Say([[cv aggregateTextForMetric:3] isEqualToString:@"系统 ↓2.5M ↑1.2M"],
-                @"网络榜头同一串：%@", [cv aggregateTextForMetric:3]);
+            Say([[cv aggregateTextForMetric:3] isEqualToString:@"3.7M/s"],
+                @"简略网络榜头用总速率给内嵌汇总让位：%@", [cv aggregateTextForMetric:3]);
+
+            DeskNetUsageSnapshot usage = {0};
+            usage.today = 18.6e9; usage.total7d = 99.4e9; usage.total30d = 426.8e9;
+            usage.coveredToday = 86400; usage.covered7d = 7 * 86400; usage.covered30d = 30 * 86400;
+            mv.netUsage = usage;
+            Say([[mv networkUsageTextAtColumn:0] isEqualToString:@"18.6GB"] &&
+                [[mv networkUsageTextAtColumn:1] isEqualToString:@"99.4GB"] &&
+                [[mv networkUsageTextAtColumn:2] isEqualToString:@"426.8GB"],
+                @"网络卡内嵌三项：今日 / 7 日总量 / 30 日总量 = 18.6GB / 99.4GB / 426.8GB");
+            usage.coveredToday = usage.covered7d = usage.covered30d = 0;
+            mv.netUsage = usage;
+            Say([[mv networkUsageTextAtColumn:0] isEqualToString:@"—"] &&
+                [[mv networkUsageTextAtColumn:1] isEqualToString:@"—"] &&
+                [[mv networkUsageTextAtColumn:2] isEqualToString:@"—"],
+                @"没有记录时三项都印「—」，不拿 0 冒充真实消耗");
+            usage.today = 18.6e9; usage.total7d = 99.4e9; usage.total30d = 426.8e9;
+            usage.coveredToday = usage.covered7d = usage.covered30d = 60;
+            mv.netUsage = usage;
+            cv.netUsage = usage;
+            Say([[cv networkUsageTextAtColumn:0] isEqualToString:@"18.6G"] &&
+                [[cv networkUsageTextAtColumn:1] isEqualToString:@"99.4G"] &&
+                [[cv networkUsageTextAtColumn:2] isEqualToString:@"426.8G"],
+                @"简略网络卡用短单位：18.6G / 99.4G / 426.8G");
+            NSRect netCard = MonitorQuadFor(mv, DeskMonitorMetricNetwork);
+            NSRect usage0 = [mv networkUsageRectInCard:netCard column:0 compact:NO];
+            NSRect usage1 = [mv networkUsageRectInCard:netCard column:1 compact:NO];
+            NSRect usage2 = [mv networkUsageRectInCard:netCard column:2 compact:NO];
+            Say(NSContainsRect(netCard, usage0) && NSContainsRect(netCard, usage1) && NSContainsRect(netCard, usage2) &&
+                NSMaxX(usage0) <= NSMinX(usage1) && NSMaxX(usage1) <= NSMinX(usage2),
+                @"三项汇总的几何互不重叠且全部落在网络卡内");
 
             NSInteger cores = (NSInteger)[NSProcessInfo.processInfo activeProcessorCount];
             if (cores < 1) cores = 1;
@@ -1462,6 +1041,50 @@ int main(int argc, const char *argv[]) {
                 && NSContainsRect(ct[0], cbar),
                 @"格内条 2pt、左右各留 10pt、落在格内 (%.0f,%.0f %.0fx%.0f)",
                 cbar.origin.x, cbar.origin.y, cbar.size.width, cbar.size.height);
+
+            // 能耗简略卡双条：API 用运行时探测，让缺失功能在这里正常断言失败，而不是编译不过。
+            SEL currentBarSel = NSSelectorFromString(@"energyCurrentBarRectInTile:");
+            SEL averageBarSel = NSSelectorFromString(@"energyAverageBarRectInTile:");
+            SEL averageFractionSel = NSSelectorFromString(@"energyAverageBarFraction");
+            SEL showsAverageSel = NSSelectorFromString(@"showsEnergyAverageBar");
+            BOOL hasEnergyAverageAPI = [cv respondsToSelector:currentBarSel]
+                && [cv respondsToSelector:averageBarSel]
+                && [cv respondsToSelector:averageFractionSel]
+                && [cv respondsToSelector:showsAverageSel]
+                && [cv respondsToSelector:NSSelectorFromString(@"setEnergyAverage24h:")]
+                && [cv respondsToSelector:NSSelectorFromString(@"setEnergyAverageCovered24h:")];
+            Say(hasEnergyAverageAPI, @"能耗简略卡提供 24h 平均条的数据口与几何口");
+            if (hasEnergyAverageAPI) {
+                typedef NSRect (*RectForRectIMP)(id, SEL, NSRect);
+                typedef double (*DoubleIMP)(id, SEL);
+                typedef BOOL (*BoolIMP)(id, SEL);
+                [cv setValue:@12.6 forKey:@"energyAverage24h"];
+                [cv setValue:@(24.0 * 3600.0) forKey:@"energyAverageCovered24h"];
+                NSRect energyCurrent = ((RectForRectIMP)[cv methodForSelector:currentBarSel])(cv, currentBarSel, ct[2]);
+                NSRect energyAverage = ((RectForRectIMP)[cv methodForSelector:averageBarSel])(cv, averageBarSel, ct[2]);
+                Say(fabs(NSHeight(energyCurrent) - 2.0) < 0.001
+                    && fabs(NSHeight(energyAverage) - 2.0) < 0.001
+                    && fabs(NSWidth(energyCurrent) - 100.0) < 0.001
+                    && fabs(NSWidth(energyAverage) - 100.0) < 0.001
+                    && NSContainsRect(ct[2], energyCurrent) && NSContainsRect(ct[2], energyAverage),
+                    @"能耗双条都是 2pt × 100pt，且落在 120×55 小卡内");
+                Say(fabs((NSMinY(energyAverage) - NSMaxY(energyCurrent)) - 4.0) < 0.001,
+                    @"24h 平均条紧贴当前条下方，间隔 4pt（不是盖在同一位置）");
+                double averageFraction = ((DoubleIMP)[cv methodForSelector:averageFractionSel])(cv, averageFractionSel);
+                Say(fabs(averageFraction - 0.42) < 1e-6,
+                    @"24h 平均条按同一 30W 参考功率换算：12.6W → %.2f", averageFraction);
+                [cv setValue:@0 forKey:@"energyAverageCovered24h"];
+                averageFraction = ((DoubleIMP)[cv methodForSelector:averageFractionSel])(cv, averageFractionSel);
+                Say(averageFraction < 0, @"24h 无历史时返回未知哨兵，不画假 0 平均条");
+                BOOL showsAverage = ((BoolIMP)[cv methodForSelector:showsAverageSel])(cv, showsAverageSel);
+                Say(showsAverage, @"显示临界条时能耗小卡显示 24h 平均轨道");
+                cv.showTotals = NO;
+                showsAverage = ((BoolIMP)[cv methodForSelector:showsAverageSel])(cv, showsAverageSel);
+                NSRect fallbackCurrent = ((RectForRectIMP)[cv methodForSelector:currentBarSel])(cv, currentBarSel, ct[2]);
+                Say(!showsAverage && NSEqualRects(fallbackCurrent, [DeskMonitorView barRectInTile:ct[2]]),
+                    @"关掉临界条时收回平均条，当前条退回原底部位置");
+                cv.showTotals = YES;
+            }
 
             // 哨兵/未知分母不许画假条。CPU 要把整组都打成 -1 才能守住"榜首行"：
             // 只改第一行的话，第二行会顶上榜单，条长照样非零（测的就不是哨兵了）。
@@ -1514,11 +1137,15 @@ int main(int argc, const char *argv[]) {
             Say(fabs(cq.tl.x - (kDeskQuadPad - 10)) < 1e-3
                 && fabs(cq.tl.y - (kDeskQuadPad + kMonitorViewCompactHeight + 8)) < 1e-3,
                 @"简略角点换算用 272×142：左上 (%.1f,%.1f)", cq.tl.x, cq.tl.y);
+            cv.energyAverage24h = 12.6;
+            cv.energyAverageCovered24h = 24.0 * 3600.0;
             DeskMonitorView *csrc = [cv flatSourceForVerify];
             Say(csrc != nil && csrc.isCompact
                 && fabs(NSWidth(csrc.bounds) - kMonitorViewCompactWidth) < 1e-3
                 && fabs(NSHeight(csrc.bounds) - kMonitorViewCompactHeight) < 1e-3,
                 @"简略变形态素材源也是 272×142");
+            Say(csrc.energyAverageCovered24h > 0 && fabs([csrc energyAverageBarFraction] - 0.42) < 1e-6,
+                @"变形素材源带上 24h 平均数据，不会烘出空平均条");
             // 小字清晰度是用户实机报的：HUD/Bare 的 7pt 柔影在 8.5~10pt 上会糊成光晕。
             // 这里守住简略专用绘制口和紧影参数，别被顺手改回完整模式那一套。
             {
@@ -1581,10 +1208,36 @@ int main(int argc, const char *argv[]) {
                 vu = NSUnionRect(vu, q);
             }
             Say(!vOverlap, @"竖排四榜互不重叠");
-            Say(!vGeoBad, @"四榜都是 256×119，从 y=14 起每 129pt 一榜");
+            Say(!vGeoBad, @"竖排前三榜 256×119，网络榜加高到 256×155，位置不变");
             Say(fabs(NSMinX(vu) - 16.0) < 0.6 && fabs(NSMaxX(vu) - 272.0) < 0.6
-                && fabs(NSMinY(vu) - 14.0) < 0.6 && fabs(NSMaxY(vu) - 520.0) < 0.6,
-                @"四榜铺满 16..272 × 14..520");
+                && fabs(NSMinY(vu) - 14.0) < 0.6 && fabs(NSMaxY(vu) - 556.0) < 0.6,
+                @"四榜铺满 16..272 × 14..556（网络卡加高 36pt）");
+            Say(kMonitorViewVerticalHeight == 570.0, @"竖排总高增至 288×570");
+            Say(kMonitorViewVerticalGPUHeight == 699.0, @"GPU 竖排总高增至 288×699");
+
+            v2.netInterface = @"en0";
+            v2.netAddress = @"192.168.31.23";
+            v2.netIsWiFi = YES;
+            NSRect verticalNetCard = [v2 tileRectAtMetric:DeskMonitorMetricNetwork in:v2.bounds];
+            Say(fabs(NSHeight(verticalNetCard) - 155.0) < 0.01,
+                @"竖排网络卡加高到 155pt");
+            NSRect verticalStatus = [v2 networkStatusRectInCard:verticalNetCard];
+            Say(fabs(NSMinX(verticalStatus) - (NSMinX(verticalNetCard) + 10.0)) < 0.01
+                && fabs(NSMinY(verticalStatus) - (NSMinY(verticalNetCard) + 36.0)) < 0.01
+                && fabs(NSWidth(verticalStatus) - 236.0) < 0.01
+                && fabs(NSHeight(verticalStatus) - 18.0) < 0.01,
+                @"加高后状态条 y+36、高 18");
+            NSRect verticalUsage = [v2 networkUsageRectInCard:verticalNetCard column:0 compact:NO];
+            Say(fabs(NSMinY(verticalUsage) - (NSMinY(verticalNetCard) + 58.0)) < 0.01
+                && fabs(NSHeight(verticalUsage) - 28.0) < 0.01,
+                @"加高后流量汇总 y+58、高 28");
+            NSRect verticalNetRow0 = [v2 rowRectAtMetric:DeskMonitorMetricNetwork row:0 in:v2.bounds];
+            NSRect verticalNetRow1 = [v2 rowRectAtMetric:DeskMonitorMetricNetwork row:1 in:v2.bounds];
+            Say(NSMinY(verticalNetRow0) >= NSMinY(verticalNetCard) + 92.0
+                && NSMinY(verticalNetRow0) <= NSMinY(verticalNetCard) + 96.0
+                && fabs(NSHeight(verticalNetRow0) - 24.0) < 0.01
+                && NSContainsRect(verticalNetCard, verticalNetRow1),
+                @"加高后网络两行从 y+92 开始、行高 24");
 
             BOOL vRowBad = NO;
             for (int m = 0; m < 4; m++) {
@@ -1637,7 +1290,7 @@ int main(int argc, const char *argv[]) {
             NSSize f2 = [DeskMonitorView windowSizeWarped:NO compact:NO vertical:YES];
             NSSize w2 = [DeskMonitorView windowSizeWarped:YES compact:NO vertical:YES];
             Say(f2.width == kMonitorViewVerticalWidth && f2.height == kMonitorViewVerticalHeight,
-                @"竖排未变形窗口 == 288×534");
+                @"竖排未变形窗口 == 288×570");
             Say(w2.width == kMonitorViewVerticalWidth + 120.0
                 && w2.height == kMonitorViewVerticalHeight + 120.0,
                 @"竖排变形窗口各边外扩 60pt = %.0fx%.0f", w2.width, w2.height);
@@ -1648,12 +1301,12 @@ int main(int argc, const char *argv[]) {
             DeskQuad vq = [v2 currentQuad];
             Say(fabs(vq.tl.x - (kDeskQuadPad - 10)) < 1e-3
                 && fabs(vq.tl.y - (kDeskQuadPad + kMonitorViewVerticalHeight + 8)) < 1e-3,
-                @"竖排角点换算用 288×534：左上 (%.1f,%.1f)", vq.tl.x, vq.tl.y);
+                @"竖排角点换算用 288×570：左上 (%.1f,%.1f)", vq.tl.x, vq.tl.y);
             DeskMonitorView *vsrc = [v2 flatSourceForVerify];
             Say(vsrc != nil && vsrc.isVertical && [vsrc rowsPerBoard] == 2 && !vsrc.isCompact
                 && fabs(NSWidth(vsrc.bounds) - kMonitorViewVerticalWidth) < 1e-3
                 && fabs(NSHeight(vsrc.bounds) - kMonitorViewVerticalHeight) < 1e-3,
-                @"竖排变形态素材源也是 288×534（带着 vertical）");
+                @"竖排变形态素材源也是 288×570（带着 vertical）");
             v2.quadOffsets = DeskQuadOffsetsZero();
 
             DeskMonitorView *vc = [[DeskMonitorView alloc] initWithRows:vp];
@@ -1696,10 +1349,10 @@ int main(int argc, const char *argv[]) {
                 @"竖排关掉回到横排简略 272×142");
             vc.compact = NO;
             Say(NSWidth(vc.bounds) == kMonitorViewWidth && NSHeight(vc.bounds) == kMonitorViewHeight,
-                @"再关简略回到横排完整 560×374");
+                @"再关简略回到横排完整 560×398");
         }
 
-        printf("\n活动监视器：竖排 GPU 榜（五卡 288×663）\n");
+        printf("\n活动监视器：竖排 GPU 榜（五卡 288×699）\n");
         {
             NSMutableArray<DeskProc *> *gp = [NSMutableArray array];
             for (int i = 0; i < 8; i++) {
@@ -1738,10 +1391,11 @@ int main(int argc, const char *argv[]) {
                 NSRect q = [vg tileRectAtMetric:order[i] in:vg.bounds];
                 CGFloat wantY = 14.0 + i * 129.0;
                 if (fabs(NSMinX(q) - 16.0) > 0.6 || fabs(NSMinY(q) - wantY) > 0.6 ||
-                    fabs(NSWidth(q) - 256.0) > 0.6 || fabs(NSHeight(q) - 119.0) > 0.6)
+                    fabs(NSWidth(q) - 256.0) > 0.6
+                    || fabs(NSHeight(q) - (order[i] == DeskMonitorMetricNetwork ? 155.0 : 119.0)) > 0.6)
                     gGeo = YES;
             }
-            Say(!gGeo, @"五卡都是 256×119，GPU 插在 CPU 与内存之间（y=143）");
+            Say(!gGeo, @"GPU 竖排前四卡 256×119，网络卡 256×155，GPU 插在 CPU 与内存之间");
 
             NSRect gq = [vg tileRectAtMetric:DeskMonitorMetricGPU in:vg.bounds];
             NSRect g0 = [vg rowRectAtMetric:DeskMonitorMetricGPU row:0 in:vg.bounds];
@@ -1796,7 +1450,7 @@ int main(int argc, const char *argv[]) {
             NSSize gf = [DeskMonitorView windowSizeWarped:NO compact:NO vertical:YES gpu:YES];
             NSSize gw = [DeskMonitorView windowSizeWarped:YES compact:NO vertical:YES gpu:YES];
             Say(gf.width == kMonitorViewVerticalWidth && gf.height == kMonitorViewVerticalGPUHeight,
-                @"五卡未变形窗口 == 288×663");
+                @"五卡未变形窗口 == 288×699");
             Say(gw.width == kMonitorViewVerticalWidth + 120.0
                 && gw.height == kMonitorViewVerticalGPUHeight + 120.0,
                 @"五卡变形窗口各边外扩 60pt = %.0fx%.0f", gw.width, gw.height);
@@ -1806,7 +1460,7 @@ int main(int argc, const char *argv[]) {
             DeskMonitorView *gsrc = [vg flatSourceForVerify];
             Say(gsrc != nil && gsrc.isVertical && gsrc.isGPUShown && [gsrc rowsForMetric:DeskMonitorMetricGPU] == 2
                 && fabs(NSHeight(gsrc.bounds) - kMonitorViewVerticalGPUHeight) < 1e-3,
-                @"五卡变形态素材源也是 288×663（带 GPU）");
+                @"五卡变形态素材源也是 288×699（带 GPU）");
             Say(gsrc != nil && gsrc.totalGPU == -1 && gsrc.gpuCores == 16
                 && [gsrc.gpuName isEqualToString:@"Apple M4 Pro"],
                 @"素材源带上 GPU 榜头数据（总量 / 型号 / 核心数）");
@@ -1815,11 +1469,90 @@ int main(int argc, const char *argv[]) {
             vg.showGPU = NO;
             Say(NSHeight(vg.bounds) == kMonitorViewVerticalHeight && ![vg gpuVisible]
                 && NSIsEmptyRect([vg tileRectAtMetric:DeskMonitorMetricGPU in:vg.bounds]),
-                @"关掉 GPU 卡回到 288×534，GPU 位不存在");
+                @"关掉 GPU 卡回到 288×570，GPU 位不存在");
             vg.showGPU = YES;
             vg.compact = YES;
             Say(NSHeight(vg.bounds) == kMonitorViewVerticalCompactHeight && ![vg gpuVisible],
                 @"竖排简略固定 272×268，不插 GPU");
+        }
+
+        printf("\n活动监视器：黄区呼吸灯\n");
+        {
+            DeskMonitorView *av = [[DeskMonitorView alloc] initWithRows:@[]];
+            av.vertical = YES;
+            av.showGPU = YES;
+            av.totalCPU = 30; av.totalMemUsed = 10e9; av.totalMemPhys = 24e9;
+            av.totalEnergy = 10; av.totalNetRecv = 1e6; av.totalNetSend = 5e5;
+            av.totalGPU = 20;
+            Say(![av alertActive] && [av alertBreath] == 0.0,
+                @"全部正常：不告警，呼吸强度 0");
+            Say(![av needsDisplayNow], @"没有告警时不需要重画（桌面保持安静）");
+
+            av.totalCPU = 82;
+            Say([av alertActive], @"CPU 82%% ≥ 70 → 进黄区，灯开始呼吸");
+            Say([av totalStateForMetric:DeskMonitorMetricCPU] == DeskTotalHigh, @"状态是「过高」");
+
+            [av setAlertPhase:0.0];
+            double b0 = [av alertBreath];
+            [av setAlertPhase:0.5];
+            double b1 = [av alertBreath];
+            [av setAlertPhase:0.25];
+            double b2 = [av alertBreath];
+            Say(fabs(b0) < 1e-6 && fabs(b1 - 1.0) < 1e-6 && b2 > 0.45 && b2 < 0.55,
+                @"呼吸曲线：相位 0 最暗(%.2f)、0.5 最亮(%.2f)、0.25 约一半(%.2f)", b0, b1, b2);
+
+            NSRect q = [av tileRectAtMetric:DeskMonitorMetricCPU in:av.bounds];
+            NSRect lamp = [av alertLampRectForMetric:DeskMonitorMetricCPU compact:NO];
+            Say(!NSIsEmptyRect(lamp) && NSMaxX(lamp) <= NSMaxX(q) && NSMinX(lamp) > NSMinX(q)
+                && NSHeight(lamp) >= 6.0,
+                @"完整卡的灯在榜内（%@）", NSStringFromRect(lamp));
+
+            DeskMonitorView *cv = [[DeskMonitorView alloc] initWithRows:@[]];
+            cv.compact = YES;
+            cv.totalCPU = 82;
+            NSRect ct = [cv tileRectAtMetric:DeskMonitorMetricCPU in:cv.bounds];
+            NSRect cl = [cv alertLampRectForMetric:DeskMonitorMetricCPU compact:YES];
+            Say([cv alertActive] && !NSIsEmptyRect(cl) && NSMaxX(cl) <= NSMaxX(ct),
+                @"简略格也告警，灯在格内（%@）", NSStringFromRect(cl));
+
+            DeskMonitorView *uv = [[DeskMonitorView alloc] initWithRows:@[]];
+            uv.totalCPU = -1;
+            Say(![uv alertActive], @"哨兵 -1（未知）不当成告警");
+
+            // 横排（App 默认形态）同样要有灯
+            DeskMonitorView *hv2 = [[DeskMonitorView alloc] initWithRows:@[]];
+            hv2.totalCPU = 82;
+            NSRect hl2 = [hv2 alertLampRectForMetric:DeskMonitorMetricCPU compact:NO];
+            Say([hv2 alertActive] && !NSIsEmptyRect(hl2),
+                @"横排也有灯（%@）", NSStringFromRect(hl2));
+            DeskMonitorView *cv2 = [[DeskMonitorView alloc] initWithRows:@[]];
+            cv2.compact = YES;
+            cv2.totalCPU = 82;
+            Say(!NSIsEmptyRect([cv2 alertLampRectForMetric:DeskMonitorMetricCPU compact:YES]),
+                @"简略格也有灯（%@）",
+                NSStringFromRect([cv2 alertLampRectForMetric:DeskMonitorMetricCPU compact:YES]));
+
+            av.totalCPU = 95;
+            Say([av totalStateForMetric:DeskMonitorMetricCPU] == DeskTotalVeryHigh && [av alertActive],
+                @"CPU 95%% → 红区，也在告警");
+            av.totalCPU = 30; av.totalGPU = 65;
+            Say(![av alertActive], @"GPU 65%%（不到 70）不告警");
+            av.totalGPU = 96;
+            Say([av alertActive], @"GPU 96%% → 告警（GPU 固定 70/90）");
+            av.showGPU = NO;
+            Say(![av alertActive], @"GPU 卡关掉时，GPU 的告警不参与");
+
+            // 关掉「显示临界条」时，整套告警一起消失：不留半截发光。
+            DeskMonitorView *nt = [[DeskMonitorView alloc] initWithRows:@[]];
+            nt.totalCPU = 82;
+            Say([nt alertActive], @"开着临界条时 CPU 82%% 会告警");
+            nt.showTotals = NO;
+            Say(![nt alertActive] && [nt alertBreath] == 0.0,
+                @"关掉临界条 → 告警与呼吸一起停，不留半截发光");
+            Say(NSIsEmptyRect([nt alertLampRectForMetric:DeskMonitorMetricCPU compact:NO]) == NO
+                && NSWidth([nt alertLampRectForMetric:DeskMonitorMetricCPU compact:NO]) > 0,
+                @"没有徽章时灯改挂在右上角（%@）",
+                NSStringFromRect([nt alertLampRectForMetric:DeskMonitorMetricCPU compact:NO]));
         }
 
         printf("\n活动监视器：12h 文字列（每行各自的值）\n");
@@ -2148,6 +1881,121 @@ int main(int argc, const char *argv[]) {
             [dw orderOut:nil];
             dw = nil; dv = nil;
         }
+        printf("\n30 日滚动流量账本：窗口、覆盖、边界、长间隔与强制落盘\n");
+        NSTimeInterval netT = (NSTimeInterval)(floor([NSDate date].timeIntervalSince1970 / 300.0) * 300.0);
+        NSString *netPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                             [NSString stringWithFormat:@"deskboard-net-%@.plist", NSUUID.UUID.UUIDString]];
+        DeskNetUsage *net = [[DeskNetUsage alloc] initWithPath:netPath];
+        DeskNetUsageSnapshot emptyNet = [net snapshotAt:netT];
+        Say(emptyNet.today == 0 && emptyNet.total7d == 0 && emptyNet.total30d == 0 &&
+            emptyNet.coveredToday == 0 && emptyNet.covered7d == 0 && emptyNet.covered30d == 0,
+            @"空账本：三个窗口都是 0 字节、0 覆盖，界面据此印「—」");
+        [net noteSampleAt:netT - 60 recv:0 send:0 continuous:YES];
+        [net noteSampleAt:netT recv:60000 send:30000 continuous:YES];
+        DeskNetUsageSnapshot oneNet = [net snapshotAt:netT];
+        Say(fabs(oneNet.today - 90000.0) < 1e-6 && fabs(oneNet.total7d - 90000.0) < 1e-6 &&
+            fabs(oneNet.total30d - 90000.0) < 1e-6,
+            @"60 秒收发合计 90000B：24h/7d/30d 三个滚动窗口都拿到 90000B");
+        Say(fabs(oneNet.coveredToday - 60.0) < 1e-6 && fabs(oneNet.covered7d - 60.0) < 1e-6 &&
+            fabs(oneNet.covered30d - 60.0) < 1e-6,
+            @"覆盖秒数如实报 60s，不把窗口长度冒充已记录时长");
+        Say(fabs(oneNet.total7d - 90000.0) < 1e-6,
+            @"7 日总量直接返回窗口内累计 90000B，不再做日均外推");
+        [net flush];
+        [net noteSampleAt:netT + 60 recv:66000 send:33000 continuous:YES];
+        Say(![net flushIfNeeded], @"5 分钟限流内普通 flushIfNeeded 不写盘");
+        Say([net flush], @"退出路径强制 flush 不受 5 分钟限流");
+        DeskNetUsage *netReload = [[DeskNetUsage alloc] initWithPath:netPath];
+        [netReload load];
+        DeskNetUsageSnapshot reloadNet = [netReload snapshotAt:netT + 60];
+        Say(fabs(reloadNet.total30d - 99000.0) < 1e-6 && fabs(reloadNet.covered30d - 120.0) < 1e-6,
+            @"强制落盘后重启读回：120 秒累计 99000B，不丢最近一分钟");
+        [netReload noteSampleAt:netT + 120 recv:999999 send:999999 continuous:YES];
+        DeskNetUsageSnapshot restartFirst = [netReload snapshotAt:netT + 120];
+        Say(fabs(restartFirst.total30d - 99000.0) < 1e-6 && fabs(restartFirst.covered30d - 120.0) < 1e-6,
+            @"重启后的首拍只重建基线：接口历史累计不进入账本");
+        [netReload noteSampleAt:netT + 180 recv:1005999 send:1005999 continuous:YES];
+        DeskNetUsageSnapshot restartSecond = [netReload snapshotAt:netT + 180];
+        Say(fabs(restartSecond.total30d - 111000.0) < 1e-6 && fabs(restartSecond.covered30d - 180.0) < 1e-6,
+            @"重启第二拍从新基线正常记 12000B / 60s");
+        [[NSFileManager defaultManager] removeItemAtPath:netPath error:NULL];
+
+        NSString *gapPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                             [NSString stringWithFormat:@"deskboard-net-gap-%@.plist", NSUUID.UUID.UUIDString]];
+        DeskNetUsage *gapNet = [[DeskNetUsage alloc] initWithPath:gapPath];
+        [gapNet noteSampleAt:netT - 1000 recv:0 send:0 continuous:YES];
+        [gapNet noteSampleAt:netT recv:1000000000 send:0 continuous:YES];
+        DeskNetUsageSnapshot gapSnap = [gapNet snapshotAt:netT];
+        Say(gapSnap.total30d == 0 && gapSnap.covered30d == 0,
+            @"超过 5 分钟的长间隔不猜流量归属：累计与覆盖都保持 0");
+        [gapNet noteSampleAt:netT + 60 recv:500 send:100 continuous:YES];
+        [gapNet noteSampleAt:netT + 120 recv:100 send:50 continuous:YES];
+        DeskNetUsageSnapshot resetSnap = [gapNet snapshotAt:netT + 120];
+        Say(resetSnap.total30d == 0 && resetSnap.covered30d == 0,
+            @"网卡计数器回退时只重置基线，不产生 unsigned 下溢假流量");
+        [gapNet noteSampleAt:netT + 180 recv:1000 send:500 continuous:NO];
+        [gapNet noteSampleAt:netT + 240 recv:1600 send:800 continuous:YES];
+        DeskNetUsageSnapshot afterReset = [gapNet snapshotAt:netT + 240];
+        Say(fabs(afterReset.total30d - 900.0) < 1e-6 && fabs(afterReset.covered30d - 60.0) < 1e-6,
+            @"接口不连续时只重置基线：下一拍从新基线正常记 900B / 60s");
+        [[NSFileManager defaultManager] removeItemAtPath:gapPath error:NULL];
+
+        NSString *clockPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                               [NSString stringWithFormat:@"deskboard-net-clock-%@.plist", NSUUID.UUID.UUIDString]];
+        DeskNetUsage *clockNet = [[DeskNetUsage alloc] initWithPath:clockPath];
+        [clockNet noteSampleAt:netT - 60 recv:0 send:0 continuous:YES];
+        [clockNet noteSampleAt:netT recv:60000 send:0 continuous:YES];
+        [clockNet noteSampleAt:netT - 30 recv:70000 send:0 continuous:YES];
+        [clockNet noteSampleAt:netT + 30 recv:130000 send:0 continuous:YES];
+        DeskNetUsageSnapshot clockSnap = [clockNet snapshotAt:netT + 30];
+        Say(fabs(clockSnap.total30d - 90000.0) < 1e-6 && fabs(clockSnap.covered30d - 90.0) < 1e-6,
+            @"时钟回拨后作废未来区间：不重复计成 150000B / 120s，实得 90000B / 90s");
+        [[NSFileManager defaultManager] removeItemAtPath:clockPath error:NULL];
+
+        NSString *calendarPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                                  [NSString stringWithFormat:@"deskboard-net-calendar-%@.plist", NSUUID.UUID.UUIDString]];
+        DeskNetUsage *calendarNet = [[DeskNetUsage alloc] initWithPath:calendarPath];
+        NSCalendar *calendar = [NSCalendar currentCalendar];
+        NSDate *todayStart = [calendar startOfDayForDate:[NSDate date]];
+        for (NSInteger offset = 30; offset >= 0; offset--) {
+            NSDate *day = [calendar dateByAddingUnit:NSCalendarUnitDay value:-offset toDate:todayStart options:0];
+            NSTimeInterval start = [calendar startOfDayForDate:day].timeIntervalSince1970;
+            double bytes = offset == 30 ? 50000.0 : offset == 7 ? 40000.0 : offset == 6 ? 80000.0 : 1000.0;
+            [calendarNet noteSampleAt:start recv:0 send:0 continuous:YES];
+            [calendarNet noteSampleAt:start + 60 recv:(unsigned long long)bytes send:0 continuous:YES];
+        }
+        DeskNetUsageSnapshot calendarSnap = [calendarNet snapshotAt:todayStart.timeIntervalSince1970 + 12 * 3600];
+        Say(fabs(calendarSnap.today - 1000.0) < 1e-6 && fabs(calendarSnap.coveredToday - 60.0) < 1e-6,
+            @"今日总量只含本地 00:00 后记录的 1000B / 60s（实得 %.0fB / %.0fs）", calendarSnap.today, calendarSnap.coveredToday);
+        Say(fabs(calendarSnap.total7d - 86000.0) < 1e-6 && fabs(calendarSnap.covered7d - 420.0) < 1e-6,
+            @"7 日总量含今天+前6日：86000B；7 天前的 40000B 不计入（实得 %.0fB / %.0fs）", calendarSnap.total7d, calendarSnap.covered7d);
+        Say(fabs(calendarSnap.total30d - 148000.0) < 1e-6 && fabs(calendarSnap.covered30d - 1800.0) < 1e-6,
+            @"30 日总量含今天+前29日：148000B；30 天前的 50000B 不计入（实得 %.0fB / %.0fs）", calendarSnap.total30d, calendarSnap.covered30d);
+        [[NSFileManager defaultManager] removeItemAtPath:calendarPath error:NULL];
+
+        NSDictionary *countersA = @{ @"en0": @[@100, @50], @"en1": @[@200, @100] };
+        NSDictionary *countersGrow = @{ @"en0": @[@110, @60], @"en1": @[@210, @110] };
+        NSDictionary *countersMasked = @{ @"en0": @[@110, @60], @"en1": @[@190, @120] };
+        NSDictionary *countersAdded = @{ @"en0": @[@110, @60], @"en1": @[@210, @110], @"en2": @[@0, @0] };
+        NSDictionary *countersRemoved = @{ @"en0": @[@110, @60] };
+        Say(DeskSysmonNetCountersContinuous(countersA, countersGrow),
+            @"逐接口计数都增长时判定连续");
+        Say(!DeskSysmonNetCountersContinuous(countersA, countersMasked),
+            @"单接口回退即使被另一接口增长掩盖，也判定不连续");
+        Say(!DeskSysmonNetCountersContinuous(countersA, countersAdded) &&
+            !DeskSysmonNetCountersContinuous(countersA, countersRemoved),
+            @"接口新增或移除都判定不连续，不能把历史累计当本周期流量");
+
+        Say(DeskSysmonWallSampleDue(100, 110) && DeskSysmonWallSampleDue(121, 111) &&
+            DeskSysmonWallSampleDue(100, 0) && !DeskSysmonWallSampleDue(115, 111),
+            @"系统采样门控：时钟回拨立即采、满 10 秒采、未到间隔不采");
+        Say(DeskSysmonIsPhysicalNetInterface(@"en0") && DeskSysmonIsPhysicalNetInterface(@"en7"),
+            @"物理网卡过滤接受 en0/en7");
+        Say(!DeskSysmonIsPhysicalNetInterface(@"lo0") && !DeskSysmonIsPhysicalNetInterface(@"utun3") &&
+            !DeskSysmonIsPhysicalNetInterface(@"awdl0") && !DeskSysmonIsPhysicalNetInterface(@"bridge0") &&
+            !DeskSysmonIsPhysicalNetInterface(@"ppp0"),
+            @"物理网卡过滤排除回环、VPN 隧道、AWDL、桥接与 PPP");
+
         printf("\n12 小时历史桶：口径、剪枝与落盘\n");
         NSTimeInterval T = [NSDate date].timeIntervalSince1970;
         NSString *hp = [NSTemporaryDirectory() stringByAppendingPathComponent:
@@ -2235,6 +2083,33 @@ int main(int argc, const char *argv[]) {
         [H2 noteSampleAt:T seconds:5.0 rows:many totals:sys0];
         Say(H2.trackedPids <= 40, @"一拍 300 个进程也只跟四榜前几名：trackedPids=%lu（文件不会无限长）",
             (unsigned long)H2.trackedPids);
+
+        printf("\n24 小时能耗平均：保留窗口与 12h 查询互不污染\n");
+        NSString *e24path = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                             [NSString stringWithFormat:@"deskboard-hist-24h-%@.plist", NSUUID.UUID.UUIDString]];
+        DeskHistory *E24 = [[DeskHistory alloc] initWithPath:e24path];
+        double e24sys[5] = { 0.0, 0.0, 24.0, 0.0, 0.0 };
+        [E24 noteSampleAt:T - 13 * 3600 seconds:60 rows:@[one] totals:e24sys];
+        double sysNow[5] = { 30.0, 19e9, 12.0, 5.0, 13.0 };
+        [E24 noteSampleAt:T seconds:10 rows:@[one] totals:sysNow];
+        double e24cov = -1;
+        double e24avg = [E24 averageForSystemMetric:DeskHistEnergy now:T window:24.0 * 3600.0 covered:&e24cov];
+        Say(fabs(e24avg - (24.0 * 60.0 + 12.0 * 10.0) / 70.0) < 1e-6 && fabs(e24cov - 70.0) < 1e-6,
+            @"24h 能耗平均保留 13 小时前的桶：%.4fW / covered %.0fs（不是只拿最近 10 秒）",
+            e24avg, e24cov);
+        double e12cov = -1;
+        double e12avg = [E24 averageForSystemMetric:DeskHistEnergy now:T window:kDeskHistoryWindow covered:&e12cov];
+        Say(fabs(e12avg - 12.0) < 1e-6 && fabs(e12cov - 10.0) < 1e-6,
+            @"原 12h 查询仍只吃最近 10 秒：%.1fW / covered %.0fs", e12avg, e12cov);
+        Say([E24 flushIfNeeded], @"24h 历史落盘成功");
+        DeskHistory *E24Reload = [[DeskHistory alloc] initWithPath:e24path];
+        [E24Reload load];
+        double e24covReload = -1;
+        double e24avgReload = [E24Reload averageForSystemMetric:DeskHistEnergy now:T window:24.0 * 3600.0
+                                                        covered:&e24covReload];
+        Say(fabs(e24avgReload - e24avg) < 1e-9 && fabs(e24covReload - 70.0) < 1e-6,
+            @"重启读回后 24h 能耗平均与 covered 不变：%.4fW / %.0fs", e24avgReload, e24covReload);
+        [[NSFileManager defaultManager] removeItemAtPath:e24path error:NULL];
 
         // GPU 历史：root/系统进程（WindowServer）proc_pid_rusage 读不到，只能记 GPU 列；
         // 普通进程的 GPU 列也按同一口径记。两条都要能取回 12h 平均。
@@ -2410,21 +2285,6 @@ int main(int argc, const char *argv[]) {
                 @"短 NEWADDR 消息不误杀：跳过它接着找到 IFINFO2");
         }
 
-        printf("\n外部 JSON 的 NSNull 字段：按缺省处理，不许崩\n");
-        {
-            DeskModel *dm = [DeskModel modelFromDictionary:@{ @"demo": [NSNull null],
-                                                               @"price": @8.85,
-                                                               @"lastAdjust": @"2026-11-10" }];
-            Say(dm && ![dm.footer containsString:@"演示数据"],
-                @"demo=NSNull 按非演示处理（footer：%@）", dm.footer);
-            DeskOilFeed *feed = [DeskOilFeed new];
-            NSMutableDictionary *facts = [NSMutableDictionary dictionary];
-            NSString *e1 = nil;
-            NSData *nullSuccess = [NSJSONSerialization dataWithJSONObject:@{ @"success": [NSNull null] }
-                                                                  options:0 error:NULL];
-            Say([feed bodyFromResponseData:nullSuccess facts:facts error:&e1] == nil && e1.length > 0,
-                @"油价接口 success=NSNull：报解析失败而不是崩（%@）", e1);
-        }
         // 实机抓到过一次：素材源自己不"变形"，所以 updateRows: 里那句按 isWarped 的
         // 缓动吸附没跑，烘出来的位图只有灰轨道、没有进度条。这条守住换拍后条子仍然满。
         mv.quadOffsets = mo;                      // 进变形态
@@ -2436,6 +2296,13 @@ int main(int argc, const char *argv[]) {
             p.cpu = 50.0 - i; p.mem = 300e6; p.energy = 10.0; p.sockets = 3;
             [bake addObject:p];
         }
+        mv.totalNetRecv = 2.5e6; mv.totalNetSend = 1.2e6;
+        mv.netInterface = @"en0";
+        mv.netAddress = @"192.168.31.23";
+        mv.netIsWiFi = YES;
+        mv.netUsage = (DeskNetUsageSnapshot){ .today = 18.6e9, .total7d = 99.4e9,
+            .total30d = 426.8e9,
+            .coveredToday = 86400, .covered7d = 7 * 86400, .covered30d = 30 * 86400 };
         [mv updateRows:bake];                     // 换一拍数据
         NSBitmapImageRep *baked = [mv bakedFlatBitmap];
         Say(baked != nil, @"烘得出位图（%ldx%ld）", (long)baked.pixelsWide, (long)baked.pixelsHigh);
@@ -2468,6 +2335,15 @@ int main(int argc, const char *argv[]) {
             NSString *flatRow = [src valueTextFor:bake[0] metric:DeskMonitorMetricEnergy];
             Say([liveRow isEqualToString:flatRow] && [liveRow hasSuffix:@"%"],
                 @"同一行在正形态和变形态里读数一致：%@ / %@", liveRow, flatRow);
+            Say([[mv networkUsageTextAtColumn:0] isEqualToString:[src networkUsageTextAtColumn:0]] &&
+                [[mv networkUsageTextAtColumn:1] isEqualToString:[src networkUsageTextAtColumn:1]] &&
+                [[mv networkUsageTextAtColumn:2] isEqualToString:[src networkUsageTextAtColumn:2]],
+                @"变形态素材源保留三项网络汇总：%@ / %@ / %@",
+                [src networkUsageTextAtColumn:0], [src networkUsageTextAtColumn:1], [src networkUsageTextAtColumn:2]);
+            Say([[mv networkConnectionText] isEqualToString:[src networkConnectionText]]
+                && [[mv networkIPv4Text] isEqualToString:[src networkIPv4Text]],
+                @"变形态素材源保留网络连接与 IPv4：%@ / %@",
+                [src networkConnectionText], [src networkIPv4Text]);
         }
         // 这里踩过这个坑：变形态画的是素材源烘出来的位图，setStyle: 不转给素材源的话
         // "一进调角，无论选哪种外观都退回默认样式"。这里换两次外观各烘一张，比像素。
@@ -2530,50 +2406,11 @@ int main(int argc, const char *argv[]) {
         for (DeskProc *p in rows) if (p.netIn >= 0 && p.netOut >= 0) netSeen++;
         Say(netSeen > 0, @"nettop 单次采样读到 %ld 个进程的累计收发字节（每拍约 0.01s）", (long)netSeen);
 
-        printf("\n油价下次窗口推算：过期就往后推，不许停在过去的日期\n");
-        // 复现的就是用户报的那一幕：接口最新一行还停在 9/25，推算出来的 10/16 已经过了，
-        // 数据于是长期带"10月16日 24:00 · 已过调价日"
-        NSDictionary *row = @{ @"DIM_DATE": @"2026-09-25 00:00:00", @"V92": @8.57,
-                               @"QE92": @8.25, @"ZDE92": @0.32 };
-        NSMutableDictionary *facts = [NSMutableDictionary dictionary];
-        NSString *feedErr = nil;
-        NSString *body = [DeskOilFeed bodyFromRow:row facts:facts error:&feedErr];
-        Say(body.length > 0 && !feedErr, @"拼得出正文（错误=%@）", feedErr ?: @"无");
-        NSDictionary *out = body.length ? [NSJSONSerialization JSONObjectWithData:[body dataUsingEncoding:NSUTF8StringEncoding]
-                                                                         options:0 error:NULL] : nil;
-        Say(out != nil, @"拼出来的 JSON 能解析（手工拼字符串容易漏逗号）");
-        Say([out[@"daysLeft"] integerValue] >= 0,
-            @"daysLeft=%@，不再是负数（负数就是「已过调价日」那一行）", out[@"daysLeft"]);
-        NSString *nextDate = out[@"nextDate"];
-        Say(nextDate.length > 0, @"下次窗口有值：%@", nextDate);
-        // 关键一条：推算出的窗口必须晚于今天
-        NSDateFormatter *md2 = [NSDateFormatter new];
-        md2.dateFormat = @"M月d日";
-        md2.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-        NSString *todayText = [md2 stringFromDate:[NSDate date]];
-        Say(![nextDate isEqualToString:todayText], @"下次窗口不是今天（今天=%@）", todayText);
-        Say(out[@"pendingWindow"] != nil || [out[@"lastAdjust"] isEqualToString:@"2026-09-25"],
-            @"过掉的窗口被记成 pendingWindow=%@，说明行会写「上期待发布」", out[@"pendingWindow"] ?: @"无");
-
-        // 说明行已经不上屏（卡片只剩系统状态表格），这里只守数据层语义：
-        // 待发布时不能把日期 + 时间 + 倒计时全叠上，正常时倒计时还得在。
-        DeskModel *pm2 = [DeskModel modelFromDictionary:
-                          @{ @"nextDate": @"10月30日", @"nextTime": @"24:00",
-                             @"pendingWindow": @"10月16日", @"daysLeft": @13, @"price": @8.57 }];
-        Say([pm2.infoLine containsString:@"上期待发布"] && ![pm2.infoLine containsString:@"还剩"],
-            @"待发布时说明行换成短文案：%@", pm2.infoLine);
-        DeskModel *nm2 = [DeskModel modelFromDictionary:
-                          @{ @"nextDate": @"10月30日", @"nextTime": @"24:00",
-                             @"daysLeft": @13, @"price": @8.57 }];
-        Say([nm2.infoLine containsString:@"还剩"], @"正常时说明行带倒计时：%@", nm2.infoLine);
-
         // 实机对照实验（tools/probe_smooth.m，同一个字符串上屏三条路径各开一个窗口，
         // screencapture -l 逐窗抓真像素）：非 layer 直绘 / layer 背衬 / NSImage 贴图，
         // 三张的字缘暗像素都是 0.000%，亮像素完全相等 —— 图层根本不是"字带阴影"的原因。
         // 既然没差别，就跟着另外两块组件保持非 layer-backed，别单独开。
         Say(!mv.wantsLayer, @"活动监视器不是 layer-backed（实机测过：开图层不会改变字缘，纯跟着另两块走）");
-        DeskPanelView *pv = [DeskPanelView new];
-        Say(!mv.wantsLayer && !pv.wantsLayer, @"对照组：活动监视器 / 卡片面板同样不是 layer-backed");
         DeskMonitorHoverView *hv = [DeskMonitorHoverView new];
         Say(!hv.wantsLayer, @"悬停浮层也不开图层");
 
@@ -2726,62 +2563,121 @@ int main(int argc, const char *argv[]) {
             Say(off.corner == 2 && off.dx == 0 && off.dy == 0,
                 @"拖出可视区被夹回边界，不存越界值：左下 %.0f/%.0f", off.dx, off.dy);
         }
-        {
-            printf("\n全局锁定：拖不动，解锁恢复\n");
-            // 卡片面板：锁住后按下不进入拖窗态，连唯一的挪窗口也不动；解锁后恢复
-            NSSize ps = [DeskCardView windowSizeForModel:oil style:DeskStylePlate warped:NO];
-            NSWindow *pw = [[NSWindow alloc] initWithContentRect:NSMakeRect(200, 200, ps.width, ps.height)
-                                                      styleMask:NSWindowStyleMaskBorderless
-                                                        backing:NSBackingStoreBuffered defer:NO];
-            DeskCardView *card = [[DeskCardView alloc] initWithModel:oil style:DeskStylePlate];
-            pw.contentView = card;
-            NSPoint mid = NSMakePoint(ps.width / 2.0, ps.height / 2.0);
-            NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:mid
-                                              modifierFlags:0 timestamp:[NSDate date].timeIntervalSince1970
-                                           windowNumber:pw.windowNumber context:nil
-                                            eventNumber:31 clickCount:1 pressure:1.0];
-            NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:mid
-                                            modifierFlags:0 timestamp:[NSDate date].timeIntervalSince1970
-                                         windowNumber:pw.windowNumber context:nil
-                                          eventNumber:32 clickCount:1 pressure:0.0];
-            card.locked = YES;
-            [card mouseDown:down];
-            Say(![card isDragging], @"锁定后按住卡片不进入拖窗态");
-            NSRect lockedFrame = pw.frame;
-            [card dragWindowToMouse:NSMakePoint(NSEvent.mouseLocation.x + 60,
-                                                NSEvent.mouseLocation.y + 40)];
-            Say(NSEqualPoints(pw.frame.origin, lockedFrame.origin),
-                @"锁定后连挪窗口也不动（锁在唯一出口上）");
-            [card mouseUp:up];
-            card.locked = NO;
-            [card mouseDown:down];
-            Say([card isDragging], @"解锁后按住卡片恢复拖窗态");
-            [card dragWindowToMouse:NSMakePoint(NSEvent.mouseLocation.x + 60,
-                                                NSEvent.mouseLocation.y + 40)];
-            Say(fabs((pw.frame.origin.x - lockedFrame.origin.x) - 60.0) < 1.0 &&
-                fabs((pw.frame.origin.y - lockedFrame.origin.y) - 40.0) < 1.0,
-                @"解锁后挪窗跟上鼠标 (+60,+40)，实际 (%+.0f,%+.0f)",
-                pw.frame.origin.x - lockedFrame.origin.x,
-                pw.frame.origin.y - lockedFrame.origin.y);
-            [card mouseUp:up];
-            [pw orderOut:nil];
-
-        }
 
         printf("\n一键全显/全隐：源码闸（main.m 不进这套 CLI 的链接，只能读源码守结构）\n");
         NSString *allSrc = [NSString stringWithContentsOfFile:
                             [root stringByAppendingPathComponent:@"main.m"]
                                                       encoding:NSUTF8StringEncoding error:nil];
         Say(allSrc.length > 0, @"读到了 main.m 源码（一键显隐断言的前提）");
+        Say([allSrc rangeOfString:@"卡片面板（系统状态）"].location == NSNotFound,
+            @"卡片面板菜单已完全移除");
+        Say(![[NSFileManager defaultManager] fileExistsAtPath:
+              [root stringByAppendingPathComponent:@"panel_view.m"]],
+            @"卡片面板视图源码已删除");
+        // 菜单栏图标走原生 NSStatusItem：系统自己布局、自己管层级。
+        // 浮窗方案（NSPanel + NSStatusWindowLevel + orderFrontRegardless）会脱离队列、
+        // 盖住别的应用图标，2026-11-28 已根治移除 —— 这里反向闸住，防止回退。
+        Say([allSrc containsString:@"_statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:"]
+            && [allSrc containsString:@"_statusItem.button.image = DeskStatusGlyph()"],
+            @"菜单栏图标使用原生 NSStatusItem + template 图");
+        Say([allSrc rangeOfString:@"DeskMenuBarButtonView"].location == NSNotFound
+            && [allSrc rangeOfString:@"showMenuBarFallbackIfNeeded"].location == NSNotFound
+            && [allSrc rangeOfString:@"_menuBarFallback"].location == NSNotFound
+            && [allSrc rangeOfString:@"_menuBarLayoutTimer"].location == NSNotFound
+            && [allSrc rangeOfString:@"_statusItem.button.hidden = YES"].location == NSNotFound
+            && [allSrc rangeOfString:@"DeskRepositionStatusItem"].location == NSNotFound
+            && [allSrc rangeOfString:@"DeskSystemStatusItemsLeft"].location == NSNotFound,
+            @"已无伪造菜单栏图标的浮窗（间距自适应、不盖住其他应用）");
+        {
+            NSRange refreshRange = [allSrc rangeOfString:@"- (void)refreshMonitor:"];
+            NSRange refreshEnd = [allSrc rangeOfString:@"\n}\n" options:0
+                                  range:NSMakeRange(NSMaxRange(refreshRange), 5000)];
+            NSString *refreshBody = (refreshRange.location != NSNotFound && refreshEnd.location != NSNotFound)
+                ? [allSrc substringWithRange:NSMakeRange(NSMaxRange(refreshRange),
+                                                         refreshEnd.location - NSMaxRange(refreshRange))]
+                : @"";
+            Say([refreshBody containsString:@"v.netUsage ="],
+                @"活动监视器每拍继续更新网络流量账本快照");
+        }
         Say([allSrc containsString:@"- (void)setAllWidgetsHidden:(BOOL)hidden"]
-            && [allSrc containsString:@"_hidden = hidden;"]
             && [allSrc containsString:@"_monitorHidden = hidden;"]
             && [allSrc containsString:@"_creditsHidden = hidden;"]
-            && [allSrc containsString:@"_payHidden = hidden;"],
+            && [allSrc containsString:@"_payHidden = hidden;"]
+            && [allSrc containsString:@"_diskHidden = hidden;"],
             @"一键显隐一次性改四块状态（不是连着调四个单块 setter 留中间态）");
+        // 布局锁定要覆盖四块：磁盘块得单独一遍（它不在 _payWindows 里）。
+        // 写错循环的后果：锁定开关对磁盘卡无效，App 带着锁启动后磁盘卡就再也拖不动（2026-11-26 实测）。
+        {
+            NSRange lockRange = [allSrc rangeOfString:@"- (void)applyLayoutLockToViews"];
+            NSRange bodyEnd = [allSrc rangeOfString:@"\n}\n" options:0 range:NSMakeRange(NSMaxRange(lockRange), 4000)];
+            NSString *lockBody = (lockRange.location != NSNotFound && bodyEnd.location != NSNotFound)
+                ? [allSrc substringWithRange:NSMakeRange(NSMaxRange(lockRange), bodyEnd.location - NSMaxRange(lockRange))]
+                : @"";
+            Say([lockBody containsString:@"_diskWindows"] && [lockBody containsString:@"DeskDiskView"],
+                @"布局锁定要覆盖磁盘块（applyLayoutLockToViews 里得单独遍历 _diskWindows）");
+        }
         Say([allSrc containsString:@"全部隐藏（四块）"] && [allSrc containsString:@"全部显示（四块）"]
             && [allSrc containsString:@"hideAllWidgets:"] && [allSrc containsString:@"showAllWidgets:"],
             @"全局组两个动作各有菜单项，并绑到各自 selector");
+
+        printf("\n启动时序：配置必须在 saveConfig 之前读进来\n");
+        {
+            NSRange loadAt = [allSrc rangeOfString:@"_monitorTotals = DeskTotalConfigFromString("];
+            NSRange saveAt = [allSrc rangeOfString:@"- (void)saveConfig {"];
+            Say(loadAt.location != NSNotFound && saveAt.location != NSNotFound,
+                @"源码里找得到配置读取点与存档点");
+            // 读配置那一行必须排在第一次 saveConfig 定义之前…太松，改用：
+            // 读配置必须排在「迁移分支里的 saveConfig 调用」之前。
+            NSRange migSave = [allSrc rangeOfString:@"[self saveConfig];"];
+            Say(migSave.location != NSNotFound && loadAt.location != NSNotFound
+                && loadAt.location < migSave.location,
+                @"读配置早于迁移分支里的 saveConfig（否则会写出全 0 阈值）");
+            Say([allSrc containsString:@"存档先读，再做迁移"],
+                @"main.m 里写明了这条顺序约束的来由");
+            // 解析修好了还不够：存档文件里得把坏值换掉，不然下次启动又读一次。
+            Say([allSrc containsString:@"临界阈值存档已修正"]
+                && [allSrc containsString:@"DeskTotalConfigString(_monitorTotals)"],
+                @"启动时把修好的阈值回写存档（坏值不留在文件里）");
+            NSRange payLoad = [allSrc rangeOfString:@"_paySchedule = DeskPayDefaultSchedule();"];
+            Say(payLoad.location != NSNotFound && payLoad.location < migSave.location,
+                @"金钱计数器作息必须在第一次 saveConfig 之前读入（避免迁移覆盖存档）");
+        }
+
+        printf("\n金钱计数器作息：主程序接线源码闸\n");
+        Say([allSrc containsString:@"- (void)setPaySchedule:(id)sender"],
+            @"存在独立的设置作息入口");
+        Say([allSrc containsString:@"设置工作日作息…"] && [allSrc containsString:@"setPaySchedule:"],
+            @"金钱计数器菜单有明确的设置作息项");
+        Say([allSrc containsString:@"DeskPayScheduleFromInputs("]
+            && [allSrc containsString:@"DeskPayScheduleString(_paySchedule)"],
+            @"弹窗保存走严格解析，存档走统一编码");
+        Say([allSrc rangeOfString:@"DeskPayComputeWithHolidays("].location == NSNotFound
+            && [allSrc containsString:@"DeskPayComputeWithSchedule("],
+            @"主程序所有金钱计数器计算都吃当前作息");
+        Say([allSrc containsString:@"hv.schedule = s.schedule;"],
+            @"悬停明细使用快照里的实际作息");
+        Say([allSrc containsString:@"hv.isBreakWindow = s.isBreakWindow;"],
+            @"悬停明细的假日冻结态也来自同一快照");
+        Say([allSrc containsString:@"s.isBreakWindow"]
+            && [allSrc rangeOfString:@"39600"].location == NSNotFound,
+            @"假日午休调度不再写死 11:00–11:30");
+        NSString *payViewSrc = [NSString stringWithContentsOfFile:
+                                [root stringByAppendingPathComponent:@"pay_view.m"]
+                                                          encoding:NSUTF8StringEncoding error:nil];
+        Say([payViewSrc containsString:@"_snapshot.isBreakWindow"]
+            && [payViewSrc rangeOfString:@"39600"].location == NSNotFound,
+            @"卡片假日午休冻结色也跟随配置作息");
+        Say([allSrc containsString:@"DeskPayAddScheduleRow(accessory, @\"上班时间\", 10,"]
+            && [allSrc containsString:@"DeskPayAddScheduleRow(accessory, @\"午休开始\", 20,"]
+            && [allSrc containsString:@"DeskPayAddScheduleRow(accessory, @\"午休结束\", 30,"]
+            && [allSrc containsString:@"DeskPayAddScheduleRow(accessory, @\"下班时间\", 40,"]
+            && [allSrc containsString:@"button.tag = fieldTag + (plus ? 2 : 1);"]
+            && [allSrc containsString:@"NSInteger fieldTag = button.tag - (button.tag % 10);"]
+            && [allSrc containsString:@"NSInteger delta = button.tag % 10 == 2 ? 15 * 60 : -15 * 60;"]
+            && [allSrc containsString:@"DeskPayTimeText(MIN(MAX(current + delta, 0), 23 * 3600 + 59 * 60))"]
+            && [allSrc containsString:@"(view.tag >= 20 && view.tag <= 22)"]
+            && [allSrc containsString:@"(view.tag >= 30 && view.tag <= 32)"],
+            @"作息弹窗字段、减号、加号标签互不冲突，步进方向与午休禁用范围正确");
 
         printf("\n外观统一：源码闸（只留一个全局外观菜单，不再有单块外观入口）\n");
         Say([allSrc containsString:@"外观（四块组件统一）"],

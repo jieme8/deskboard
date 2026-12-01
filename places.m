@@ -4,10 +4,10 @@ static const NSUInteger kMaxPlaces = 12;
 
 DeskPlace DeskPlaceDefaultForKind(DeskPlaceKind kind) {
     DeskPlace p = { 0, 16.0, 16.0 };
-    if (kind == DeskPlaceKindPanel) p.corner = 1;    // 系统状态：右上
     if (kind == DeskPlaceKindMonitor) p.corner = 3;  // 活动监视器：右下
     if (kind == DeskPlaceKindCredits) p.corner = 0;  // 签到：左上
     if (kind == DeskPlaceKindPay) p.corner = 2;      // 金钱计数器：左下
+    if (kind == DeskPlaceKindDisk) p.corner = 1;     // 磁盘空间：右上角往下压，避开系统状态卡
     return p;
 }
 

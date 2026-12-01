@@ -1,17 +1,18 @@
-// 分钟桶历史。见 history.h 顶部那段"为什么要自己攒"。
+// 分钟桶历史：现有指标按 12h 查询，桶保留 24h 供能耗平均条使用。见 history.h。
 #import "history.h"
 #import "procs.h"
 #include <math.h>
 
 const double kDeskHistoryWindow = 12.0 * 3600.0;
+const double kDeskHistoryRetention = 24.0 * 3600.0;
 
 // 每分钟只攒"这一拍各榜的前几名"，不攒全部进程：这台机器一拍能读到 542 个进程，
-// 全存的话 12 小时是 720×542 条记录，纯浪费 —— 界面每榜只画 4 行。
+// 全存的话 24 小时是 1440×542 条记录，纯浪费 —— 界面每榜只画 4 行。
 // 取前 6 而不是前 4，是为了让榜稍微有点滞后余量：一个进程从第 5 名掉出去时，
 // 它这一小时的平均还留着，不会画着画着突然变成 0。
 #define kTrackTopPerMetric 6   // 宏而不是 static const：要拿它当数组维度
 static const NSUInteger kMaxTrackedPids = 40;
-// 桶宽 60 秒。再细对"12 小时平均"没有信息增益，只会把文件撑大
+// 桶宽 60 秒。再细对 12h 查询和 24h 能耗平均都没有信息增益，只会把文件撑大
 static const NSTimeInterval kBucketSeconds = 60.0;
 // 一个 60 秒桶的正常网络字节上限（100 GB/min ≈ 13 Gbps）。超过它只可能是
 // 计数器回绕/接口重连留下的脏样本；读回时按该桶的进程值修复，别让 12h 累计被带飞。
@@ -24,7 +25,7 @@ static const double kMaxNetBytesPerBucket = 1e11;
     NSTimeInterval _lastAt;
     BOOL _dirty;
     NSTimeInterval _lastFlush;
-    // 12h 窗口聚合缓存：组件每拍要问 16 行 × 4 榜 = 64 次，逐次重扫 720 个桶
+    // 窗口聚合缓存：组件每拍要问 16 行 × 4 榜 = 64 次，逐次重扫最多 1440 个桶
     // 实测占刷新主线程的七成。noteSampleAt 写脏；同一拍里的 64 次只扫一遍。
     BOOL _winValid;
     NSTimeInterval _winAt;
@@ -73,7 +74,7 @@ static const double kMaxNetBytesPerBucket = 1e11;
     NSNumber *ver = [(NSDictionary *)obj objectForKey:@"v"];
     NSInteger version = [ver isKindOfClass:NSNumber.class] ? ver.integerValue : 0;
     if (version != 5) { _dirty = YES; return YES; }
-    NSTimeInterval floor0 = [NSDate date].timeIntervalSince1970 - kDeskHistoryWindow - kBucketSeconds * 2;
+    NSTimeInterval floor0 = [NSDate date].timeIntervalSince1970 - kDeskHistoryRetention - kBucketSeconds * 2;
     long long floorBucket = (long long)floor(floor0 / kBucketSeconds);
     for (NSString *ks in [(NSDictionary *)obj objectForKey:@"b"]) {
         long long no = ks.longLongValue;
@@ -231,7 +232,7 @@ static NSSet<NSNumber *> *leaders(NSArray<DeskProc *> *rows) {
     }
 
     // 剪掉窗口之外的桶
-    long long floorBucket = (long long)floor((now - kDeskHistoryWindow - kBucketSeconds * 2) / kBucketSeconds);
+    long long floorBucket = (long long)floor((now - kDeskHistoryRetention - kBucketSeconds * 2) / kBucketSeconds);
     NSMutableArray *stale = [NSMutableArray array];
     for (NSNumber *k in _buckets) if (k.longLongValue < floorBucket) [stale addObject:k];
     [_buckets removeObjectsForKeys:stale];

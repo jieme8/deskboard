@@ -2,6 +2,7 @@
 #import "trae_credits.h"
 #import "qoder_credits.h"
 #import "workbuddy_credits.h"
+#import "longcat_credits.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <math.h>
 
@@ -140,6 +141,34 @@ NSString *DeskCreditsDayKey(NSTimeInterval t) {
     f.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:28800];
     f.dateFormat = @"yyyy-MM-dd";
     return [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:t]] ?: @"";
+}
+
+BOOL DeskCreditsInExpiringWindow(NSTimeInterval expiry, NSTimeInterval now) {
+    if (expiry <= now) return NO;
+    return (expiry - now) <= DeskCreditsExpiringWindow;
+}
+
+BOOL DeskCreditsSlotHasExpiring(DeskCreditsSlot *s) {
+    if (!s.connected || s.expiring3dAmount <= 0) return NO;
+    switch (s.kind) {
+        case DeskCreditsSlotKindUnconnected:
+        case DeskCreditsSlotKindNeedsAuth:
+        case DeskCreditsSlotKindError:
+        case DeskCreditsSlotKindWorking:
+            return NO;
+        default:
+            return YES;
+    }
+}
+
+NSInteger DeskCreditsExpiryUrgency(DeskCreditsSlot *s, NSTimeInterval now) {
+    if (!DeskCreditsSlotHasExpiring(s) || s.expiring3dNearestAt <= now) return 0;
+    NSTimeInterval left = s.expiring3dNearestAt - now;
+    if (left <= 24.0 * 3600.0) return 2;
+    // 余额未知时按「全部都要没了」处理，宁可提示也不静默。
+    double ratio = s.balance > 0 ? s.expiring3dAmount / s.balance : 1.0;
+    if (left <= 48.0 * 3600.0 || ratio >= 0.05) return 1;
+    return 0;
 }
 
 NSString *DeskCreditsFormatPoints(double v) {
@@ -467,6 +496,14 @@ NSString *DeskCreditsPKCEChallenge(NSString *verifier) {
         _footerText = @"";
         _balance = -1;
         _claimCount = -1;
+        _currentBalance = -1;
+        _queuedBalance = -1;
+        _freeBalance = -1;
+        _purchasedBalance = -1;
+        _expiring3dAmount = -1;
+        _expiring3dNearestAt = 0;
+        _expiring3dDetail = @"";
+        _expiring3dCycleResetText = @"";
         _streakTotal = 7;
         _loginTotalDays = 30;
         _cycleStates = @[];
@@ -502,8 +539,18 @@ NSString *DeskCreditsPKCEChallenge(NSString *verifier) {
     c.loginTotalDays = _loginTotalDays;
     c.loginWarn = _loginWarn;
     c.claimCount = _claimCount;
+    c.packCount = _packCount;
+    c.currentBalance = _currentBalance;
+    c.queuedBalance = _queuedBalance;
+    c.nearestExpiryAt = _nearestExpiryAt;
     c.deviceReady = _deviceReady;
     c.lastSyncAt = _lastSyncAt;
+    c.freeBalance = _freeBalance;
+    c.purchasedBalance = _purchasedBalance;
+    c.expiring3dAmount = _expiring3dAmount;
+    c.expiring3dNearestAt = _expiring3dNearestAt;
+    c.expiring3dDetail = _expiring3dDetail;
+    c.expiring3dCycleResetText = _expiring3dCycleResetText;
     c.authActionTitle = _authActionTitle;
     c.hint = _hint;
     c.actionTitles = [_actionTitles copy];
@@ -549,6 +596,8 @@ static DeskCreditsSlot *MiniMaxSlotFromSnapshot(DeskCreditsSnapshot *m) {
     s.unit = @"积分";
     s.connected = m.authorized;
     s.balance = m.balance;
+    s.freeBalance = m.freeBalance;
+    s.purchasedBalance = m.purchasedBalance;
     s.lastSyncAt = m.lastSyncAt;
     NSString *tier = m.planTier.uppercaseString;
     if (!tier.length) tier = @"MCODE";
@@ -731,6 +780,10 @@ static DeskCreditsSlot *WorkbuddySlotFromSnapshot(DeskWorkbuddySnapshot *w) {
     DeskCreditsSlot *s = WorkBuddyPlaceholder();
     s.connected = w.hasToken && !w.tokenExpired;
     s.balance = w.balance;
+    s.expiring3dAmount = w.expiring3dAmount;
+    s.expiring3dNearestAt = w.expiring3dNearestAt;
+    s.expiring3dDetail = w.expiring3dDetail ?: @"";
+    s.expiring3dCycleResetText = w.expiring3dCycleResetText ?: @"";
     s.lastSyncAt = w.lastSyncAt;
     s.streakTotal = 7;
     s.streakCount = MAX(0, MIN(7, (NSInteger)w.streakDays));
@@ -853,6 +906,109 @@ static DeskCreditsSlot *QoderSlotFromSnapshot(DeskQoderSnapshot *q) {
     return s;
 }
 
+static NSString *LongCatExpiryText(NSTimeInterval expiry, NSTimeInterval now) {
+    if (expiry <= 0) return @"无可用资源包";
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:28800];
+    if ([DeskCreditsDayKey(expiry) isEqualToString:DeskCreditsDayKey(now)]) {
+        formatter.dateFormat = @"HH:mm";
+        return [NSString stringWithFormat:@"最近到期 今天 %@", [formatter stringFromDate:
+                [NSDate dateWithTimeIntervalSince1970:expiry]]];
+    }
+    formatter.dateFormat = @"MM-dd";
+    return [NSString stringWithFormat:@"最近到期 %@", [formatter stringFromDate:
+            [NSDate dateWithTimeIntervalSince1970:expiry]]];
+}
+
+static DeskCreditsSlot *LongCatPlaceholder(void) {
+    DeskCreditsSlot *s = [DeskCreditsSlot new];
+    s.platform = DeskCreditsPlatformLongCat;
+    s.name = @"LongCat";
+    s.unit = @"TOKEN";
+    s.connected = NO;
+    s.kind = DeskCreditsSlotKindNeedsAuth;
+    s.balance = -1;
+    s.currentBalance = -1;
+    s.queuedBalance = -1;
+    s.planLine = @"API 平台 · 网页登录";
+    s.statusText = @"未登录 · 点此登录";
+    s.footerText = @"网页登录一次";
+    s.visual = DeskCreditsVisualTokenPacks;
+    s.authActionTitle = @"登录（浏览器）…";
+    s.hint = @"只读 Token 资源包，不提供签到";
+    s.actionTitles = @[@"登录（浏览器）…", @"刷新 Token 余量", @"打开 LongCat 用量页"];
+    return s;
+}
+
+static DeskCreditsSlot *LongCatSlotFromSnapshot(DeskLongCatSnapshot *l) {
+    DeskCreditsSlot *s = LongCatPlaceholder();
+    s.connected = l.hasSession && l.phase != DeskLongCatPhaseNeedsAuth;
+    s.balance = l.balance;
+    s.currentBalance = l.currentBalance;
+    s.queuedBalance = l.queuedBalance;
+    s.packCount = l.packCount;
+    s.nearestExpiryAt = l.nearestExpiryAt;
+    s.expiring3dAmount = l.expiring3dAmount;
+    s.expiring3dNearestAt = l.expiring3dNearestAt;
+    s.expiring3dDetail = l.expiring3dDetail ?: @"";
+    s.lastSyncAt = l.lastSyncAt;
+    s.recordMax = l.currentBalance;
+    s.planLine = l.hasSession
+        ? [NSString stringWithFormat:@"API 平台 · %ld 个资源包", (long)l.packCount]
+        : @"API 平台 · 网页登录";
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    s.footerText = LongCatExpiryText(l.nearestExpiryAt, now);
+    s.authActionTitle = l.hasSession ? @"重新登录（浏览器）…" : @"登录（浏览器）…";
+    s.actionTitles = @[s.authActionTitle, @"刷新 Token 余量", @"打开 LongCat 用量页"];
+
+    if (!l.hasSession || l.phase == DeskLongCatPhaseNeedsAuth) {
+        s.kind = DeskCreditsSlotKindNeedsAuth;
+        s.statusText = @"未登录 · 点此登录";
+        s.footerText = @"网页登录一次";
+    } else if (l.authorizing) {
+        s.kind = DeskCreditsSlotKindWorking;
+        s.statusText = @"等待网页登录…";
+        s.footerText = @"完成后自动读取额度";
+    } else if (l.refreshing) {
+        s.kind = DeskCreditsSlotKindWorking;
+        s.statusText = @"同步中…";
+        s.footerText = @"正在读取 Token 余量";
+    } else if (l.phase == DeskLongCatPhaseError) {
+        if (l.stale && l.balance >= 0) {
+            s.kind = DeskCreditsSlotKindStale;
+            s.statusText = @"旧数据 · 同步失败";
+        } else {
+            s.kind = DeskCreditsSlotKindError;
+            s.statusText = @"同步失败 · 点此重试";
+        }
+    } else if (l.balance >= 0) {
+        if (l.nearestExpiryAt > now && l.nearestExpiryAt - now <= 24 * 3600) {
+            s.kind = DeskCreditsSlotKindWarning;
+            s.statusText = @"今日到期";
+        } else if (l.balance < 100000) {
+            s.kind = DeskCreditsSlotKindWarning;
+            s.statusText = @"额度较低";
+        } else {
+            s.kind = DeskCreditsSlotKindReady;
+            s.statusText = @"全部可用";
+        }
+        // LongCat 没有状态行日期位，72h 到期金额落在底栏（原本写「最近到期 MM-dd」）。
+        if (l.expiring3dAmount > 0) {
+            NSString *amount = [NSString stringWithFormat:@"72h %@",
+                                DeskLongCatFormatTokens(l.expiring3dAmount)];
+            s.footerText = [amount stringByAppendingString:@" TOKEN"];
+            // 金额段单独记一份：视图只给这一段染琥珀，单位仍用纸色。
+            s.footerExpiryAmount = amount;
+        }
+    } else {
+        s.kind = DeskCreditsSlotKindError;
+        s.statusText = @"同步失败 · 点此重试";
+    }
+    if (l.lastError.length) s.hint = l.lastError;
+    return s;
+}
+
 static void RecomputeCenterCounts(DeskCreditsCenterSnapshot *c) {
     NSInteger connected = 0, done = 0, pending = 0, errors = 0;
     NSTimeInterval oldest = 0;
@@ -868,6 +1024,7 @@ static void RecomputeCenterCounts(DeskCreditsCenterSnapshot *c) {
                 break;
             case DeskCreditsSlotKindNeedsAuth:
             case DeskCreditsSlotKindError:
+            case DeskCreditsSlotKindStale:
                 errors++;
                 break;
             default:
@@ -894,16 +1051,26 @@ static void RecomputeCenterCounts(DeskCreditsCenterSnapshot *c) {
                              trae:(DeskTraeSnapshot *)t
                             qoder:(DeskQoderSnapshot *)q
                         workbuddy:(DeskWorkbuddySnapshot *)w {
+    return [self centerWithMiniMax:m trae:t qoder:q workbuddy:w longcat:nil];
+}
+
++ (instancetype)centerWithMiniMax:(DeskCreditsSnapshot *)m
+                             trae:(DeskTraeSnapshot *)t
+                            qoder:(DeskQoderSnapshot *)q
+                        workbuddy:(DeskWorkbuddySnapshot *)w
+                          longcat:(DeskLongCatSnapshot *)l {
     DeskCreditsSnapshot *snap = m ?: [DeskCreditsSnapshot new];
     DeskCreditsCenterSnapshot *c = [DeskCreditsCenterSnapshot new];
     c.minimax = snap;
     c.trae = t;
     c.qoder = q;
     c.workbuddy = w;
+    c.longcat = l;
     DeskCreditsSlot *traeSlot = t ? TraeSlotFromSnapshot(t) : TraePlaceholder();
     DeskCreditsSlot *qoderSlot = q ? QoderSlotFromSnapshot(q) : QoderPlaceholder();
     DeskCreditsSlot *wbSlot = w ? WorkbuddySlotFromSnapshot(w) : WorkBuddyPlaceholder();
-    c.slots = @[traeSlot, wbSlot, qoderSlot, MiniMaxSlotFromSnapshot(snap)];
+    DeskCreditsSlot *longCatSlot = l ? LongCatSlotFromSnapshot(l) : LongCatPlaceholder();
+    c.slots = @[traeSlot, wbSlot, qoderSlot, MiniMaxSlotFromSnapshot(snap), longCatSlot];
     RecomputeCenterCounts(c);
     return c;
 }
@@ -988,7 +1155,18 @@ static void RecomputeCenterCounts(DeskCreditsCenterSnapshot *c) {
     qoder.lastCheckInDayKey = DeskCreditsDayKey(now);
     qoder.lastCheckInAmount = 100;
 
-    c.slots = @[trae, wb, qoder, mm];
+    DeskLongCatSnapshot *longCat = [DeskLongCatSnapshot new];
+    longCat.phase = DeskLongCatPhaseReady;
+    longCat.hasSession = YES;
+    longCat.balance = 5081631;
+    longCat.currentBalance = 81631;
+    longCat.queuedBalance = 5000000;
+    longCat.packCount = 2;
+    longCat.nearestExpiryAt = now + 5 * 86400 + 9 * 3600;
+    longCat.lastSyncAt = now - 180;
+    DeskCreditsSlot *lc = LongCatSlotFromSnapshot(longCat);
+
+    c.slots = @[trae, wb, qoder, mm, lc];
     RecomputeCenterCounts(c);
     return c;
 }

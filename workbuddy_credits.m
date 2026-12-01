@@ -99,6 +99,24 @@ static NSTimeInterval WbTime(id v) {
     return d ? d.timeIntervalSince1970 : 0;
 }
 
+#pragma mark - 到期窗口
+
+// 口径统一到 credits.h 的公共窗口；旧符号保留，校验/菜单不用改。
+const NSTimeInterval DeskWorkbuddyExpiringWindow = DeskCreditsExpiringWindow;
+
+BOOL DeskWorkbuddyInExpiringWindow(NSTimeInterval expiry, NSTimeInterval now) {
+    return DeskCreditsInExpiringWindow(expiry, now);
+}
+
+static NSString *WbExpiryText(NSTimeInterval t) {
+    if (t <= 0) return @"—";
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:28800];
+    f.dateFormat = @"MM-dd HH:mm";
+    return [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:t]];
+}
+
 #pragma mark - 快照
 
 @implementation DeskWorkbuddySnapshot
@@ -112,6 +130,10 @@ static NSTimeInterval WbTime(id v) {
         _balance = -1;
         _quotaTotal = -1;
         _quotaUsed = -1;
+        _expiring3dAmount = -1;
+        _expiring3dNearestAt = 0;
+        _expiring3dDetail = @"";
+        _expiring3dCycleResetText = @"";
         _dailyCredit = -1;
         _todayCredit = -1;
         _dayKey = @"";
@@ -135,6 +157,10 @@ static NSTimeInterval WbTime(id v) {
     c.balance = _balance;
     c.quotaTotal = _quotaTotal;
     c.quotaUsed = _quotaUsed;
+    c.expiring3dAmount = _expiring3dAmount;
+    c.expiring3dNearestAt = _expiring3dNearestAt;
+    c.expiring3dDetail = _expiring3dDetail;
+    c.expiring3dCycleResetText = _expiring3dCycleResetText;
     c.hasStatus = _hasStatus;
     c.checkedIn = _checkedIn;
     c.activityEnabled = _activityEnabled;
@@ -160,6 +186,10 @@ static NSTimeInterval WbTime(id v) {
     d[@"balance"] = @(_balance);
     d[@"quotaTotal"] = @(_quotaTotal);
     d[@"quotaUsed"] = @(_quotaUsed);
+    d[@"expiring3dAmount"] = @(_expiring3dAmount);
+    d[@"expiring3dNearestAt"] = @(_expiring3dNearestAt);
+    d[@"expiring3dDetail"] = _expiring3dDetail ?: @"";
+    d[@"expiring3dCycleResetText"] = _expiring3dCycleResetText ?: @"";
     d[@"hasStatus"] = @(_hasStatus);
     d[@"checkedIn"] = @(_checkedIn);
     d[@"enabled"] = @(_activityEnabled);
@@ -187,6 +217,10 @@ static NSTimeInterval WbTime(id v) {
     s.balance = WbNumber(d[@"balance"], -1);
     s.quotaTotal = WbNumber(d[@"quotaTotal"], -1);
     s.quotaUsed = WbNumber(d[@"quotaUsed"], -1);
+    s.expiring3dAmount = WbNumber(d[@"expiring3dAmount"], -1);
+    s.expiring3dNearestAt = WbNumber(d[@"expiring3dNearestAt"], 0);
+    s.expiring3dDetail = WbString(d[@"expiring3dDetail"]);
+    s.expiring3dCycleResetText = WbString(d[@"expiring3dCycleResetText"]);
     s.hasStatus = WbBool(d[@"hasStatus"], NO);
     s.checkedIn = WbBool(d[@"checkedIn"], NO);
     s.activityEnabled = WbBool(d[@"enabled"], NO);
@@ -251,7 +285,10 @@ BOOL DeskWorkbuddyApplyResource(DeskWorkbuddySnapshot *s, NSDictionary *json, NS
         return NO;
     }
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-    double total = 0, used = 0, remain = 0;
+    double total = 0, used = 0, remain = 0, expiring = 0;
+    NSTimeInterval nearestExpiry = 0;
+    NSMutableArray<NSString *> *expiringDetails = [NSMutableArray array];
+    NSMutableArray<NSString *> *resetDetails = [NSMutableArray array];
     BOOL any = NO;
     for (id item in (NSArray *)accounts) {
         if (![item isKindOfClass:[NSDictionary class]]) continue;
@@ -272,10 +309,29 @@ BOOL DeskWorkbuddyApplyResource(DeskWorkbuddySnapshot *s, NSDictionary *json, NS
         used += u;
         remain += r;
         any = YES;
+        NSString *name = WbString(a[@"PackageName"]);
+        if (!name.length) name = recurring ? @"月度循环" : @"积分包";
+        if (recurring) {
+            // 循环包到期是「周期重置」，剩余额度未必清零：只提示，不计入到期金额。
+            if (DeskWorkbuddyInExpiringWindow(expire, now)) {
+                [resetDetails addObject:[NSString stringWithFormat:@"%@ %@ · %@ 周期重置",
+                                         name, DeskCreditsFormatPoints(r), WbExpiryText(expire)]];
+            }
+        } else if (r > 0 && DeskWorkbuddyInExpiringWindow(expire, now)) {
+            // 非循环包用 DeductionEndTime（抵扣截止）：这才会计入即将损失的积分。
+            expiring += r;
+            if (nearestExpiry == 0 || expire < nearestExpiry) nearestExpiry = expire;
+            [expiringDetails addObject:[NSString stringWithFormat:@"%@ %@ · %@ 抵扣截止",
+                                        name, DeskCreditsFormatPoints(r), WbExpiryText(expire)]];
+        }
     }
     s.balance = any ? MAX(0.0, remain) : -1;
     s.quotaTotal = any ? total : -1;
     s.quotaUsed = any ? used : -1;
+    s.expiring3dAmount = expiring;
+    s.expiring3dNearestAt = nearestExpiry;
+    s.expiring3dDetail = [expiringDetails componentsJoinedByString:@" · "];
+    s.expiring3dCycleResetText = [resetDetails componentsJoinedByString:@" · "];
     return YES;
 }
 

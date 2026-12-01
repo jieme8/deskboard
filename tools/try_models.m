@@ -136,7 +136,9 @@ int main(int argc, const char *argv[]) {
                 else { fprintf(stderr, "连接失败：%s\n", err.localizedDescription.UTF8String); }
                 done = YES;
             }];
-            if (!WaitDone(&done, 40)) { fprintf(stderr, "超时（40s 无回调）\n"); return 1; }
+            // 等 150s：测试连接在接入点过载时会退避重试到 75s 预算耗尽，
+            // 40s 的等待上限会先一步判死，把「还在重试」误报成超时。
+            if (!WaitDone(&done, 150)) { fprintf(stderr, "超时（150s 无回调）\n"); return 1; }
             return rc;
         }
         if ([cmd isEqualToString:@"probe"]) {
@@ -144,7 +146,9 @@ int main(int argc, const char *argv[]) {
             // 整条链路真实可达，又不需要真 Key。每家只发一个最小请求。
             DeskModelRoute *fake = [[DeskModelRoute alloc] initWithProviderID:DeskModelProviderID(p)
                 providerName:name baseURL:[cfg baseURLForProvider:p]
-                apiKey:@"deskboard-probe-invalid-key" model:[cfg modelForProvider:p]];
+                apiKey:@"deskboard-probe-invalid-key" model:[cfg modelForProvider:p]
+                thinking:DeskModelThinkingMax
+                maxOutputTokens:DeskModelProviderMaxOutputTokens(p, [cfg modelForProvider:p])];
             printf("探活 %s · %s（无效 Key，期望 401/403）…\n", name.UTF8String,
                    DeskModelBaseURLLabel(p, fake.baseURL).UTF8String);
             __block BOOL done = NO;

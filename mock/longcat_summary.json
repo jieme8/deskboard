@@ -1,0 +1,40 @@
+{
+  "code": 0,
+  "msg": "success",
+  "data": {
+    "currentLot": {
+      "lotId": 470948,
+      "grantCategory": "GIFT",
+      "source": "FREE_PACK",
+      "modelScope": "{\"models\":[\"ALL\"],\"tools\":[\"ALL\"]}",
+      "remainingToken": 81631,
+      "consumedToken": 4918369,
+      "frozenToken": 0,
+      "totalToken": 5000000,
+      "consumedRatio": 0.9836738,
+      "effectiveTime": "2026-11-01 23:49:39",
+      "expireTime": "2026-12-01 23:49:39",
+      "remainSeconds": 466430,
+      "consumeOrder": 1,
+      "status": "ACTIVE"
+    },
+    "otherLots": [
+      {
+        "lotId": 506062,
+        "grantCategory": "GIFT",
+        "source": "FREE_PACK",
+        "modelScope": "{\"models\":[\"ALL\"],\"tools\":[\"ALL\"]}",
+        "remainingToken": 5000000,
+        "consumedToken": 0,
+        "frozenToken": 0,
+        "totalToken": 5000000,
+        "consumedRatio": 0,
+        "effectiveTime": "2026-11-03 08:38:58",
+        "expireTime": "2026-12-03 08:38:58",
+        "remainSeconds": 584589,
+        "consumeOrder": 2,
+        "status": "ACTIVE"
+      }
+    ]
+  }
+}

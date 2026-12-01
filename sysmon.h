@@ -31,6 +31,10 @@
 @property (nonatomic, copy) NSString *netAddress;
 @property (nonatomic, assign) BOOL netIsWiFi;
 @property (nonatomic, assign) double netRecv;    // 字节/秒，<0 未知
+@property (nonatomic, assign) unsigned long long netRecvTotal; // 所有物理网卡累计接收字节
+@property (nonatomic, assign) unsigned long long netSendTotal; // 所有物理网卡累计发送字节
+@property (nonatomic, assign) BOOL netCounterValid;
+@property (nonatomic, assign) BOOL netCounterContinuous;
 
 // 卡片表尾用的三个慢变量。都走公开 API、零权限：
 // IOPS 拿电池，sysctl vm.swapusage 拿交换，getloadavg 拿 1 分钟负载。
@@ -54,3 +58,7 @@
 // NET_RT_IFLIST2 缓冲区解析（ReadNetBytes 的内层）。暴露给 verify 喂畸形缓冲做断言。
 BOOL DeskSysmonParseIfList2(const void *buf, size_t len, unsigned int idx,
                             unsigned long long *recv, unsigned long long *send);
+BOOL DeskSysmonIsPhysicalNetInterface(NSString *name);
+BOOL DeskSysmonNetCountersContinuous(NSDictionary<NSString *, NSArray<NSNumber *> *> *previous,
+                                     NSDictionary<NSString *, NSArray<NSNumber *> *> *current);
+BOOL DeskSysmonWallSampleDue(NSTimeInterval now, NSTimeInterval last);

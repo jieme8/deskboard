@@ -43,6 +43,7 @@ static NSString *DeskRecordPlatformKey(DeskCreditsPlatform p) {
         case DeskCreditsPlatformTrae: return @"trae";
         case DeskCreditsPlatformWorkBuddy: return @"workbuddy";
         case DeskCreditsPlatformQoder: return @"qoder";
+        case DeskCreditsPlatformLongCat: return @"longcat";
     }
     return @"minimax";
 }

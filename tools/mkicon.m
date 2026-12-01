@@ -1,5 +1,6 @@
 // 生成 DeskBoard 的 App 图标母版（默认 1024 见方 PNG）。
 // 图标定义跟着代码走，不往仓库里塞二进制素材；build.sh 再用 sips + iconutil 打成 .icns。
+// 图案和菜单栏图标是同一套语言：圆角封装 + 中心圆点 + 四边引脚（见 main.m 的 DeskDrawStatusGlyph）。
 // 用法：mkicon <输出png> [边长]
 #import <AppKit/AppKit.h>
 
@@ -10,50 +11,66 @@ static NSColor *RGBA(int r, int g, int b, double a) {
 static NSColor *Cyan(void) { return RGBA(112, 216, 255, 1); }
 static NSColor *Ink(void)  { return RGBA(226, 246, 255, 1); }
 
-static void FillRound(NSRect r, NSColor *color) {
-    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:r
-                                                     xRadius:r.size.height / 2
-                                                     yRadius:r.size.height / 2];
-    [color setFill];
-    [p fill];
-}
+// 芯片图元：圆角封装 + 中心圆点 + 四边引脚。
+// box = 封装方框；引脚从四边中点各伸出一截。所有笔画按 k=S/1024 缩放：
+// 线宽 62u 在 16px 图标下约 1px，仍认得出是芯片而不是一团光。
+static void DrawChipGlyph(NSRect box, CGFloat k) {
+    CGFloat cx = NSMidX(box), cy = NSMidY(box);
+    CGFloat side = box.size.width;
+    CGFloat pin = side * 0.23;      // 引脚伸出长度
+    CGFloat lw  = 62 * k;           // 封装 / 引脚线宽
+    CGFloat rad = side * 0.17;      // 封装圆角
 
-// 小加油机：机身 + 显示屏 + 油管与油枪。按菜单栏那个 18×16 字形的比例放大重画，
-// 笔画加粗到 2.6u，32px 下才不会糊成一团。
-static void DrawPump(NSRect box) {
-    CGFloat u = MIN(box.size.width / 18.0, box.size.height / 16.0);
-    CGFloat x = box.origin.x + (box.size.width - 18 * u) / 2.0;
-    CGFloat y = box.origin.y + (box.size.height - 16 * u) / 2.0;
-    NSRect body = NSMakeRect(x + 2.6 * u, y + 1.2 * u, 7.4 * u, 13.2 * u);
-
-    NSBezierPath *pump = [NSBezierPath bezierPathWithRoundedRect:body xRadius:2.0 * u yRadius:2.0 * u];
-    pump.lineWidth = 2.6 * u;
+    // 引脚：先画，让封装压住根部；圆头端点，和菜单栏图标的 1.6u 笔画同构
+    NSBezierPath *pins = [NSBezierPath bezierPath];
+    [pins moveToPoint:NSMakePoint(cx, NSMaxY(box) - lw)];
+    [pins lineToPoint:NSMakePoint(cx, NSMaxY(box) + pin)];
+    [pins moveToPoint:NSMakePoint(cx, NSMinY(box) + lw)];
+    [pins lineToPoint:NSMakePoint(cx, NSMinY(box) - pin)];
+    [pins moveToPoint:NSMakePoint(NSMinX(box) + lw, cy)];
+    [pins lineToPoint:NSMakePoint(NSMinX(box) - pin, cy)];
+    [pins moveToPoint:NSMakePoint(NSMaxX(box) - lw, cy)];
+    [pins lineToPoint:NSMakePoint(NSMaxX(box) + pin, cy)];
+    pins.lineWidth = lw;
+    pins.lineCapStyle = NSRoundLineCapStyle;
     [Ink() setStroke];
-    [pump stroke];
+    [pins stroke];
 
-    FillRound(NSMakeRect(x + 4.6 * u, y + 9.4 * u, 3.4 * u, 3.0 * u), Cyan());
-
-    NSBezierPath *hose = [NSBezierPath bezierPath];
-    [hose moveToPoint:NSMakePoint(x + 10.0 * u, y + 11.6 * u)];
-    [hose curveToPoint:NSMakePoint(x + 14.4 * u, y + 8.6 * u)
-         controlPoint1:NSMakePoint(x + 13.2 * u, y + 11.6 * u)
-         controlPoint2:NSMakePoint(x + 14.4 * u, y + 10.9 * u)];
-    [hose lineToPoint:NSMakePoint(x + 14.4 * u, y + 4.6 * u)];
-    hose.lineWidth = 2.6 * u;
+    // 封装：深色半透明填充 + 亮描边
+    NSBezierPath *body = [NSBezierPath bezierPathWithRoundedRect:box xRadius:rad yRadius:rad];
+    [RGBA(8, 28, 48, 0.94) setFill];
+    [body fill];
+    body.lineWidth = lw;
     [Ink() setStroke];
-    [hose stroke];
+    [body stroke];
 
-    FillRound(NSMakeRect(x + 12.7 * u, y + 1.4 * u, 3.4 * u, 3.2 * u), Cyan());
-}
+    // 内嵌高光边：大尺寸下给封装一点厚度，小尺寸下淡到看不见
+    NSRect innerBox = NSInsetRect(box, lw * 1.4, lw * 1.4);
+    NSBezierPath *inner = [NSBezierPath bezierPathWithRoundedRect:innerBox
+                                                          xRadius:rad * 0.7 yRadius:rad * 0.7];
+    [RGBA(112, 216, 255, 0.30) setStroke];
+    inner.lineWidth = 5 * k;
+    [inner stroke];
 
-// 一行指标：一条数值条 + 底下一条进度条。元素刻意少 —— 32px 下多一条就糊一片
-static void DrawStatRow(CGFloat x, CGFloat top, CGFloat w, CGFloat k, double frac) {
-    FillRound(NSMakeRect(x, top - 30 * k, w, 30 * k), RGBA(255, 255, 255, 0.92));
-    NSRect track = NSMakeRect(x, top - 62 * k, w, 12 * k);
-    FillRound(track, RGBA(120, 214, 255, 0.22));
-    NSRect knob = NSMakeRect(track.origin.x, track.origin.y,
-                             MAX(track.size.height, round(track.size.width * frac)), track.size.height);
-    FillRound(knob, Cyan());
+    // 中心核心：青色渐变（裁剪进圆里）+ 偏上高光点（对应菜单栏那个实心圆点）
+    CGFloat cr = side * 0.20;
+    NSRect coreRect = NSMakeRect(cx - cr, cy - cr, 2 * cr, 2 * cr);
+    NSBezierPath *core = [NSBezierPath bezierPathWithOvalInRect:coreRect];
+    [NSGraphicsContext saveGraphicsState];
+    [core addClip];
+    [[[NSGradient alloc] initWithStartingColor:RGBA(178, 238, 255, 1)
+                                   endingColor:RGBA(56, 168, 226, 1)]
+        drawInRect:coreRect angle:90.0];
+    [NSGraphicsContext restoreGraphicsState];
+    [Cyan() setStroke];
+    core.lineWidth = 5 * k;
+    [core stroke];
+
+    CGFloat hr = cr * 0.32;
+    NSBezierPath *hi = [NSBezierPath bezierPathWithOvalInRect:
+                        NSMakeRect(cx - hr, cy - hr * 0.25, 2 * hr, 2 * hr)];
+    [RGBA(255, 255, 255, 0.72) setFill];
+    [hi fill];
 }
 
 static void DrawIcon(CGFloat S) {
@@ -72,28 +89,31 @@ static void DrawIcon(CGFloat S) {
                                                     RGBA(16, 42, 68, 1), @(0.62),
                                                     RGBA(24, 60, 92, 1), @(1.0), nil]
         drawInRect:tile angle:90.0];
+
+    // 中心径向辉光：让芯片从深底里浮出来，同时给圆点一个呼应
+    NSPoint c = NSMakePoint(S / 2.0, S / 2.0);
+    [[[NSGradient alloc] initWithColorsAndLocations:RGBA(112, 216, 255, 0.26), @(0.0),
+                                                    RGBA(112, 216, 255, 0.0), @(1.0), nil]
+        drawFromCenter:c radius:0 toCenter:c radius:S * 0.44
+               options:NSGradientDrawsBeforeStartingLocation];
+
     // 顶部一道高光，深色底才不至于发闷
     [[[NSGradient alloc] initWithColorsAndLocations:RGBA(255, 255, 255, 0.13), @(0.0),
                                                    RGBA(255, 255, 255, 0.0), @(1.0), nil]
         drawInRect:NSMakeRect(tile.origin.x, NSMaxY(tile) - blob * 0.46, blob, blob * 0.46)
              angle:-90.0];
 
-    // 小组件本体：一张横版圆角卡，左边加油机、右边两行指标。
-    // 卡片占满图标宽度的 84%，小尺寸下"一张横卡"的轮廓才认得出来
-    NSRect card = NSMakeRect(round(168 * k), round(348 * k), round(688 * k), round(328 * k));
-    CGFloat cardR = 68 * k;
-    NSBezierPath *cardPath = [NSBezierPath bezierPathWithRoundedRect:card xRadius:cardR yRadius:cardR];
-    [RGBA(255, 255, 255, 0.10) setFill];
-    [cardPath fill];
-    [Cyan() setStroke];
-    cardPath.lineWidth = 9 * k;
-    [cardPath stroke];
+    // 芯片主体：先铺一层带发光阴影的描边，再画实体，避免填充整块都在发光
+    NSRect chipBox = NSMakeRect(round(282 * k), round(282 * k), round(460 * k), round(460 * k));
+    NSShadow *glow = [NSShadow new];
+    glow.shadowColor = RGBA(112, 216, 255, 0.55);
+    glow.shadowBlurRadius = 52 * k;
+    glow.shadowOffset = CGSizeZero;
+    [NSGraphicsContext saveGraphicsState];
+    [glow set];
+    DrawChipGlyph(chipBox, k);
+    [NSGraphicsContext restoreGraphicsState];
 
-    DrawPump(NSMakeRect(NSMinX(card) + 54 * k, NSMinY(card) + 64 * k, 176 * k, 200 * k));
-    CGFloat colX = NSMinX(card) + 276 * k;
-    CGFloat colW = NSMaxX(card) - 54 * k - colX;
-    DrawStatRow(colX, NSMaxY(card) - 78 * k, colW, k, 0.42);
-    DrawStatRow(colX, NSMaxY(card) - 200 * k, colW, k, 0.68);
     [NSGraphicsContext restoreGraphicsState];
 
     NSBezierPath *rim = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(tile, 2 * k, 2 * k)

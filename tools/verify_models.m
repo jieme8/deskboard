@@ -90,6 +90,17 @@ int main(int argc, const char *argv[]) {
         Check([[cfg modelForProvider:DeskModelProviderMiniMax] isEqualToString:@"MiniMax-M3"], @"初始模型回预设");
         Check([[cfg baseURLForProvider:DeskModelProviderLongCat]
               isEqualToString:@"https://api.longcat.chat/openai/v1"], @"LongCat 初始接入点回预设");
+        // 初始默认就是厂商上限：MiniMax-M3 = 524288，LongCat-2.5 = 262144
+        Check([cfg thinkingForProvider:DeskModelProviderMiniMax] == DeskModelThinkingMax,
+              @"初始思考强度应为最大");
+        Check([cfg thinkingForProvider:DeskModelProviderLongCat] == DeskModelThinkingMax,
+              @"初始思考强度（LongCat）应为最大");
+        Check([cfg maxOutputTokensForProvider:DeskModelProviderMiniMax] == 524288,
+              @"初始 MiniMax-M3 最大输出应为上限 524288，实得 %ld",
+              (long)[cfg maxOutputTokensForProvider:DeskModelProviderMiniMax]);
+        Check([cfg maxOutputTokensForProvider:DeskModelProviderLongCat] == 262144,
+              @"初始 LongCat-2.5 最大输出应为上限 262144，实得 %ld",
+              (long)[cfg maxOutputTokensForProvider:DeskModelProviderLongCat]);
 
         NSError *err = nil;
         Check(![cfg setApiKey:@"   " forProvider:DeskModelProviderMiniMax error:&err], @"空白 Key 应拒绝");
@@ -119,6 +130,65 @@ int main(int argc, const char *argv[]) {
         Check([r.apiKey isEqualToString:longKey], @"route.apiKey");
         Check([r.providerName isEqualToString:@"MiniMax"], @"route.providerName");
 
+        // ---- 3b. 思考强度 / 最大输出：默认就是厂商上限，换模型跟着重算 ----
+        // 注意此时模型已是 M3.1-Flash（上面切过），它的上限是 204800 而不是 M3 的 524288。
+        Check([cfg thinkingForProvider:DeskModelProviderMiniMax] == DeskModelThinkingMax,
+              @"思考强度默认应为最大");
+        Check([cfg maxOutputTokensForProvider:DeskModelProviderMiniMax] == 204800,
+              @"M3.1-Flash 最大输出应为上限 204800，实得 %ld",
+              (long)[cfg maxOutputTokensForProvider:DeskModelProviderMiniMax]);
+        Check([cfg setMaxOutputTokens:65536 forProvider:DeskModelProviderMiniMax], @"档位内应接受");
+        Check([cfg maxOutputTokensForProvider:DeskModelProviderMiniMax] == 65536, @"最大输出应生效");
+        Check(![cfg setMaxOutputTokens:999999 forProvider:DeskModelProviderMiniMax],
+              @"不在档位内的最大输出应拒绝");
+        Check([cfg maxOutputTokensForProvider:DeskModelProviderMiniMax] == 65536, @"拒绝后值不变");
+        Check(![cfg setThinking:(DeskModelThinking)7 forProvider:DeskModelProviderMiniMax],
+              @"厂商没有的思考档位应拒绝");
+        // 换模型 → 上限跟着变（上限更大则原值保留，更小则回落上限）
+        [cfg setModel:@"MiniMax-M3" forProvider:DeskModelProviderMiniMax];
+        Check([cfg maxOutputTokensForProvider:DeskModelProviderMiniMax] == 65536,
+              @"M3 上限 524288 > 65536，原值应保留");
+        [cfg setMaxOutputTokens:524288 forProvider:DeskModelProviderMiniMax];
+        [cfg setModel:@"MiniMax-M3.1-Flash" forProvider:DeskModelProviderMiniMax];
+        Check([cfg maxOutputTokensForProvider:DeskModelProviderMiniMax] == 204800,
+              @"换到上限更小的模型应回落上限，实得 %ld",
+              (long)[cfg maxOutputTokensForProvider:DeskModelProviderMiniMax]);
+        // 复位到 M3.1-Flash + 其上限，供后面的往返断言用
+        [cfg setMaxOutputTokens:204800 forProvider:DeskModelProviderMiniMax];
+        [cfg setModel:@"MiniMax-M3.1-Flash" forProvider:DeskModelProviderMiniMax];
+
+        // 旧版本存档（没有 maxOutputTokens 字段）且模型不是预设默认 → 上限要按存档里的模型重算。
+        // 踩过的坑：resetToDefaults 按默认模型（M3→524288）算好上限，随后存档把模型换成
+        // M3.1-Flash（上限 204800），上限没跟着重算 → 请求发 524288 会被服务端拒。
+        NSString *legacyPath = [tmp stringByAppendingPathComponent:@"legacy.json"];
+        NSDictionary *legacy = @{ @"version": @1,
+                                  @"defaultProvider": @"minimax",
+                                  @"providers": @{ @"minimax": @{ @"apiKey": longKey,
+                                                                @"model": @"MiniMax-M3.1-Flash",
+                                                                @"baseURL": @"https://api.minimaxi.com/v1" } } };
+        [[NSJSONSerialization dataWithJSONObject:legacy options:0 error:NULL]
+            writeToFile:legacyPath atomically:YES];
+        DeskModelConfig *legacyCfg = [[DeskModelConfig alloc] initWithPath:legacyPath];
+        [legacyCfg load];
+        Check([legacyCfg maxOutputTokensForProvider:DeskModelProviderMiniMax] == 204800,
+              @"旧存档缺字段时应按存档模型（M3.1-Flash）的上限重算，实得 %ld",
+              (long)[legacyCfg maxOutputTokensForProvider:DeskModelProviderMiniMax]);
+        // 存档里的值超上限 → 回落上限
+        NSString *overPath = [tmp stringByAppendingPathComponent:@"over.json"];
+        NSDictionary *over = @{ @"version": @1,
+                                @"defaultProvider": @"minimax",
+                                @"providers": @{ @"minimax": @{ @"apiKey": longKey,
+                                                              @"model": @"MiniMax-M3.1-Flash",
+                                                              @"baseURL": @"https://api.minimaxi.com/v1",
+                                                              @"maxOutputTokens": @524288 } } };
+        [[NSJSONSerialization dataWithJSONObject:over options:0 error:NULL]
+            writeToFile:overPath atomically:YES];
+        DeskModelConfig *overCfg = [[DeskModelConfig alloc] initWithPath:overPath];
+        [overCfg load];
+        Check([overCfg maxOutputTokensForProvider:DeskModelProviderMiniMax] == 204800,
+              @"存档值超上限应回落到 204800，实得 %ld",
+              (long)[overCfg maxOutputTokensForProvider:DeskModelProviderMiniMax]);
+
         // 重载往返
         DeskModelConfig *cfg2 = [[DeskModelConfig alloc] initWithPath:path];
         Check([cfg2 load], @"重载应成功");
@@ -128,6 +198,10 @@ int main(int argc, const char *argv[]) {
         Check([[cfg2 baseURLForProvider:DeskModelProviderMiniMax] isEqualToString:@"https://api.minimax.io/v1"],
               @"往返：接入点");
         Check([[cfg2 apiKeyForProvider:DeskModelProviderMiniMax] isEqualToString:longKey], @"往返：Key");
+        Check([cfg2 thinkingForProvider:DeskModelProviderMiniMax] == DeskModelThinkingMax, @"往返：思考强度");
+        Check([cfg2 maxOutputTokensForProvider:DeskModelProviderMiniMax] == 204800,
+              @"往返：最大输出应等于模型（M3.1-Flash）上限 204800，实得 %ld",
+              (long)[cfg2 maxOutputTokensForProvider:DeskModelProviderMiniMax]);
 
         // .bak：再存一次，旧版本应备份且 0600
         NSString *bak = [path stringByAppendingString:@".bak"];
@@ -174,7 +248,8 @@ int main(int argc, const char *argv[]) {
 
         // ---- 4. 请求构造（纯函数）----
         DeskModelRoute *route = [[DeskModelRoute alloc] initWithProviderID:@"minimax"
-            providerName:@"MiniMax" baseURL:@"https://api.minimaxi.com/v1" apiKey:longKey model:@"MiniMax-M3"];
+            providerName:@"MiniMax" baseURL:@"https://api.minimaxi.com/v1" apiKey:longKey model:@"MiniMax-M3"
+            thinking:DeskModelThinkingMax maxOutputTokens:524288];
         NSArray *msgs = @[ @{ @"role": @"user", @"content": @"你好" } ];
         NSURLRequest *req = DeskModelChatRequest(route, msgs, 128);
         Check([req.URL.absoluteString isEqualToString:@"https://api.minimaxi.com/v1/chat/completions"],
@@ -192,6 +267,63 @@ int main(int argc, const char *argv[]) {
         NSDictionary *body2 = [NSJSONSerialization JSONObjectWithData:
                                DeskModelChatRequest(route, msgs, 0).HTTPBody options:0 error:NULL];
         Check([body2[@"max_tokens"] integerValue] == 1, @"max_tokens 0 应夹到 1");
+        // 业务调用的请求体不该被思考参数污染（业务调用的 maxTokens 是单独调过的）
+        Check(body[@"thinking"] == nil, @"业务请求不应带 thinking 参数");
+        Check(body[@"reasoning_split"] == nil, @"业务请求不应带 reasoning_split");
+        Check(body[@"max_completion_tokens"] == nil, @"业务请求不应带 max_completion_tokens");
+
+        // ---- 4b. 拉满请求（测试连接用）：思考开满 + 输出上限按厂商口径 ----
+        NSDictionary *mpBody = [NSJSONSerialization JSONObjectWithData:
+            DeskModelChatRequestMaxPower(route, msgs, 524288, 90.0).HTTPBody options:0 error:NULL];
+        Check([mpBody[@"thinking"][@"type"] isEqualToString:@"adaptive"],
+              @"MiniMax 应发 thinking.type=adaptive，实得 %@", mpBody[@"thinking"]);
+        Check([mpBody[@"reasoning_split"] boolValue] == YES, @"MiniMax 应发 reasoning_split=true");
+        Check([mpBody[@"max_completion_tokens"] integerValue] == 524288,
+              @"MiniMax 输出上限应走 max_completion_tokens，实得 %@", mpBody[@"max_completion_tokens"]);
+        Check(mpBody[@"max_tokens"] == nil, @"MiniMax 发 max_completion_tokens 后不该再有 max_tokens");
+        DeskModelRoute *lcRoute = [[DeskModelRoute alloc] initWithProviderID:@"longcat"
+            providerName:@"美团 LongCat" baseURL:@"https://api.longcat.chat/openai/v1" apiKey:longKey
+            model:@"LongCat-2.5" thinking:DeskModelThinkingMax maxOutputTokens:262144];
+        NSDictionary *lcBody = [NSJSONSerialization JSONObjectWithData:
+            DeskModelChatRequestMaxPower(lcRoute, msgs, 262144, 90.0).HTTPBody options:0 error:NULL];
+        Check([lcBody[@"thinking"][@"type"] isEqualToString:@"enabled"],
+              @"LongCat 应发 thinking.type=enabled，实得 %@", lcBody[@"thinking"]);
+        Check([lcBody[@"thinking_budget"] integerValue] == 65536,
+              @"LongCat thinking_budget 应为 65536，实得 %@", lcBody[@"thinking_budget"]);
+        Check([lcBody[@"max_tokens"] integerValue] == 262144,
+              @"LongCat 输出上限走 max_tokens，实得 %@", lcBody[@"max_tokens"]);
+        Check(lcBody[@"max_completion_tokens"] == nil, @"LongCat 不该用 max_completion_tokens");
+
+        // ---- 4c. 模型能力上限表（官方文档 + 实测边界）----
+        Check(DeskModelProviderMaxOutputTokens(DeskModelProviderLongCat, @"LongCat-2.5") == 262144,
+              @"LongCat-2.5 最大输出应为 262144");
+        Check(DeskModelProviderMaxOutputTokens(DeskModelProviderMiniMax, @"MiniMax-M3") == 524288,
+              @"MiniMax-M3 最大输出应为 524288");
+        Check(DeskModelProviderMaxOutputTokens(DeskModelProviderMiniMax, @"MiniMax-M3.1-Flash") == 204800,
+              @"MiniMax-M3.1-Flash 最大输出应为 204800");
+        Check(DeskModelProviderThinkingBudget(DeskModelProviderLongCat, @"LongCat-2.5",
+                                              DeskModelThinkingMax) == 65536,
+              @"LongCat thinking_budget 应为 65536");
+        Check(DeskModelProviderThinkingBudget(DeskModelProviderMiniMax, @"MiniMax-M3",
+                                              DeskModelThinkingMax) == 0,
+              @"MiniMax 无 thinking_budget，应为 0（不发）");
+        Check(DeskModelProviderThinkingMandatory(DeskModelProviderMiniMax, @"MiniMax-M3.1-Flash"),
+              @"M3.1-Flash 强制思考（传 disabled 会 400）");
+        Check(!DeskModelProviderThinkingMandatory(DeskModelProviderMiniMax, @"MiniMax-M3"),
+              @"M3 可关思考");
+        // 两家都没有可调的推理深度旋钮 → 只有「最大」一档
+        Check(DeskModelProviderThinkingLevels(DeskModelProviderLongCat, @"LongCat-2.5").count == 1,
+              @"LongCat 思考档位应只有一档（thinking_budget 写死）");
+        Check(DeskModelProviderThinkingLevels(DeskModelProviderMiniMax, @"MiniMax-M3").count == 1,
+              @"MiniMax 思考档位应只有一档（无深度档位）");
+        // 输出档位不得超模型上限，且上限那档必须在
+        NSArray<NSNumber *> *lcOut = DeskModelProviderOutputLevels(DeskModelProviderLongCat, @"LongCat-2.5");
+        Check([lcOut.firstObject integerValue] == 262144, @"LongCat 输出档位首档应是上限 262144");
+        BOOL anyOver = NO;
+        for (NSNumber *v in lcOut) if ([v integerValue] > 262144) anyOver = YES;
+        Check(!anyOver, @"LongCat 输出档位不得超 262144");
+        NSArray<NSNumber *> *mmOut = DeskModelProviderOutputLevels(DeskModelProviderMiniMax, @"MiniMax-M3.1-Flash");
+        Check([mmOut.firstObject integerValue] == 204800, @"M3.1-Flash 输出档位首档应是上限 204800");
 
         // ---- 5. 响应解析（纯函数）----
         err = nil;
@@ -201,6 +333,23 @@ int main(int argc, const char *argv[]) {
         NSString *ok2 = DeskModelParseChatResponse(J(
             @"{\"choices\":[{\"message\":{\"content\":\"\"},\"finish_reason\":\"length\"}]}"), 200, &err);
         Check([ok2 isEqualToString:@""] && err == nil, @"空正文（length）算成功，不报错");
+        // 思考型模型（LongCat）思考吃满 max_tokens：message 里只有 reasoning_content，
+        // 连 content 键都没有 —— 结构合法，正文当空串，不该报「响应缺少 message.content」。
+        ok2 = DeskModelParseChatResponse(J(
+            @"{\"choices\":[{\"message\":{\"role\":\"assistant\",\"reasoning_content\":\"thinking...\"},"
+             @"\"finish_reason\":\"length\"}]}"), 200, &err);
+        Check([ok2 isEqualToString:@""] && err == nil,
+              @"只有 reasoning_content（无 content 键）应算成功，不报坏响应");
+        // content 为 JSON null，同属「思考吃满」那一类
+        ok2 = DeskModelParseChatResponse(J(
+            @"{\"choices\":[{\"message\":{\"content\":null,\"reasoning_content\":\"t\"},"
+             @"\"finish_reason\":\"length\"}]}"), 200, &err);
+        Check([ok2 isEqualToString:@""] && err == nil, @"content 为 null 应算空正文，不报错");
+        // 真坏响应：既没 content 也没 reasoning_content，finish_reason 也不是 length
+        ok2 = DeskModelParseChatResponse(J(
+            @"{\"choices\":[{\"message\":{\"role\":\"assistant\"},\"finish_reason\":\"stop\"}]}"), 200, &err);
+        Check(ok2 == nil && err.code == DeskModelClientErrorBadResponse,
+              @"无 content 无 reasoning_content 应 BadResponse");
         ok2 = DeskModelParseChatResponse(J(@"{\"choices\":[]}"), 200, &err);
         Check(ok2 == nil && err.code == DeskModelClientErrorBadResponse, @"空 choices 应 BadResponse");
         ok2 = DeskModelParseChatResponse(J(@"not json"), 200, &err);
@@ -230,6 +379,14 @@ int main(int argc, const char *argv[]) {
         Check(DeskModelRetryAfter(J(@"{\"error\":{\"retry_after\":999}}")) == 0, @"超界 retry_after 应为 0");
         ok2 = DeskModelParseChatResponse(J(@"{}"), 500, &err);
         Check(ok2 == nil && err.code == DeskModelClientErrorHTTP, @"500 应 HTTP 错误");
+        // 503 容量不足：提示要说「服务繁忙」而不是让用户去查 Key
+        NSData *overload = J(@"{\"error\":{\"message\":\"模型容量不足，已按优先级拒绝，请稍后重试\","
+                              @"\"type\":\"cluster_overloaded\",\"code\":\"service_unavailable\"}}");
+        ok2 = DeskModelParseChatResponse(overload, 503, &err);
+        Check(ok2 == nil && err.code == DeskModelClientErrorHTTP
+              && [err.localizedDescription containsString:@"服务繁忙"]
+              && [err.localizedDescription containsString:@"模型容量不足"],
+              @"503 应报服务繁忙并带厂商消息，实得 %@", err.localizedDescription);
 
         // nil route：两个入口都应主线程回调 NotConfigured
         __block BOOL gotNil = NO;
@@ -265,8 +422,29 @@ int main(int argc, const char *argv[]) {
         // 统一调用口：网络路径只许出现在 model_client.m，main.m 不许自写
         Check(![mainSrc containsString:@"chat/completions"], @"main.m 不许自写模型 endpoint");
         NSString *clientSrc = ReadSource(root, @"model_client.m");
+        NSString *configSrc = ReadSource(root, @"model_config.m");
+        Check(clientSrc.length > 0 && configSrc.length > 0, @"源码闸：model_client.m / model_config.m 应可读");
         Check([clientSrc containsString:@"chat/completions"], @"模型 endpoint 应在 model_client.m");
         Check([clientSrc containsString:@"ephemeralSessionConfiguration"], @"会话应 ephemeral（不落缓存）");
+        // 测试连接的预算：思考型模型 16 token 全花在思考上会交白卷，看着像连接失败
+        Check([clientSrc containsString:@"timeout:90.0"], @"测试连接超时应放宽到 90s（思考拉满要更久）");
+        // 503 容量不足要退避重试，不能直接甩给用户
+        Check([clientSrc containsString:@"cluster_overloaded"], @"应识别厂商容量不足错误码");
+        Check([clientSrc containsString:@"kDeskModelMaxAttempts"], @"应有重试次数上限");
+        Check([clientSrc containsString:@"kDeskModelOverloadBudgetTest"], @"测试连接应有独立的拥塞重试预算");
+        Check([clientSrc containsString:@"kDeskModelOverloadBudgetChat"], @"聊天链路应有较短的拥塞重试预算");
+        // 思考强度 / 最大输出：菜单可编辑 + 默认已是厂商上限
+        Check([configSrc containsString:@"DeskModelProviderMaxOutputTokens"], @"应有模型能力上限表");
+        Check([configSrc containsString:@"262144"], @"LongCat 上限 262144 应在表里");
+        Check([configSrc containsString:@"524288"], @"MiniMax-M3 上限 524288 应在表里");
+        Check([configSrc containsString:@"204800"], @"M3.1-Flash 上限 204800 应在表里");
+        Check([clientSrc containsString:@"DeskModelChatRequestMaxPower"], @"应有「拉满」请求构造");
+        Check([clientSrc containsString:@"thinking_budget"], @"LongCat 应发 thinking_budget");
+        Check([clientSrc containsString:@"reasoning_split"], @"MiniMax 应发 reasoning_split");
+        Check([mainSrc containsString:@"modelChooseThinking:"], @"菜单应有思考强度选择");
+        Check([mainSrc containsString:@"modelChooseOutput:"], @"菜单应有最大输出选择");
+        Check([mainSrc containsString:@"思考强度"], @"菜单应有「思考强度」项");
+        Check([mainSrc containsString:@"最大输出"], @"菜单应有「最大输出」项");
         // build.sh：三处清单 + 两个工具 + --check 挂钩
         NSUInteger checkAt = [buildSrc rangeOfString:@"-fsyntax-only"].location;
         NSUInteger mainCompileAt = [buildSrc rangeOfString:@"-o \"$APP/Contents/MacOS/$APP_NAME\""].location;

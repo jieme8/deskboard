@@ -230,7 +230,7 @@ static Box Measure(DeskPaySnapshot snap, DeskStyle style, NSRect standIn, BOOL v
         v.style = style;
         [v setStandInScreenRect:standIn];
         [v updateSnapshot:snap];
-        BOOL shadow = (style == DeskStyleBare || style == DeskStyleHUD);
+        BOOL shadow = YES;   // 2026-11-24 起所有档位文字都带 2pt 投影
 
         NSArray<NSString *> *keys = @[@"dateText", @"primaryText", @"yearText", @"monthText",
                                       @"todayText", @"todayPctText", @"workedText",
@@ -266,14 +266,14 @@ static Box Measure(DeskPaySnapshot snap, DeskStyle style, NSRect standIn, BOOL v
         for (NSString *k in keys) [v setValue:saved[k] forKey:k];
         NSBitmapImageRep *full = Render(v, nil);
 
-        Box lab1 = TextInk(@"今日已赚", NSMakeRect(22.0, 73.0, 46.0, 12.0),
-                           [NSFont systemFontOfSize:9.0 weight:NSFontWeightMedium],
+        Box lab1 = TextInk(@"今日已赚", NSMakeRect(22.0, 78.0, 46.0, 13.0),
+                           [NSFont systemFontOfSize:10.0 weight:NSFontWeightMedium],
                            NSTextAlignmentLeft, shadow);
-        Box lab2 = TextInk(@"本月工作日", NSMakeRect(14.0, 122.0, 52.0, 10.0),
-                           [NSFont systemFontOfSize:8.0 weight:NSFontWeightMedium],
+        Box lab2 = TextInk(@"本月工作日", NSMakeRect(14.0, 130.0, 54.0, 13.0),
+                           [NSFont systemFontOfSize:10.0 weight:NSFontWeightMedium],
                            NSTextAlignmentLeft, shadow);
-        Box lab3 = TextInk(@"今年工作日", NSMakeRect(14.0, 133.0, 52.0, 10.0),
-                           [NSFont systemFontOfSize:8.0 weight:NSFontWeightMedium],
+        Box lab3 = TextInk(@"今年工作日", NSMakeRect(14.0, 143.0, 54.0, 13.0),
+                           [NSFont systemFontOfSize:10.0 weight:NSFontWeightMedium],
                            NSTextAlignmentLeft, shadow);
         if (verbose) {
             PrintBox("今日已赚(写死)", lab1);
@@ -294,15 +294,15 @@ static Box Measure(DeskPaySnapshot snap, DeskStyle style, NSRect standIn, BOOL v
         if (BoxHitsReticle(lab2, card, 6.0, 13.0, 1.2)) hits++;
         if (BoxHitsReticle(lab3, card, 6.0, 13.0, 1.2)) hits++;
 
-        NSFont *pillFont = [NSFont monospacedDigitSystemFontOfSize:7.5 weight:NSFontWeightSemibold];
+        NSFont *pillFont = [NSFont monospacedDigitSystemFontOfSize:8.5 weight:NSFontWeightSemibold];
         NSString *phase = DeskPayPhaseText(snap);
         double tw = [phase sizeWithAttributes:@{ NSFontAttributeName: pillFont }].width;
-        double pw = fmax(34.0, ceil(tw + 14.0));
+        double pw = fmax(36.0, ceil(tw + 16.0));
         double pillRight = card.width - 14.0;
-        Box pill = { pillRight - pw, 10.0, pillRight, 23.0, YES };
-        Box tile = { 12.0, 66.0, card.width - 12.0, 117.0, YES };
+        Box pill = { pillRight - pw, 10.0, pillRight, 25.0, YES };
+        Box tile = { 12.0, 70.0, card.width - 12.0, 124.0, YES };
         if (verbose) { PrintBox("状态药丸", pill); PrintBox("今日瓷砖", tile); }
-        Box pillLabel = TextInk(phase, NSMakeRect(pill.x0 + 7.0, pill.y0 + 2.0, pw - 14.0, 10.0),
+        Box pillLabel = TextInk(phase, NSMakeRect(pill.x0 + 8.0, pill.y0 + 2.5, pw - 16.0, 11.0),
                                 pillFont, NSTextAlignmentCenter, shadow);
         BOOL tileOK = BoxContains(tile, todayRow, 0) && BoxContains(tile, worked, 0);
         BOOL pillOK = BoxContains(pill, pillLabel, 0);
@@ -349,7 +349,7 @@ int main(int argc, const char *argv[]) {
         // 发丝线以前用 NSRectFill（Copy 合成），0.10 的 alpha 被直接写进底板、
         // 在卡上凿出一条透明缝。现在应当是不透明的叠色：alpha 与相邻行一致。
         printf("  发丝线取样（x=140pt）：");
-        for (double yy = 117.0; yy <= 121.0; yy += 1.0) {
+        for (double yy = 125.0; yy <= 129.0; yy += 1.0) {
             unsigned char *p = Px(full, (NSInteger)(140 * kScale), (NSInteger)(yy * kScale));
             printf(" y%.0f(%d,%d,%d,a%d)", yy, p[0], p[1], p[2], p[3]);
         }
@@ -402,7 +402,7 @@ int main(int argc, const char *argv[]) {
                hs.width, hs.height, bgMax, cut);
         PrintBox("亮墨迹", hink);
         PrintMargins("气泡", hink, hs);
-        NSFont *footFont = [NSFont systemFontOfSize:8.5 weight:NSFontWeightRegular];
+        NSFont *footFont = [NSFont systemFontOfSize:9.5 weight:NSFontWeightRegular];
         double footW = [[hv basisLine] sizeWithAttributes:@{ NSFontAttributeName: footFont }].width;
         printf("  口径行宽 %.2f / 可用 %.2f%s\n", footW, hs.width - 20.0,
                footW > hs.width - 20.0 ? "  ✗ 会被截断" : "");

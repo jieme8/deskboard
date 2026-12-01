@@ -1,0 +1,175 @@
+- generic [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - text: DeskBoard
+      - generic [ref=e5]: NETWORK USAGE · DESIGN LAB
+    - generic [ref=e6]: 独立 HTML 原型 · 未连接真实数据 · 不改真实代码
+  - main [ref=e7]:
+    - generic [ref=e8]:
+      - generic [ref=e9]: Activity Monitor / Network Card
+      - heading [level=1] [ref=e10]:
+        - text: 流量汇总，
+        - emphasis [ref=e11]: 直接放进网络小卡片
+      - paragraph [ref=e12]: 不新增汇总条，不改变整体尺寸。近 24 小时、近 7 日平均、近 30 日累计直接嵌入网络卡内部，保留实时 ↓/↑ 和进程行。
+      - generic [ref=e13]: 可切换横排 / 简略 / 竖排，以及完整 / 部分 / 空数据。
+    - region "原型控制" [ref=e14]:
+      - generic [ref=e15]:
+        - generic [ref=e16]: 版面
+        - generic [ref=e17]:
+          - button "横排完整" [pressed] [ref=e18] [cursor=pointer]
+          - button "简略" [ref=e19] [cursor=pointer]
+          - button "竖排" [ref=e20] [cursor=pointer]
+      - generic [ref=e21]:
+        - generic [ref=e22]: 数据
+        - generic [ref=e23]:
+          - button "完整记录" [ref=e24] [cursor=pointer]
+          - button "部分记录" [ref=e25] [cursor=pointer]
+          - button "尚无记录" [active] [pressed] [ref=e26] [cursor=pointer]
+    - region "网络卡内嵌预览" [ref=e27]:
+      - generic [ref=e28]: 网络卡内嵌 · 单方案
+      - generic [ref=e710]:
+        - generic [ref=e711]:
+          - generic [ref=e712]:
+            - generic [ref=e713]: CPU 10s
+            - generic [ref=e715]: 整机 34%
+            - generic [ref=e716]: 正常
+          - generic [ref=e724]:
+            - generic [ref=e725]: 42%
+            - generic [ref=e726]: 90%
+          - generic [ref=e727]:
+            - text: 进程
+            - generic [ref=e728]: 现在
+            - generic [ref=e729]: 12h 均
+          - generic [ref=e730]:
+            - generic [ref=e731]:
+              - generic [ref=e732]: WindowServer
+              - generic [ref=e733]: 8.4%
+              - generic [ref=e734]: 2.1%
+            - generic [ref=e737]:
+              - generic [ref=e738]: Qoder
+              - generic [ref=e739]: 6.7%
+              - generic [ref=e740]: 1.8%
+            - generic [ref=e743]:
+              - generic [ref=e744]: Safari
+              - generic [ref=e745]: 3.2%
+              - generic [ref=e746]: 0.9%
+            - generic [ref=e749]:
+              - generic [ref=e750]: Music
+              - generic [ref=e751]: 1.4%
+              - generic [ref=e752]: 0.4%
+        - generic [ref=e755]:
+          - generic [ref=e756]:
+            - generic [ref=e757]: 内存 GiB
+            - generic [ref=e759]: 16.4/24 GiB
+            - generic [ref=e760]: 正常
+          - generic [ref=e768]:
+            - generic [ref=e769]: 18 GiB
+            - generic [ref=e770]: 22 GiB
+          - generic [ref=e771]:
+            - text: 进程
+            - generic [ref=e772]: 现在
+            - generic [ref=e773]: 12h 均
+          - generic [ref=e774]:
+            - generic [ref=e775]:
+              - generic [ref=e776]: Qoder
+              - generic [ref=e777]: 1.8G
+              - generic [ref=e778]: 1.4G
+            - generic [ref=e781]:
+              - generic [ref=e782]: Safari
+              - generic [ref=e783]: 986M
+              - generic [ref=e784]: 720M
+            - generic [ref=e787]:
+              - generic [ref=e788]: WindowServer
+              - generic [ref=e789]: 642M
+              - generic [ref=e790]: 510M
+            - generic [ref=e793]:
+              - generic [ref=e794]: Photos
+              - generic [ref=e795]: 318M
+              - generic [ref=e796]: 244M
+        - generic [ref=e799]:
+          - generic [ref=e800]:
+            - generic [ref=e801]: 能耗
+            - generic [ref=e803]: 前4名占全部 62%
+            - generic [ref=e804]: 正常
+          - generic [ref=e812]:
+            - generic [ref=e813]: 18W
+            - generic [ref=e814]: 26W
+          - generic [ref=e815]:
+            - text: 进程
+            - generic [ref=e816]: 现在
+            - generic [ref=e817]: 12h 均
+          - generic [ref=e818]:
+            - generic [ref=e819]:
+              - generic [ref=e820]: Qoder
+              - generic [ref=e821]: 42%
+              - generic [ref=e822]: 38%
+            - generic [ref=e825]:
+              - generic [ref=e826]: WindowServer
+              - generic [ref=e827]: 18%
+              - generic [ref=e828]: 16%
+            - generic [ref=e831]:
+              - generic [ref=e832]: Safari
+              - generic [ref=e833]: 11%
+              - generic [ref=e834]: 9%
+            - generic [ref=e837]:
+              - generic [ref=e838]: Music
+              - generic [ref=e839]: 6%
+              - generic [ref=e840]: 5%
+        - generic [ref=e843]:
+          - generic [ref=e844]:
+            - generic [ref=e845]:
+              - generic [ref=e846]: ↕
+              - text: 网络
+            - generic [ref=e847]: 系统 ↓1.2M ↑340K
+            - generic [ref=e848]: 正常
+          - generic [ref=e856]:
+            - generic [ref=e857]:
+              - generic [ref=e858]: 24h
+              - generic [ref=e859]: —
+            - generic [ref=e860]:
+              - generic [ref=e861]: 7 日均
+              - generic [ref=e862]: —
+            - generic [ref=e863]:
+              - generic [ref=e864]: 30 日
+              - generic [ref=e865]: —
+          - generic [ref=e866]:
+            - text: 进程
+            - generic [ref=e867]: 现在
+            - generic [ref=e868]: 12h 累计
+          - generic [ref=e869]:
+            - generic [ref=e870]:
+              - generic [ref=e871]: Qoder
+              - generic [ref=e872]: ↓842K ↑118K
+              - generic [ref=e873]: 1.8G
+            - generic [ref=e876]:
+              - generic [ref=e877]: Safari
+              - generic [ref=e878]: ↓264K ↑42K
+              - generic [ref=e879]: 920M
+            - generic [ref=e882]:
+              - generic [ref=e883]: iCloud
+              - generic [ref=e884]: ↓96K ↑18K
+              - generic [ref=e885]: 414M
+            - generic [ref=e888]:
+              - generic [ref=e889]: Music
+              - generic [ref=e890]: ↓22K ↑8K
+              - generic [ref=e891]: 186M
+      - generic [ref=e219]:
+        - generic [ref=e894]: 实际尺寸 560 × 374
+        - generic [ref=e895]: ·
+        - generic [ref=e896]: 整体不增高
+        - generic [ref=e897]: ·
+        - generic [ref=e898]: 首次运行，尚无记录
+    - generic [ref=e225]:
+      - generic [ref=e226]:
+        - heading "网络卡内部" [level=2] [ref=e227]
+        - paragraph [ref=e228]: 整体尺寸不变，只重排网络卡自己的内容。
+      - generic [ref=e230]:
+        - generic [ref=e231]:
+          - heading "顶部保留" [level=3] [ref=e232]
+          - paragraph [ref=e233]: 网络标题、实时系统 ↓/↑、正常/告警徽章和临界条都保留。
+        - generic [ref=e234]:
+          - heading "中间嵌入" [level=3] [ref=e235]
+          - paragraph [ref=e236]: 24h / 7 日均 / 30 日累计压成一行，直接放在临界条与进程列之间。
+        - generic [ref=e237]:
+          - heading "数据不足" [level=3] [ref=e238]
+          - paragraph [ref=e239]: 没有记录显示“—”；部分记录显示覆盖基数，不把缺失时间当成 0。

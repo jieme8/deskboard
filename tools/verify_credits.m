@@ -1,4 +1,4 @@
-// 签到中心的纯函数 / 解析 / 四槽布局 / 授权提示断言。不联网、不碰真实凭据。
+// 签到中心的纯函数 / 解析 / 五槽布局 / 授权提示断言。不联网、不碰真实凭据。
 // 用法：verify_credits <项目根目录>
 #import <AppKit/AppKit.h>
 #import <Security/Security.h>
@@ -9,6 +9,8 @@
 #import "trae_credits.h"
 #import "qoder_credits.h"
 #import "workbuddy_credits.h"
+#import "longcat_credits.h"
+#import "longcat_login.h"
 
 static NSString *ShortDay(NSString *key) {
     NSArray<NSString *> *parts = [key componentsSeparatedByString:@"-"];
@@ -22,6 +24,20 @@ static NSString *ShortDay(NSString *key) {
 @end
 
 static int gFailures = 0;
+
+// 离屏真渲染一次组件：绘制层的探针统计的是「这一帧实际画了什么」，
+// 不渲染就问不到「光影到底画了几层」。
+static void RenderCreditsView(DeskCreditsView *v) {
+    NSImage *img = [NSImage imageWithSize:v.bounds.size
+                                  flipped:YES
+                          drawingHandler:^BOOL(NSRect r) {
+        [v drawRect:v.bounds];
+        return YES;
+    }];
+    // drawingHandler 是惰性的：取一次 TIFF 才会真的把 handler 跑一遍。
+    NSData *tiff = [img TIFFRepresentation];
+    (void)tiff;
+}
 
 static void Say(BOOL ok, NSString *fmt, ...) NS_FORMAT_FUNCTION(2, 3);
 static void Say(BOOL ok, NSString *fmt, ...) {
@@ -239,6 +255,323 @@ static void VerifyTraeRenew(void) {
     [fm removeItemAtPath:bp error:NULL];
 }
 
+static void VerifyLongCatData(NSDictionary *json) {
+    NSTimeInterval now = 1795673610.0; // 2026-11-26，固定时间避免日期漂移
+    DeskLongCatSnapshot *s = [DeskLongCatSnapshot new];
+    NSError *err = nil;
+    Say(DeskLongCatApplySummary(s, json, now, &err), @"LongCat summary 能解析（%@）",
+        err.localizedDescription ?: @"ok");
+    Say(fabs(s.balance - 5081631.0) < 0.001, @"全部可用 = 当前包 81,631 + 待消耗包 5,000,000");
+    Say(fabs(s.currentBalance - 81631.0) < 0.001, @"当前消耗包 81,631");
+    Say(fabs(s.queuedBalance - 5000000.0) < 0.001, @"待消耗包 5,000,000");
+    Say(s.packCount == 2 && s.phase == DeskLongCatPhaseReady && s.hasSession,
+        @"两个有效资源包，阶段 Ready");
+    Say(s.nearestExpiryAt > now, @"最近到期时间晚于快照时间");
+
+    Say([DeskLongCatFormatTokens(5081631) isEqualToString:@"508.16万"], @"总量格式 508.16万");
+    Say([DeskLongCatFormatTokens(5000000) isEqualToString:@"500万"], @"整万格式去掉尾零");
+    Say([DeskLongCatFormatTokens(81631) isEqualToString:@"8.16万"], @"当前包格式 8.16万");
+    Say([DeskLongCatFormatTokens(9999) isEqualToString:@"9,999"], @"万以下保留千分位");
+    Say([DeskLongCatFormatTokens(-1) isEqualToString:@"—"], @"未知 Token 不印假 0");
+
+    s.stale = YES;
+    DeskLongCatSnapshot *restored = [DeskLongCatSnapshot snapshotWithDictionary:[s dictionaryRepresentation]];
+    Say(restored.stale && fabs(restored.balance - 5081631.0) < 0.001,
+        @"LongCat 快照往返保留旧数据标记与总量");
+
+    NSDictionary *expired = @{
+        @"code": @0,
+        @"data": @{
+            @"currentLot": @{@"remainingToken": @100, @"status": @"ACTIVE",
+                             @"effectiveTime": @"2026-11-01 23:49:39",
+                             @"expireTime": @"2026-11-25 23:49:39"},
+            @"otherLots": @[@{@"remainingToken": @5000000, @"status": @"ACTIVE",
+                              @"effectiveTime": @"2026-11-03 08:38:58",
+                              @"expireTime": @"2026-12-03 08:38:58"}]
+        }
+    };
+    DeskLongCatSnapshot *es = [DeskLongCatSnapshot new];
+    Say(DeskLongCatApplySummary(es, expired, now, NULL), @"含过期包的 summary 仍可解析");
+    Say(fabs(es.balance - 5000000.0) < 0.001 && es.currentBalance == 0 && es.packCount == 1,
+        @"过期当前包被排除，总量只取有效待消耗包");
+
+    DeskLongCatSnapshot *empty = [DeskLongCatSnapshot new];
+    Say(DeskLongCatApplySummary(empty, @{@"code": @0, @"data": @{}}, now, NULL)
+        && empty.balance == 0 && empty.packCount == 0 && empty.phase == DeskLongCatPhaseReady,
+        @"空资源包是真实 0，不是未知");
+
+    NSDictionary *invalidLots = @{
+        @"code": @0,
+        @"data": @{
+            @"currentLot": @{@"remainingToken": @100, @"status": @"", @"expireTime": @"2026-12-01 23:49:39"},
+            @"otherLots": @[
+                @{@"remainingToken": @200, @"status": @"ACTIVE", @"effectiveTime": @"2026-11-01 00:00:00",
+                  @"expireTime": @"not-a-date"},
+                @{@"remainingToken": @300, @"status": @"EXPIRED", @"effectiveTime": @"2026-11-01 00:00:00",
+                  @"expireTime": @"2026-12-03 08:38:58"},
+                @{@"remainingToken": @400, @"status": @"ACTIVE", @"effectiveTime": @"2026-11-01 00:00:00",
+                  @"expireTime": @"2026-12-03 08:38:58"}
+            ]
+        }
+    };
+    DeskLongCatSnapshot *invalid = [DeskLongCatSnapshot new];
+    Say(DeskLongCatApplySummary(invalid, invalidLots, now, NULL)
+        && invalid.balance == 400 && invalid.packCount == 1,
+        @"空状态、坏日期和 EXPIRED 资源包都被排除");
+
+    err = nil;
+    Say(!DeskLongCatApplySummary(s, @{@"code": @401, @"msg": @"用户未登录"}, now, &err)
+        && err.code == DeskCreditsErrorAuth, @"401 映射为登录失效");
+    err = nil;
+    Say(!DeskLongCatApplySummary(s, @{@"code": @0, @"data": [NSNull null]}, now, &err)
+        && err != nil, @"data=null 走正常错误而不是崩溃");
+
+    s.hasSession = YES;
+    s.lastSyncAt = 1000;
+    s.phase = DeskLongCatPhaseReady;
+    Say(!DeskLongCatShouldRefresh(s, 1899) && DeskLongCatShouldRefresh(s, 1900),
+        @"刷新边界 899 秒不刷、900 秒刷");
+    s.hasSession = NO;
+    Say(!DeskLongCatShouldRefresh(s, 1900), @"没有会话不请求额度接口");
+
+    NSHTTPCookie *good = [NSHTTPCookie cookieWithProperties:@{
+        NSHTTPCookieDomain: @".longcat.chat", NSHTTPCookieName: @"session",
+        NSHTTPCookieValue: @"test-value", NSHTTPCookiePath: @"/"
+    }];
+    NSHTTPCookie *sso = [NSHTTPCookie cookieWithProperties:@{
+        NSHTTPCookieDomain: @".meituan.com", NSHTTPCookieName: @"sso",
+        NSHTTPCookieValue: @"test-sso", NSHTTPCookiePath: @"/"
+    }];
+    NSHTTPCookie *evil = [NSHTTPCookie cookieWithProperties:@{
+        NSHTTPCookieDomain: @"longcat.chat.evil.com", NSHTTPCookieName: @"evil",
+        NSHTTPCookieValue: @"bad", NSHTTPCookiePath: @"/"
+    }];
+    Say(DeskLongCatCookieAllowed(good) && DeskLongCatCookieAllowed(sso), @"LongCat 与本次 SSO 域 Cookie 允许");
+    Say(!DeskLongCatCookieAllowed(evil), @"拒绝 longcat.chat.evil.com 伪装域");
+    NSData *archive = DeskLongCatArchiveCookies(@[good, sso, evil]);
+    NSArray<NSHTTPCookie *> *restoredCookies = DeskLongCatRestoreCookies(archive);
+    Say(restoredCookies.count == 1 && [restoredCookies.firstObject.value isEqualToString:@"test-value"],
+        @"Cookie 归档只保留 LongCat API 域并可往返");
+
+    NSDate *expires = [NSDate dateWithTimeIntervalSince1970:now + 86400];
+    NSHTTPCookie *persistent = [NSHTTPCookie cookieWithProperties:@{
+        NSHTTPCookieDomain: @".longcat.chat", NSHTTPCookieName: @"persistent",
+        NSHTTPCookieValue: @"persistent-value", NSHTTPCookiePath: @"/",
+        NSHTTPCookieExpires: expires
+    }];
+    NSArray<NSHTTPCookie *> *persistentRestored = DeskLongCatRestoreCookies(
+        DeskLongCatArchiveCookies(@[persistent]));
+    Say(persistentRestored.count == 1
+        && fabs([persistentRestored.firstObject.expiresDate timeIntervalSince1970]
+                - [expires timeIntervalSince1970]) < 1.0,
+        @"持久 Cookie 过期时间序列化后可往返");
+
+    NSURLRequest *request = DeskLongCatSummaryRequest(@[good, sso]);
+    Say([request.URL.absoluteString isEqualToString:
+         @"https://longcat.chat/api/pay/quota/metering/token-packs/summary"]
+        && [request.HTTPMethod isEqualToString:@"POST"], @"summary 请求地址与方法只读");
+    Say([[request valueForHTTPHeaderField:@"Content-Type"] isEqualToString:@"application/json"],
+        @"summary 请求 Content-Type JSON");
+    Say([[NSString stringWithFormat:@"%@", [[NSString alloc] initWithData:request.HTTPBody
+                                                                  encoding:NSUTF8StringEncoding]]
+         isEqualToString:@"{}"], @"summary 请求体固定 {}");
+    Say([[request valueForHTTPHeaderField:@"Cookie"] containsString:@"session=test-value"]
+        && ![[request valueForHTTPHeaderField:@"Cookie"] containsString:@"sso=test-sso"],
+        @"API 请求只携带 LongCat 域 Cookie，不发送 SSO Cookie");
+}
+
+// LongCat 汇总 fixture：按相对当前时间构造，避免 mock 里的固定日期漂移进「今日到期」窗口。
+// 两个包都放在 72h 之外，槽状态因此保持「正常态」（Ready / 全部可用 / 最近到期 MM-dd）。
+static NSDictionary *LongCatRelativeJSON(NSTimeInterval now) {
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:28800];
+    f.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+    NSString *eff = [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:now - 86400]];
+    NSString *e1 = [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:now + 30 * 86400]];
+    NSString *e2 = [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:now + 45 * 86400]];
+    return @{@"code": @0, @"data": @{
+        @"currentLot": @{@"remainingToken": @81631, @"status": @"ACTIVE",
+                         @"effectiveTime": eff, @"expireTime": e1},
+        @"otherLots": @[@{@"remainingToken": @5000000, @"status": @"ACTIVE",
+                          @"effectiveTime": eff, @"expireTime": e2}]}};
+}
+
+// 底栏「最近到期 MM-dd」的期望值（与 credits.m 的 LongCatExpiryText 同格式同时区）
+static NSString *LongCatExpectedFooter(NSTimeInterval expiry) {
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:28800];
+    f.dateFormat = @"MM-dd";
+    return [NSString stringWithFormat:@"最近到期 %@",
+            [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:expiry]]];
+}
+
+static void VerifyLongCatProvider(NSDictionary *longCatJSON) {
+    NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"longcat-verify-%u", arc4random()]];
+    NSString *service = [NSString stringWithFormat:@"com.hujie.deskboard.longcat.verify.%u", arc4random()];
+    NSHTTPCookie *keyCookie = [NSHTTPCookie cookieWithProperties:@{
+        NSHTTPCookieDomain: @".longcat.chat", NSHTTPCookieName: @"verify-session",
+        NSHTTPCookieValue: @"verify-value", NSHTTPCookiePath: @"/"
+    }];
+    NSError *keyError = nil;
+    Say(DeskLongCatSaveCookies(@[keyCookie], service, &keyError), @"LongCat Cookie 可写入 Keychain（%@）",
+        keyError.localizedDescription ?: @"ok");
+    NSArray<NSHTTPCookie *> *keyLoaded = DeskLongCatLoadCookies(service);
+    Say(keyLoaded.count == 1 && [keyLoaded.firstObject.value isEqualToString:@"verify-value"],
+        @"LongCat Cookie 可从 Keychain 读回");
+    Say(DeskLongCatDeleteCookies(service, &keyError) && DeskLongCatLoadCookies(service).count == 0,
+        @"LongCat Cookie 可从 Keychain 删除");
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *statePath = [directory stringByAppendingPathComponent:@"longcat.json"];
+    NSDictionary *cached = @{
+        @"version": @1,
+        @"snapshot": @{
+            @"phase": @(DeskLongCatPhaseReady), @"hasSession": @YES,
+            @"balance": @5081631, @"currentBalance": @81631, @"queuedBalance": @5000000,
+            @"packCount": @2, @"lastSyncAt": @1795673610
+        }
+    };
+    [[NSJSONSerialization dataWithJSONObject:cached options:0 error:NULL]
+        writeToFile:statePath atomically:YES];
+    [fm setAttributes:@{NSFilePosixPermissions: @0644} ofItemAtPath:statePath error:NULL];
+
+    DeskLongCatCredits *provider = [[DeskLongCatCredits alloc] initWithDirectory:directory
+                                                               keychainService:service];
+    Say(![provider load] && !provider.hasSession, @"没有 Keychain 会话时 load 返回未登录");
+    Say(provider.snapshot.phase == DeskLongCatPhaseNeedsAuth && provider.snapshot.balance < 0,
+        @"无会话时不泄露旧账号缓存余额");
+    NSDictionary *attrs = [fm attributesOfItemAtPath:statePath error:NULL];
+    Say(([attrs[NSFilePosixPermissions] integerValue] & 0777) == 0600,
+        @"LongCat 快照文件重写为 0600");
+    NSData *raw = [NSData dataWithContentsOfFile:statePath];
+    NSString *text = [[NSString alloc] initWithData:raw encoding:NSUTF8StringEncoding];
+    Say(text.length > 0 && ![text containsString:@"Cookie"] && ![text containsString:@"session"],
+        @"LongCat 快照文件不含 Cookie 字段");
+
+    dispatch_semaphore_t opened = dispatch_semaphore_create(0);
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    __block NSString *openedURL = nil;
+    __block BOOL authCompletion = NO;
+    [provider beginAuthorizationWithURLHandler:^(NSString *url) {
+        openedURL = url;
+        dispatch_semaphore_signal(opened);
+    } completion:^(BOOL ok, NSError *error) {
+        (void)ok; (void)error;
+        authCompletion = YES;
+        dispatch_semaphore_signal(finished);
+    }];
+    long openedWait = dispatch_semaphore_wait(opened, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+    Say(openedWait == 0 && [openedURL isEqualToString:@"https://longcat.chat/platform/usage?tab=token"],
+        @"LongCat 登录入口打开用量页");
+    Say(provider.snapshot.authorizing, @"等待网页登录时快照标记 authorizing");
+    [provider cancelAuthorization];
+    long finishedWait = dispatch_semaphore_wait(finished, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+    Say(finishedWait == 0 && authCompletion && !provider.snapshot.authorizing,
+        @"取消网页登录后结束等待并恢复未登录");
+    NSError *clearError = nil;
+    Say([provider clearCredentials:&clearError], @"清理 LongCat 凭据接口可用（%@）",
+        clearError.localizedDescription ?: @"ok");
+
+    NSString *loginService = [NSString stringWithFormat:@"com.hujie.deskboard.longcat.login.%u", arc4random()];
+    DeskLongCatCredits *loginProvider = [[DeskLongCatCredits alloc] initWithDirectory:directory
+        keychainService:loginService requestBlock:^NSDictionary *(NSURLRequest *request, NSError **error) {
+            (void)request; (void)error;
+            return longCatJSON;
+        }];
+    dispatch_semaphore_t loginOpened = dispatch_semaphore_create(0);
+    dispatch_semaphore_t loginDone = dispatch_semaphore_create(0);
+    __block BOOL loginOK = NO;
+    [loginProvider beginAuthorizationWithURLHandler:^(NSString *url) {
+        (void)url;
+        dispatch_semaphore_signal(loginOpened);
+    } completion:^(BOOL ok, NSError *error) {
+        (void)ok; (void)error;
+    }];
+    dispatch_semaphore_wait(loginOpened, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+    [loginProvider completeAuthorizationWithCookies:@[keyCookie] completion:^(BOOL ok, NSError *error) {
+        loginOK = ok;
+        if (!ok) fprintf(stderr, "LongCat 测试登录失败：%s\n", error.localizedDescription.UTF8String);
+        dispatch_semaphore_signal(loginDone);
+    }];
+    dispatch_semaphore_wait(loginDone, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+    Say(loginOK && loginProvider.snapshot.phase == DeskLongCatPhaseReady
+        && fabs(loginProvider.snapshot.balance - 5081631.0) < 0.001,
+        @"网页登录验证成功立即发布全部可用快照");
+    Say(DeskLongCatLoadCookies(loginService).count == 1, @"登录成功会话写入 Keychain");
+    DeskLongCatDeleteCookies(loginService, NULL);
+
+    NSString *authService = [NSString stringWithFormat:@"com.hujie.deskboard.longcat.auth401.%u", arc4random()];
+    DeskLongCatSaveCookies(@[keyCookie], authService, NULL);
+    DeskLongCatCredits *authProvider = [[DeskLongCatCredits alloc] initWithDirectory:directory
+        keychainService:authService requestBlock:^NSDictionary *(NSURLRequest *request, NSError **error) {
+            (void)request;
+            if (error) *error = [NSError errorWithDomain:DeskCreditsErrorDomain
+                code:DeskCreditsErrorAuth userInfo:@{NSLocalizedDescriptionKey: @"用户未登录"}];
+            return nil;
+        }];
+    [authProvider load];
+    dispatch_semaphore_t authChanged = dispatch_semaphore_create(0);
+    authProvider.onChange = ^(DeskLongCatSnapshot *snapshot) {
+        if (snapshot.phase == DeskLongCatPhaseNeedsAuth) dispatch_semaphore_signal(authChanged);
+    };
+    [authProvider refreshAsync];
+    dispatch_semaphore_wait(authChanged, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+    Say(!authProvider.hasSession && authProvider.snapshot.balance < 0
+        && DeskLongCatLoadCookies(authService).count == 0,
+        @"刷新 401 清会话与 Keychain，不显示旧余额");
+    DeskLongCatDeleteCookies(authService, NULL);
+
+    NSString *staleService = [NSString stringWithFormat:@"com.hujie.deskboard.longcat.stale.%u", arc4random()];
+    DeskLongCatSaveCookies(@[keyCookie], staleService, NULL);
+    NSDictionary *staleStore = @{@"version": @1, @"snapshot": @{
+        @"phase": @(DeskLongCatPhaseReady), @"hasSession": @YES,
+        @"balance": @5081631, @"currentBalance": @81631, @"queuedBalance": @5000000,
+        @"packCount": @2, @"lastSyncAt": @1000
+    }};
+    [[NSJSONSerialization dataWithJSONObject:staleStore options:0 error:NULL]
+        writeToFile:statePath atomically:YES];
+    DeskLongCatCredits *staleProvider = [[DeskLongCatCredits alloc] initWithDirectory:directory
+        keychainService:staleService requestBlock:^NSDictionary *(NSURLRequest *request, NSError **error) {
+            (void)request;
+            if (error) *error = [NSError errorWithDomain:DeskCreditsErrorDomain
+                code:DeskCreditsErrorNetwork userInfo:@{NSLocalizedDescriptionKey: @"网络不可用"}];
+            return nil;
+        }];
+    [staleProvider load];
+    dispatch_semaphore_t staleChanged = dispatch_semaphore_create(0);
+    staleProvider.onChange = ^(DeskLongCatSnapshot *snapshot) {
+        if (snapshot.phase == DeskLongCatPhaseError) dispatch_semaphore_signal(staleChanged);
+    };
+    [staleProvider refreshAsync];
+    dispatch_semaphore_wait(staleChanged, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+    Say(staleProvider.hasSession && staleProvider.snapshot.phase == DeskLongCatPhaseError
+        && staleProvider.snapshot.stale && fabs(staleProvider.snapshot.balance - 5081631.0) < 0.001
+        && DeskLongCatLoadCookies(staleService).count == 1,
+        @"断网保留会话、旧余额与 Keychain，并标记旧数据");
+    DeskLongCatDeleteCookies(staleService, NULL);
+
+    NSDictionary *query = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: service
+    };
+    SecItemDelete((__bridge CFDictionaryRef)query);
+    [fm removeItemAtPath:directory error:NULL];
+
+    DeskLongCatLoginWindow *login = [[DeskLongCatLoginWindow alloc]
+        initWithURL:[NSURL URLWithString:@"https://longcat.chat/platform/usage?tab=token"]
+             onCookies:nil onCancel:nil];
+    Say(login.window != nil && [login.window.title containsString:@"LongCat"], @"LongCat 登录窗口能创建");
+    NSView *toolbar = login.window.contentView.subviews.firstObject;
+    NSButton *completeButton = [login valueForKey:@"completeButton"];
+    Say(toolbar && NSContainsRect(toolbar.bounds, completeButton.frame),
+        @"完成登录按钮位于工具栏内并且可见");
+    [login showError:@"测试错误"];
+    Say([login.message isEqualToString:@"测试错误"], @"登录验证失败会显示可读错误");
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSString *root = argc > 1 ? @(argv[1]) : @".";
@@ -247,11 +580,16 @@ int main(int argc, const char *argv[]) {
         NSDictionary *balanceJSON = LoadJSON([mock stringByAppendingPathComponent:@"credits_balance.json"]);
         NSDictionary *claimJSON = LoadJSON([mock stringByAppendingPathComponent:@"credits_claim.json"]);
         NSDictionary *alreadyJSON = LoadJSON([mock stringByAppendingPathComponent:@"credits_claim_already.json"]);
-        if (!statusJSON || !balanceJSON || !claimJSON || !alreadyJSON) {
+        NSDictionary *longCatJSON = LoadJSON([mock stringByAppendingPathComponent:@"longcat_summary.json"]);
+        if (!statusJSON || !balanceJSON || !claimJSON || !alreadyJSON || !longCatJSON) {
             fprintf(stderr, "读不到 mock/credits_*.json（根目录 %s）\n", root.UTF8String);
             return 2;
         }
         NSApplicationLoad();
+
+        VerifyLongCatData(longCatJSON);
+        // Provider 走真实挂钟解析，用相对时间 fixture，避免 mock 的固定到期日过期后基线塌掉。
+        VerifyLongCatProvider(LongCatRelativeJSON([NSDate date].timeIntervalSince1970));
 
         // —— 状态解析：今天第 4 天已签，明日 +400 ——
         DeskCreditsSnapshot *base = [DeskCreditsSnapshot new];
@@ -362,10 +700,10 @@ int main(int argc, const char *argv[]) {
 
         // —— 当前中心：MiniMax 已签 + 三个真实接入方式占位 ——
         DeskCreditsCenterSnapshot *current = [DeskCreditsCenterSnapshot centerWithMiniMax:s];
-        Say(current.slots.count == 4, @"中心 4 个槽（实际 %lu）", (unsigned long)current.slots.count);
+        Say(current.slots.count == 5, @"中心 5 个槽（实际 %lu）", (unsigned long)current.slots.count);
         Say(current.connectedCount == 1 && current.doneCount == 1
-            && current.pendingCount == 0 && current.errorCount == 0,
-            @"当前 1 已接入 / 1 已办 / 0 待办 / 0 异常");
+            && current.pendingCount == 0 && current.errorCount == 1,
+            @"当前 1 已接入 / 1 已办 / 0 待办 / LongCat 1 未登录");
         Say(current.oldestSyncAt > 0, @"最旧同步时间有值");
         DeskCreditsSlot *mm = [current slotForPlatform:DeskCreditsPlatformMiniMax];
         Say(mm.kind == DeskCreditsSlotKindSigned && mm.visual == DeskCreditsVisualCycle,
@@ -443,7 +781,7 @@ int main(int argc, const char *argv[]) {
 
             DeskCreditsCenterSnapshot *tc =
                 [DeskCreditsCenterSnapshot centerWithMiniMax:s trae:prov.snapshot qoder:nil workbuddy:nil];
-            Say(tc.connectedCount == 2, @"接上 Trae 后 2/4 已接入（实际 %ld）",
+            Say(tc.connectedCount == 2, @"接上 Trae 后 2/5 已接入（实际 %ld）",
                 (long)tc.connectedCount);
             DeskCreditsSlot *tslot = [tc slotForPlatform:DeskCreditsPlatformTrae];
             Say(tslot.connected && tslot.kind == DeskCreditsSlotKindPending,
@@ -599,7 +937,7 @@ int main(int argc, const char *argv[]) {
             DeskCreditsCenterSnapshot *qcenter =
                 [DeskCreditsCenterSnapshot centerWithMiniMax:s trae:nil qoder:qp.snapshot workbuddy:nil];
             DeskCreditsSlot *qslot = [qcenter slotForPlatform:DeskCreditsPlatformQoder];
-            Say(qcenter.connectedCount == 2, @"接上 Qoder 后 2/4 已接入（实际 %ld）",
+            Say(qcenter.connectedCount == 2, @"接上 Qoder 后 2/5 已接入（实际 %ld）",
                 (long)qcenter.connectedCount);
             Say(qslot.connected && qslot.kind == DeskCreditsSlotKindPending,
                 @"Qoder 槽：已接入 · 待领");
@@ -619,8 +957,8 @@ int main(int argc, const char *argv[]) {
             Say([qtip containsString:@"Qoder · 待领 +100"], @"Qoder 悬停：状态词");
             Say([qtip containsString:@"2,033"], @"Qoder 悬停：可用余额");
             Say([qtip containsString:@"每天 10:00 刷新"], @"Qoder 悬停：刷新时间");
-            Say([[qview pillTextForVerify:3] isEqualToString:@"签到"],
-                @"MiniMax 已签药丸仍是手动签到按钮（%@）", [qview pillTextForVerify:3]);
+            Say([[qview pillTextForVerify:3] isEqualToString:@"已签到"],
+                @"MiniMax 已签药丸写「已签到」且仍可点（%@）", [qview pillTextForVerify:3]);
             Say([[qview pillTextForVerify:2] isEqualToString:@"签到"],
                 @"Qoder 待签药丸是手动签到按钮（%@）", [qview pillTextForVerify:2]);
             __block DeskCreditsPlatform manual = (DeskCreditsPlatform)-1;
@@ -711,7 +1049,7 @@ int main(int argc, const char *argv[]) {
             DeskCreditsCenterSnapshot *wcenter =
                 [DeskCreditsCenterSnapshot centerWithMiniMax:s trae:nil qoder:nil workbuddy:wp.snapshot];
             DeskCreditsSlot *wslot = [wcenter slotForPlatform:DeskCreditsPlatformWorkBuddy];
-            Say(wcenter.connectedCount == 2, @"接上 WorkBuddy 后 2/4 已接入（实际 %ld）",
+            Say(wcenter.connectedCount == 2, @"接上 WorkBuddy 后 2/5 已接入（实际 %ld）",
                 (long)wcenter.connectedCount);
             Say(wslot.connected && wslot.kind == DeskCreditsSlotKindPending,
                 @"WorkBuddy 槽：已接入 · 待签");
@@ -763,11 +1101,80 @@ int main(int argc, const char *argv[]) {
         Say([qoder.statusText isEqualToString:@"活动领取 · 每日 10:00"],
             @"Qoder 占位写明日 10:00 刷新（%@）", qoder.statusText);
 
+        DeskCreditsSlot *lcUnconnected = [current slotForPlatform:DeskCreditsPlatformLongCat];
+        Say(lcUnconnected.kind == DeskCreditsSlotKindNeedsAuth
+            && [lcUnconnected.statusText isEqualToString:@"未登录 · 点此登录"],
+            @"LongCat 未登录槽提示点此登录（%@）", lcUnconnected.statusText);
+        Say([lcUnconnected.unit isEqualToString:@"TOKEN"]
+            && lcUnconnected.visual == DeskCreditsVisualTokenPacks,
+            @"LongCat 槽使用 TOKEN 与资源包视觉");
+        Say(![lcUnconnected.actionTitles containsObject:@"立即签到"]
+            && ![lcUnconnected.actionTitles containsObject:@"签到"],
+            @"LongCat 菜单动作不含签到");
+
+        // 中心 fixture 按当前时间相对构造：固定日期会随时间漂移进「今日到期」窗口。
+        NSTimeInterval lcWallNow = [NSDate date].timeIntervalSince1970;
+        DeskLongCatSnapshot *longCat = [DeskLongCatSnapshot new];
+        NSError *longCatCenterError = nil;
+        Say(DeskLongCatApplySummary(longCat, LongCatRelativeJSON(lcWallNow), lcWallNow,
+                                     &longCatCenterError),
+            @"LongCat 中心 fixture 可解析");
+        DeskCreditsCenterSnapshot *longCatCenter = [DeskCreditsCenterSnapshot
+            centerWithMiniMax:s trae:nil qoder:nil workbuddy:nil longcat:longCat];
+        DeskCreditsSlot *lc = [longCatCenter slotForPlatform:DeskCreditsPlatformLongCat];
+        Say(longCatCenter.connectedCount == 2 && lc.kind == DeskCreditsSlotKindReady,
+            @"LongCat 接入后中心 2 个已连接，只读槽 Ready");
+        Say(fabs(lc.balance - 5081631.0) < 0.001
+            && fabs(lc.currentBalance - 81631.0) < 0.001
+            && fabs(lc.queuedBalance - 5000000.0) < 0.001 && lc.packCount == 2,
+            @"LongCat 槽保存全部可用、当前包、待消耗包和包数");
+        Say([lc.statusText isEqualToString:@"全部可用"]
+            && [lc.footerText isEqualToString:LongCatExpectedFooter(lcWallNow + 30 * 86400)],
+            @"LongCat 正常状态与最近到期（%@ / %@）", lc.statusText, lc.footerText);
+        Say([lc.planLine isEqualToString:@"API 平台 · 2 个资源包"],
+            @"LongCat 副行显示资源包数（%@）", lc.planLine);
+
+        DeskCreditsView *lcView = [[DeskCreditsView alloc] initWithFrame:
+            NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
+        [lcView updateCenter:longCatCenter];
+        Say([[lcView balanceTextForVerify:4] isEqualToString:@"508.16万"],
+            @"LongCat 主数字显示全部可用 508.16万");
+        Say([[lcView unitTextForVerify:4] isEqualToString:@"TOKEN"], @"LongCat 单位 TOKEN");
+        Say([[lcView pillTextForVerify:4] isEqualToString:@"刷新"], @"LongCat 药丸只刷新");
+        Say([[lcView recordTextForVerify:4] isEqualToString:@"当前 8.16万 · 待用 500万"],
+            @"LongCat 记录行显示当前包与待消耗包（%@）", [lcView recordTextForVerify:4]);
+        NSString *lcTip = [lcView tooltipTextForVerify];
+        Say([lcTip containsString:@"全部可用 5,081,631 TOKEN"]
+            && [lcTip containsString:@"当前包 81,631 TOKEN"]
+            && [lcTip containsString:@"待消耗包 5,000,000 TOKEN"],
+            @"LongCat 悬停展示精确总量与拆分");
+        Say(![lcTip containsString:@"LongCat · 最近签到"]
+            && ![lcTip containsString:@"LongCat · 上次 —"],
+            @"LongCat 悬停不出现签到语义");
+
+        DeskLongCatSnapshot *low = [longCat copy];
+        low.balance = 32400;
+        low.currentBalance = 2400;
+        low.queuedBalance = 30000;
+        DeskCreditsSlot *lowSlot = [[DeskCreditsCenterSnapshot centerWithMiniMax:s trae:nil qoder:nil
+            workbuddy:nil longcat:low] slotForPlatform:DeskCreditsPlatformLongCat];
+        Say(lowSlot.kind == DeskCreditsSlotKindWarning
+            && [lowSlot.statusText isEqualToString:@"额度较低"], @"LongCat 低额度走琥珀警告");
+
+        DeskLongCatSnapshot *stale = [longCat copy];
+        stale.phase = DeskLongCatPhaseError;
+        stale.stale = YES;
+        stale.lastError = @"网络不可用";
+        DeskCreditsSlot *staleSlot = [[DeskCreditsCenterSnapshot centerWithMiniMax:s trae:nil qoder:nil
+            workbuddy:nil longcat:stale] slotForPlatform:DeskCreditsPlatformLongCat];
+        Say(staleSlot.kind == DeskCreditsSlotKindStale
+            && [staleSlot.statusText containsString:@"旧数据"], @"LongCat 断网保留旧数据并明确标记");
+
         // —— 全接入预览：每槽主状态不同 ——
         DeskCreditsCenterSnapshot *full = [DeskCreditsCenterSnapshot previewFullCenterWithMiniMax:s];
-        Say(full.slots.count == 4 && full.connectedCount == 4
+        Say(full.slots.count == 5 && full.connectedCount == 5
             && full.doneCount == 3 && full.pendingCount == 1 && full.errorCount == 0,
-            @"全接入：4/4 已接入 / 3 已办 / 1 待办");
+            @"全接入：5/5 已接入 / 3 已办 / 1 待办");
         DeskCreditsSlot *ft = [full slotForPlatform:DeskCreditsPlatformTrae];
         Say(ft.kind == DeskCreditsSlotKindPending && ft.visual == DeskCreditsVisualLoginLife,
             @"Trae 全接入：待签 + 登录态条");
@@ -802,7 +1209,7 @@ int main(int argc, const char *argv[]) {
         Say(em.kind == DeskCreditsSlotKindNeedsAuth
             && [em.statusText containsString:@"点此授权"],
             @"登录过期时 MiniMax 槽提示点此授权（%@）", em.statusText);
-        Say(expiredCenter.errorCount == 1, @"登录过期计入异常数");
+        Say(expiredCenter.errorCount == 2, @"MiniMax 与 LongCat 登录失效都计入异常数");
 
         DeskCreditsSnapshot *noAuth = [DeskCreditsSnapshot new];
         DeskCreditsCenterSnapshot *noAuthCenter = [DeskCreditsCenterSnapshot centerWithMiniMax:noAuth];
@@ -811,27 +1218,27 @@ int main(int argc, const char *argv[]) {
             && [nm.statusText isEqualToString:@"未授权 · 点此授权"],
             @"未授权时 MiniMax 槽写未授权 · 点此授权");
 
-        // —— 视图：700×132、四槽等宽、主状态视觉正确 ——
+        // —— 视图：868×132、五槽等宽、主状态视觉正确 ——
         DeskCreditsView *view = [[DeskCreditsView alloc] initWithFrame:NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
         [view updateCenter:current];
-        Say(fabs(kCreditsViewWidth - 700.0) < 0.01 && fabs(kCreditsViewHeight - 132.0) < 0.01,
-            @"组件尺寸 700×132（删掉抬头/表尾，实际 %.0f×%.0f）", kCreditsViewWidth, kCreditsViewHeight);
-        Say([view slotCountForVerify] == 4, @"视图 4 个槽");
+        Say(fabs(kCreditsViewWidth - 868.0) < 0.01 && fabs(kCreditsViewHeight - 132.0) < 0.01,
+            @"组件尺寸 868×132（实际 %.0f×%.0f）", kCreditsViewWidth, kCreditsViewHeight);
+        Say([view slotCountForVerify] == 5, @"视图 5 个槽");
         NSRect r0 = [view slotRectForVerify:0];
-        NSRect r3 = [view slotRectForVerify:3];
+        NSRect r4 = [view slotRectForVerify:4];
         Say(fabs(NSMinX(r0) - 12.0) < 0.01, @"首槽距左 12pt（实际 %.1f）", NSMinX(r0));
         Say(fabs(NSMinY(r0) - 10.0) < 0.01, @"首槽距顶 10pt，没有抬头（实际 %.1f）", NSMinY(r0));
-        Say(fabs(NSMaxX(r3) - (kCreditsViewWidth - 12.0)) < 0.01,
-            @"末槽贴右 12pt（实际 %.1f）", NSMaxX(r3));
+        Say(fabs(NSMaxX(r4) - (kCreditsViewWidth - 12.0)) < 0.01,
+            @"末槽贴右 12pt（实际 %.1f）", NSMaxX(r4));
         Say(fabs(NSHeight(r0) - 114.0) < 0.01, @"槽高 114pt（实际 %.1f）", NSHeight(r0));
-        // 顶行右侧 54×20「打开」；签到胶囊下沉到状态行右侧
+        // 顶行右侧 34×20 外链图标；签到胶囊下沉到状态行右侧
         BOOL openOK = YES, pillRowOK = YES, noCross = YES, nameClear = YES;
         NSFont *nameFont = [NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold];
-        for (NSInteger i = 0; i < 4; i++) {
+        for (NSInteger i = 0; i < 5; i++) {
             NSRect t = [view slotRectForVerify:i];
             NSRect o = [view openRectForVerify:i];
             NSRect p = [view pillRectForVerify:i];
-            if (fabs(NSWidth(o) - 54.0) > 0.01 || fabs(NSHeight(o) - 20.0) > 0.01 ||
+            if (fabs(NSWidth(o) - 34.0) > 0.01 || fabs(NSHeight(o) - 20.0) > 0.01 ||
                 fabs(NSMinY(o) - (NSMinY(t) + 7.0)) > 0.01 ||
                 fabs(NSMaxX(o) - (NSMaxX(t) - 9.0)) > 0.01 ||
                 !NSContainsRect(t, o)) openOK = NO;
@@ -844,13 +1251,15 @@ int main(int argc, const char *argv[]) {
             CGFloat nw = [nm sizeWithAttributes:@{NSFontAttributeName: nameFont}].width;
             if (NSMinX(o) - (NSMinX(t) + 9.0) < nw + 4.0) nameClear = NO;
         }
-        Say(openOK, @"每槽顶行右侧 54×20「打开」按钮，位置正确");
+        Say(openOK, @"每槽顶行右侧 34×20 外链图标按钮，位置正确");
         Say(pillRowOK, @"每槽签到胶囊在状态行右侧（y=+63，13pt 高）");
         Say(noCross, @"打开按钮和签到胶囊命中区不重叠");
         Say(nameClear, @"平台名与打开按钮之间至少 4pt");
-        Say([[view openTextForVerify] isEqualToString:@"打开"], @"打开按钮文案是「打开」");
+        Say([[view openTextForVerify] isEqualToString:@"↗"]
+            && ![[view openTextForVerify] containsString:@"打开"],
+            @"打开按钮已去掉「打开」两字，改为 ↗ 矢量图标");
         BOOL even = YES, noOverlap = YES, inside = YES;
-        for (NSInteger i = 0; i < 4; i++) {
+        for (NSInteger i = 0; i < 5; i++) {
             NSRect r = [view slotRectForVerify:i];
             if (fabs(NSWidth(r) - NSWidth(r0)) > 0.01) even = NO;
             if (!NSContainsRect(view.bounds, r)) inside = NO;
@@ -859,15 +1268,16 @@ int main(int argc, const char *argv[]) {
                 if (NSMinX(r) - NSMaxX(prev) < -0.01) noOverlap = NO;
             }
         }
-        Say(even, @"4 槽等宽");
-        Say(noOverlap, @"4 槽不重叠");
-        Say(inside, @"4 槽都在组件内");
+        Say(even, @"5 槽等宽");
+        Say(noOverlap, @"5 槽不重叠");
+        Say(inside, @"5 槽都在组件内");
         Say([view platformNameForVerify:0].length > 0
             && [[view platformNameForVerify:0] isEqualToString:@"Trae"]
             && [[view platformNameForVerify:1] isEqualToString:@"WorkBuddy"]
             && [[view platformNameForVerify:2] isEqualToString:@"Qoder"]
-            && [[view platformNameForVerify:3] isEqualToString:@"MiniMax"],
-            @"槽位顺序 Trae → WorkBuddy → Qoder → MiniMax");
+            && [[view platformNameForVerify:3] isEqualToString:@"MiniMax"]
+            && [[view platformNameForVerify:4] isEqualToString:@"LongCat"],
+            @"槽位顺序 Trae → WorkBuddy → Qoder → MiniMax → LongCat");
         Say([[view statusTextForVerify:3] isEqualToString:@"已签 +1,000"],
             @"视图 MiniMax 状态：已签 +1,000");
         Say([[view balanceTextForVerify:3] isEqualToString:@"14,817"], @"视图 MiniMax 余额 14,817");
@@ -877,15 +1287,18 @@ int main(int argc, const char *argv[]) {
         Say([view visualForVerify:0] == DeskCreditsVisualLoginLife
             && [view visualForVerify:1] == DeskCreditsVisualStreak
             && [view visualForVerify:2] == DeskCreditsVisualClaim
-            && [view visualForVerify:3] == DeskCreditsVisualCycle,
-            @"四槽主状态视觉：登录态条 / 连签点 / 活动牌 / 轮次点");
-        Say([[view summaryTextForVerify] isEqualToString:@"1 已办 · 0 待办 · 3 待接入"],
-            @"视图汇总：1 已办 · 0 待办 · 3 待接入（实际 %@）", [view summaryTextForVerify]);
+            && [view visualForVerify:3] == DeskCreditsVisualCycle
+            && [view visualForVerify:4] == DeskCreditsVisualTokenPacks,
+            @"五槽主状态视觉：登录态条 / 连签点 / 活动牌 / 轮次点 / 资源包点");
+        Say([[view pillTextForVerify:4] isEqualToString:@"登录"],
+            @"LongCat 未登录药丸是登录，不是签到");
+        Say([[view summaryTextForVerify] isEqualToString:@"1 已办 · 0 待办 · 1 异常"],
+            @"视图汇总：1 已办 · 0 待办 · LongCat 1 未登录（实际 %@）", [view summaryTextForVerify]);
         Say([[view oldestSyncTextForVerify] containsString:@"最旧同步"]
             || [[view oldestSyncTextForVerify] isEqualToString:@"未同步"],
             @"视图表尾有最旧同步（%@）", [view oldestSyncTextForVerify]);
-        Say([[view tooltipTextForVerify] containsString:@"点顶行右侧「打开」启动"],
-            @"悬停详情提示顶行打开按钮");
+        Say([[view tooltipTextForVerify] containsString:@"点顶行右侧 ↗ 启动"],
+            @"悬停详情提示顶行外链图标按钮");
         Say([[view tooltipTextForVerify] containsString:@"点状态行右侧「签到」可手动补签"],
             @"悬停详情提示状态行签到胶囊");
 
@@ -901,8 +1314,8 @@ int main(int argc, const char *argv[]) {
         [view updateCenter:expiredCenter];
         Say([[view statusTextForVerify:3] containsString:@"点此授权"],
             @"登录过期视图提示点此授权（%@）", [view statusTextForVerify:3]);
-        Say([[view summaryTextForVerify] isEqualToString:@"0 已办 · 0 待办 · 1 异常"],
-            @"登录过期视图汇总：0 已办 · 0 待办 · 1 异常");
+        Say([[view summaryTextForVerify] isEqualToString:@"0 已办 · 0 待办 · 2 异常"],
+            @"登录过期视图汇总：0 已办 · 0 待办 · 2 异常");
 
         [view updateCenter:noAuthCenter];
         Say([[view statusTextForVerify:3] isEqualToString:@"未授权 · 点此授权"],
@@ -1003,7 +1416,7 @@ int main(int argc, const char *argv[]) {
             [[NSFileManager defaultManager] removeItemAtPath:dir error:NULL];
         }
 
-        // —— 记录行/最近签到视图：四槽独立、文案、新高、未接入不画 ——
+        // —— 记录行/最近签到视图：前四槽独立、文案、新高、未接入不画 ——
         {
             DeskCreditsView *recordView = [[DeskCreditsView alloc] initWithFrame:
                                           NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
@@ -1194,20 +1607,373 @@ int main(int argc, const char *argv[]) {
                               [root stringByAppendingPathComponent:@"credits_view.m"]
                                                        encoding:NSUTF8StringEncoding error:NULL];
             Say(csrc.length > 0, @"读到了 credits_view.m 源码（字体断言的前提）");
-            Say([csrc containsString:@"Mono(7.4, NSFontWeightRegular)"]
-                && [csrc containsString:@"systemFontOfSize:7.0 weight:NSFontWeightMedium"]
+            Say([csrc containsString:@"Mono(7.8, NSFontWeightMedium)"]
+                && [csrc containsString:@"systemFontOfSize:7.4 weight:NSFontWeightSemibold"]
                 && [csrc containsString:@"MonoDigits(9.2, NSFontWeightBold)"]
-                && [csrc containsString:@"Mono(6.8, NSFontWeightRegular)"]
-                && [csrc containsString:@"Mono(6.8, NSFontWeightMedium)"]
-                && [csrc containsString:@"systemFontOfSize:9.5 weight:NSFontWeightSemibold"]
-                && [csrc containsString:@"Mono(7.8, NSFontWeightMedium)"]
-                && [csrc containsString:@"Mono(8.0, NSFontWeightMedium)"]
-                && [csrc containsString:@"Mono(7.5, actionable ?"],
-                @"签到小字提档：计划 7.4 / 记录 7.0+9.2 / 状态 9.5 / 页脚 8.0 / 药丸 7.5");
-            Say([csrc containsString:@"colorWithAlphaComponent:0.70"]
-                && [csrc containsString:@"colorWithAlphaComponent:0.72"]
-                && [csrc containsString:@"colorWithAlphaComponent:0.68"],
-                @"签到副标签从 DeskMuted 提到 paper 0.68~0.72");
+                && [csrc containsString:@"Mono(7.2, NSFontWeightMedium)"]
+                && [csrc containsString:@"Mono(7.0, NSFontWeightSemibold)"]
+                && [csrc containsString:@"systemFontOfSize:11.0 weight:NSFontWeightSemibold"]
+                && [csrc containsString:@"Mono(8.0, NSFontWeightSemibold)"]
+                && [csrc containsString:@"Mono(8.0, actionable ?"],
+                @"签到小字清晰化：副行 / 记录 / 日期 / 平台名 / 底栏 / 药丸全提字重并适度提字号");
+            Say(![csrc containsString:@"NSFontWeightRegular"],
+                @"所有小字都不再使用 Regular 字重");
+            Say([csrc containsString:@"NSFont *footFont = Mono(8.0, NSFontWeightSemibold);"],
+                @"底栏守在 8.0，避免 Qoder 最长文案「明日 10:00 刷新」被截断");
+            Say([csrc containsString:@"colorWithAlphaComponent:0.86"]
+                && [csrc containsString:@"colorWithAlphaComponent:0.88"]
+                && [csrc containsString:@"colorWithAlphaComponent:0.90"],
+                @"签到副标签对比度提到 paper 0.86~0.90");
+            Say([csrc containsString:@"kOpenButtonWidth = 34.0"]
+                && [csrc containsString:@"NSBezierPath *arrow"]
+                && ![csrc containsString:@"kOpenButtonText"],
+                @"打开按钮 34×20 已矢量图标化，按钮上不再有文字");
+            Say(![csrc containsString:@"NSBezierPath *frame"],
+                @"外链图标已去掉方框，只留与卡片描边同档的细 ↗ 箭头");
+            Say([csrc containsString:@"drawExpiryBreathInRect"]
+                && [csrc containsString:@"CreditsExpiryBreath"]
+                && ![csrc containsString:@"drawExpiryTrackForSlot"],
+                @"到期动效是边框呼吸灯，不含掠光 dash 或底栏余量轨");
+            Say([csrc containsString:@"case DeskCreditsSlotKindSigned: return @\"已签到\""]
+                && [csrc containsString:@"case DeskCreditsSlotKindClaimed: return @\"已领取\""]
+                && [csrc containsString:@"case DeskCreditsSlotKindPending: return @\"签到\""],
+                @"胶囊：完成态写结果、待签仍是「签到」、Qoder 沿用「已领取」");
+        }
+
+        // —— MiniMax 三数值副行 + WorkBuddy 72h 到期积分 ——
+        {
+            NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+
+            Say(DeskWorkbuddyInExpiringWindow(now + 3600, now), @"到期窗口：1 小时后算入");
+            Say(DeskWorkbuddyInExpiringWindow(now + DeskWorkbuddyExpiringWindow, now),
+                @"到期窗口：正好 72h 算入（闭区间）");
+            Say(!DeskWorkbuddyInExpiringWindow(now + DeskWorkbuddyExpiringWindow + 1, now),
+                @"到期窗口：超过 72h 不算");
+            Say(!DeskWorkbuddyInExpiringWindow(now - 1, now), @"到期窗口：已过期不算");
+            Say(!DeskWorkbuddyInExpiringWindow(0, now), @"到期窗口：无到期时间不算");
+
+            NSDictionary *expiringJSON = @{
+                @"code": @0,
+                @"data": @{ @"Response": @{ @"Data": @{ @"Accounts": @[
+                    @{ @"PackageName": @"活动赠送",
+                       @"CapacitySizePrecise": @500, @"CapacityUsedPrecise": @100,
+                       @"CapacityRemainPrecise": @400,
+                       @"DeductionEndTime": @(now + 2 * 86400) },
+                    @{ @"PackageName": @"月度循环",
+                       @"CycleCapacitySizePrecise": @2000, @"CycleCapacityUsedPrecise": @500,
+                       @"CycleCapacityRemainPrecise": @1500,
+                       @"CycleEndTime": @(now + 86400),
+                       @"DeductionEndTime": @(now + 32 * 86400) },
+                    @{ @"PackageName": @"已过期包",
+                       @"CapacitySizePrecise": @900, @"CapacityUsedPrecise": @100,
+                       @"CapacityRemainPrecise": @800,
+                       @"DeductionEndTime": @(now - 86400) }
+                ] } } }
+            };
+            DeskWorkbuddySnapshot *ew = [DeskWorkbuddySnapshot new];
+            ew.hasToken = YES;
+            ew.host = @"www.codebuddy.cn";
+            ew.source = @"browser";
+            ew.phase = DeskWorkbuddyPhaseReady;
+            ew.hasStatus = YES;
+            ew.activityEnabled = YES;
+            ew.streakDays = 3;
+            ew.dailyCredit = 100;
+            ew.lastSyncAt = now;
+            NSError *ee = nil;
+            Say(DeskWorkbuddyApplyResource(ew, expiringJSON, &ee),
+                @"到期聚合 JSON 能解析（%@）", ee.localizedDescription ?: @"ok");
+            Say(fabs(ew.expiring3dAmount - 400) < 0.01,
+                @"只累计非循环包 400（实际 %.0f）", ew.expiring3dAmount);
+            Say(fabs(ew.expiring3dNearestAt - (now + 2 * 86400)) < 1.0,
+                @"最近到期取非循环包的 2 天后，不是循环包的 1 天后");
+            Say(fabs(ew.balance - 1900) < 0.01,
+                @"余额仍是 400 + 1,500 = 1,900，过期包排除（实际 %.0f）", ew.balance);
+            Say([ew.expiring3dDetail containsString:@"活动赠送"]
+                && [ew.expiring3dDetail containsString:@"抵扣截止"],
+                @"逐包明细写明活动赠送 / 抵扣截止（%@）", ew.expiring3dDetail);
+            Say([ew.expiring3dCycleResetText containsString:@"周期重置"],
+                @"循环包只提示周期重置，不进金额（%@）", ew.expiring3dCycleResetText);
+
+            DeskWorkbuddySnapshot *restored =
+                [DeskWorkbuddySnapshot snapshotWithDictionary:[ew dictionaryRepresentation]];
+            Say(fabs(restored.expiring3dAmount - 400) < 0.01
+                && [restored.expiring3dDetail isEqualToString:ew.expiring3dDetail]
+                && [restored.expiring3dCycleResetText isEqualToString:ew.expiring3dCycleResetText]
+                && fabs(restored.expiring3dNearestAt - ew.expiring3dNearestAt) < 0.01,
+                @"到期字段（含最近到期时间戳）序列化往返不丢");
+
+            NSDictionary *farJSON = LoadJSON([mock stringByAppendingPathComponent:
+                                              @"workbuddy_resource.json"]);
+            DeskWorkbuddySnapshot *fw = [DeskWorkbuddySnapshot new];
+            fw.hasToken = YES;
+            Say(DeskWorkbuddyApplyResource(fw, farJSON, NULL),
+                @"现有 mock（2030 / 2100 到期）能解析");
+            Say(fabs(fw.expiring3dAmount) < 0.01 && fw.expiring3dDetail.length == 0,
+                @"远期到期 → 空态：金额 0、无明细");
+
+            DeskCreditsSnapshot *mmBase = [DeskCreditsSnapshot new];
+            mmBase.authorized = YES;
+            DeskCreditsSnapshot *mmSnap = DeskCreditsSnapshotByApplyingStatus(mmBase, statusJSON, NULL);
+            DeskCreditsApplyMembership(mmSnap, balanceJSON, NULL);
+            DeskCreditsView *bv = [[DeskCreditsView alloc] initWithFrame:
+                                   NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
+            [bv updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:mmSnap
+                               trae:nil qoder:nil workbuddy:ew]];
+            NSString *sub = [bv subLineTextForVerify:3];
+            Say([sub containsString:@"免费 14,817"] && [sub containsString:@"购买 0"],
+                @"MiniMax 副行三段可断言：总额在主读数、免费/购买在副行（%@）", sub);
+            Say([[bv planTextForVerify:3] containsString:@"独立 OAuth"],
+                @"planLine 语义未被污染，仍是套餐 / 接入方式");
+            Say([[bv statusTextForVerify:3] isEqualToString:@"已签 +1,000"],
+                @"MiniMax 状态行不受副行改动影响");
+            Say([[bv pillTextForVerify:3] isEqualToString:@"已签到"],
+                @"完成态胶囊写「已签到」（%@）", [bv pillTextForVerify:3]);
+            Say(![[bv pillTextForVerify:4] containsString:@"已签到"],
+                @"LongCat 胶囊不参与完成态改造（%@）", [bv pillTextForVerify:4]);
+            Say([[bv expiringTextForVerify:1] isEqualToString:@"72h 400"],
+                @"WorkBuddy 状态行日期位显示 72h 400（%@）", [bv expiringTextForVerify:1]);
+            NSString *btip = [bv tooltipTextForVerify];
+            Say([btip containsString:@"72h 内到期 400 积分"], @"悬停：到期总额");
+            Say([btip containsString:@"活动赠送 400"], @"悬停：逐包明细");
+            Say([btip containsString:@"周期重置"], @"悬停：循环包单列提示");
+
+            [bv updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:mmSnap
+                               trae:nil qoder:nil workbuddy:fw]];
+            Say([[bv expiringTextForVerify:1] length] == 0
+                && ![[bv lastEventTextForVerify:1] containsString:@"72h"],
+                @"空态：不渲染任何到期文字，日期位与现状一致");
+
+            DeskCreditsSnapshot *unknown = [mmSnap copy];
+            unknown.freeBalance = -1;
+            unknown.purchasedBalance = -1;
+            DeskCreditsView *uv = [[DeskCreditsView alloc] initWithFrame:
+                                   NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
+            DeskCreditsCenterSnapshot *unknownCenter =
+                [DeskCreditsCenterSnapshot centerWithMiniMax:unknown];
+            [uv updateCenter:unknownCenter];
+            DeskCreditsSlot *unknownSlot = [unknownCenter slotForPlatform:DeskCreditsPlatformMiniMax];
+            Say([[uv subLineTextForVerify:3] isEqualToString:unknownSlot.planLine],
+                @"两个拆分值都未知 → 副行回退到套餐行");
+            unknown.freeBalance = 100;
+            [uv updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:unknown]];
+            Say([[uv subLineTextForVerify:3] containsString:@"购买 —"],
+                @"单个拆分值未知时写「—」，不写成 0");
+        }
+
+        // —— 到期动效：余量轨 / 灯脉冲 / 紧迫度分级 / 帧表停表 ——
+        {
+            NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+            DeskCreditsSlot *u = [DeskCreditsSlot new];
+            u.connected = YES;
+            u.kind = DeskCreditsSlotKindSigned;
+            u.balance = 1000;
+            u.expiring3dAmount = 40;
+            u.expiring3dNearestAt = now + 72 * 3600;
+            Say(DeskCreditsExpiryUrgency(u, now) == 0, @"剩 72h 且仅占 4%% → 静默，帧表不动");
+            u.expiring3dAmount = 80;
+            Say(DeskCreditsExpiryUrgency(u, now) == 1, @"剩 72h 但占 8%% → 呼吸 4s");
+            u.expiring3dAmount = 10;
+            u.expiring3dNearestAt = now + 36 * 3600;
+            Say(DeskCreditsExpiryUrgency(u, now) == 1, @"剩 36h → 呼吸 4s");
+            u.expiring3dNearestAt = now + 12 * 3600;
+            Say(DeskCreditsExpiryUrgency(u, now) == 2, @"剩 12h → 呼吸 2.5s");
+            u.expiring3dNearestAt = now - 60;
+            Say(DeskCreditsExpiryUrgency(u, now) == 0, @"已过期 → 静默");
+            u.expiring3dNearestAt = 0;
+            Say(DeskCreditsExpiryUrgency(u, now) == 0, @"无到期时间 → 静默");
+            u.expiring3dAmount = 0;
+            Say(!DeskCreditsSlotHasExpiring(u), @"无到期金额不算告警");
+            u.expiring3dAmount = 80;
+            u.kind = DeskCreditsSlotKindNeedsAuth;
+            Say(!DeskCreditsSlotHasExpiring(u), @"未授权态不算告警");
+
+            DeskCreditsSnapshot *m2 = [DeskCreditsSnapshot new];
+            m2.authorized = YES;
+            DeskCreditsSnapshot *mm2 = DeskCreditsSnapshotByApplyingStatus(m2, statusJSON, NULL);
+            DeskCreditsApplyMembership(mm2, balanceJSON, NULL);
+            DeskCreditsView *anim = [[DeskCreditsView alloc] initWithFrame:
+                                     NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
+            __block NSInteger wakes = 0;
+            anim.onAnimationNeeded = ^{ wakes++; };
+            [anim updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:mm2]];
+            Say(wakes == 0 && ![anim needsRedraw], @"无告警：不唤醒帧表且可停表");
+
+            DeskWorkbuddySnapshot *aw = [DeskWorkbuddySnapshot new];
+            aw.hasToken = YES;
+            aw.host = @"www.codebuddy.cn";
+            aw.phase = DeskWorkbuddyPhaseReady;
+            aw.hasStatus = YES;
+            aw.activityEnabled = YES;
+            aw.balance = 1900;
+            aw.expiring3dAmount = 400;
+            aw.expiring3dNearestAt = now + 36 * 3600;
+            aw.lastSyncAt = now;
+            [anim updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:mm2
+                                trae:nil qoder:nil workbuddy:aw]];
+            Say(wakes == 1, @"新告警出现时只唤醒一次帧表");
+            [anim tick:1.0 / 60.0];
+            Say([anim needsRedraw], @"呼吸期间帧表留着跑");
+            Say([anim needsDisplayNow], @"相位档位跳变时标脏");
+            Say(![anim needsDisplayNow], @"脏标记被消费，不重复重画");
+            NSRect rr = [anim expiryRedrawRect];
+            Say(NSWidth(rr) < kCreditsViewWidth / 2.0,
+                @"只重绘命中槽，不刷整块 868×132（实际 %.0f）", NSWidth(rr));
+            [anim setExpiryAnimationForVerify:0.35 urgency:1];
+            Say(![anim needsDisplayNow], @"钉住预览帧后不再标脏");
+
+            DeskWorkbuddySnapshot *quiet = [aw copy];
+            quiet.balance = 10000;                       // 400 / 10000 = 4%，静默档
+            quiet.expiring3dNearestAt = now + 72 * 3600;
+            DeskCreditsView *cross = [[DeskCreditsView alloc] initWithFrame:
+                                      NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
+            __block NSInteger crossWakes = 0;
+            cross.onAnimationNeeded = ^{ crossWakes++; };
+            [cross updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:mm2
+                                 trae:nil qoder:nil workbuddy:quiet]];
+            Say(crossWakes == 1 && ![cross needsRedraw],
+                @"静默档：新告警唤醒一次帧表，随后可停表");
+            quiet.expiring3dNearestAt = now + 36 * 3600;  // 时间跨进 24–48h 档
+            [cross updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:mm2
+                                 trae:nil qoder:nil workbuddy:quiet]];
+            Say(crossWakes == 2 && [cross needsRedraw],
+                @"跨进呼吸档时再次唤醒帧表，且不重播入场动画");
+
+            // LongCat：按 remainingToken 聚合 72h 内到期（相对当前时间构造，不依赖 mock 固定日期）
+            NSTimeInterval lcNow = [NSDate date].timeIntervalSince1970;
+            NSDateFormatter *lf = [NSDateFormatter new];
+            lf.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+            lf.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:28800];
+            lf.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+            NSString *lcEff = [lf stringFromDate:[NSDate dateWithTimeIntervalSince1970:lcNow - 86400]];
+            NSString *lcE1 = [lf stringFromDate:[NSDate dateWithTimeIntervalSince1970:lcNow + 34 * 3600]];
+            NSString *lcE2 = [lf stringFromDate:[NSDate dateWithTimeIntervalSince1970:lcNow + 67 * 3600]];
+            NSDictionary *lcJSON = @{
+                @"code": @0,
+                @"data": @{
+                    @"currentLot": @{ @"remainingToken": @81631, @"status": @"ACTIVE",
+                                      @"effectiveTime": lcEff, @"expireTime": lcE1 },
+                    @"otherLots": @[ @{ @"remainingToken": @5000000, @"status": @"ACTIVE",
+                                        @"effectiveTime": lcEff, @"expireTime": lcE2 } ]
+                }
+            };
+            DeskLongCatSnapshot *lc = [DeskLongCatSnapshot new];
+            Say(DeskLongCatApplySummary(lc, lcJSON, lcNow, NULL),
+                @"LongCat 两包都在 72h 内，能解析");
+            Say(fabs(lc.expiring3dAmount - 5081631) < 1.0,
+                @"LongCat 累计 5,081,631 TOKEN（实际 %.0f）", lc.expiring3dAmount);
+            Say(fabs(lc.expiring3dNearestAt - (lcNow + 34 * 3600)) < 2.0,
+                @"LongCat 最近到期取 34h 那包");
+            Say([lc.expiring3dDetail containsString:@"当前包"]
+                && [lc.expiring3dDetail containsString:@"待用包"],
+                @"LongCat 逐包明细齐全（%@）", lc.expiring3dDetail);
+            DeskLongCatSnapshot *lcBack =
+                [DeskLongCatSnapshot snapshotWithDictionary:[lc dictionaryRepresentation]];
+            Say(fabs(lcBack.expiring3dAmount - 5081631) < 1.0
+                && fabs(lcBack.expiring3dNearestAt - lc.expiring3dNearestAt) < 0.01
+                && [lcBack.expiring3dDetail isEqualToString:lc.expiring3dDetail],
+                @"LongCat 到期字段序列化往返不丢");
+
+            DeskLongCatSnapshot *lcs = [lc copy];
+            lcs.hasSession = YES;
+            lcs.phase = DeskLongCatPhaseReady;
+            lcs.balance = 5081631;
+            lcs.currentBalance = 81631;
+            lcs.queuedBalance = 5000000;
+            DeskCreditsCenterSnapshot *lcc =
+                [DeskCreditsCenterSnapshot centerWithMiniMax:mm2 trae:nil qoder:nil
+                                                   workbuddy:nil longcat:lcs];
+            DeskCreditsSlot *lslot = [lcc slotForPlatform:DeskCreditsPlatformLongCat];
+            Say(DeskCreditsSlotHasExpiring(lslot) && DeskCreditsExpiryUrgency(lslot, lcNow) > 0,
+                @"LongCat 槽命中到期告警与边框呼吸");
+            Say([lslot.footerText containsString:@"72h"]
+                && [lslot.footerText containsString:@"TOKEN"],
+                @"LongCat 底栏写 72h 金额（%@）", lslot.footerText);
+            // 底栏的到期金额要单独一段：只给金额染琥珀，单位 TOKEN 仍用纸色。
+            Say([lslot.footerExpiryAmount isEqualToString:@"72h 508.16万"]
+                && [lslot.footerText isEqualToString:@"72h 508.16万 TOKEN"],
+                @"LongCat 底栏到期金额单独成段（%@ / %@）",
+                lslot.footerExpiryAmount, lslot.footerText);
+            DeskCreditsView *lcview = [[DeskCreditsView alloc] initWithFrame:
+                                       NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
+            [lcview updateCenter:lcc];
+            Say([[lcview tooltipTextForVerify] containsString:@"72h 内到期 508.16万 TOKEN"],
+                @"LongCat 悬停详情写到期总额");
+            Say([[lcview footerExpiryAmountForVerify:4] isEqualToString:@"72h 508.16万"],
+                @"视图能取到底栏的到期金额段（%@）", [lcview footerExpiryAmountForVerify:4]);
+
+            // —— 多槽同时到期：每一格都要在自己的重绘区内，紧迫度取最急的那档 ——
+            // WorkBuddy(槽1) 剩 48h 走常规档，LongCat(槽4) 剩 10h 走紧急档。
+            // 现状只认第一个到期槽，LongCat 会落在重绘区外（灯卡住不呼吸），
+            // 且紧迫度被 WorkBuddy 稀释成常规档。
+            DeskWorkbuddySnapshot *wbExpiring = [DeskWorkbuddySnapshot new];
+            wbExpiring.hasToken = YES;
+            wbExpiring.host = @"www.codebuddy.cn";
+            wbExpiring.phase = DeskWorkbuddyPhaseReady;
+            wbExpiring.hasStatus = YES;
+            wbExpiring.balance = 1900;
+            wbExpiring.expiring3dAmount = 400;
+            wbExpiring.expiring3dNearestAt = now + 48 * 3600;
+            wbExpiring.lastSyncAt = now;
+            DeskLongCatSnapshot *lcUrgent = [lc copy];
+            lcUrgent.hasSession = YES;
+            lcUrgent.phase = DeskLongCatPhaseReady;
+            lcUrgent.balance = 5081631;
+            lcUrgent.currentBalance = 81631;
+            lcUrgent.queuedBalance = 5000000;
+            lcUrgent.expiring3dNearestAt = now + 10 * 3600;
+            DeskCreditsCenterSnapshot *multiCenter =
+                [DeskCreditsCenterSnapshot centerWithMiniMax:mm2 trae:nil qoder:nil
+                                                   workbuddy:wbExpiring longcat:lcUrgent];
+            DeskCreditsView *mv = [[DeskCreditsView alloc] initWithFrame:
+                                   NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
+            [mv updateCenter:multiCenter];
+            NSRect multiRedraw = [mv expiryRedrawRect];
+            Say(NSIntersectsRect(multiRedraw, [mv slotRectForVerify:4]),
+                @"多槽同时到期时 LongCat 也在重绘区内（重绘区 %@）", NSStringFromRect(multiRedraw));
+            Say(NSIntersectsRect(multiRedraw, [mv slotRectForVerify:1]),
+                @"多槽同时到期时 WorkBuddy 也在重绘区内");
+            Say([mv expiryUrgencyForVerify] == 2,
+                @"多槽同时到期时取最紧迫档（实际 %ld）", (long)[mv expiryUrgencyForVerify]);
+
+            NSString *msrc = [NSString stringWithContentsOfFile:
+                              [root stringByAppendingPathComponent:@"main.m"]
+                                                       encoding:NSUTF8StringEncoding error:NULL];
+            Say([msrc containsString:@"[cv tick:dt]"]
+                && [msrc containsString:@"setNeedsDisplayInRect:[cv expiryRedrawRect]"],
+                @"共享帧表已接入签到呼吸灯，且是局部重绘");
+
+            // 边框呼吸：相位随 tick 推进、钉帧可用、空态不出动画
+            [lcview updateCenter:lcc];
+            [lcview tick:1.0 / 60.0];
+            double ph1 = [lcview expirySheenPhaseForVerify:4];
+            for (int k = 0; k < 30; k++) [lcview tick:1.0 / 60.0];
+            double ph2 = [lcview expirySheenPhaseForVerify:4];
+            Say(ph1 >= 0 && ph2 > ph1 && ph2 < 1.0,
+                @"呼吸相位随帧表推进（%.3f → %.3f）", ph1, ph2);
+            [lcview setExpiryAnimationForVerify:0.35 urgency:2];
+            Say(fabs([lcview expirySheenPhaseForVerify:4] - 0.35) < 0.001
+                && [lcview expiryUrgencyForVerify] == 2,
+                @"预览可钉住呼吸相位与紧迫度");
+
+            // —— 到期光影：离屏真渲染一次，检查光影层数与球面高光 ——
+            // 探针统计的是「这一帧实际画了什么」，所以必须先渲染才有效。
+            [lcview setExpiryAnimationForVerify:0.35 urgency:2];
+            RenderCreditsView(lcview);
+            Say([lcview expiryHaloLayerCountForVerify] == 4,
+                @"到期光影是四层结构（外晕/内辉/光键/描边，实际 %ld 层）",
+                (long)[lcview expiryHaloLayerCountForVerify]);
+            Say([lcview expiryLampHasSpecularForVerify],
+                @"状态灯有球面高光，不再是硬边方块");
+            // 无告警时不画光影：层数归零，避免留下残影
+            [lcview updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:mm2]];
+            RenderCreditsView(lcview);
+            Say([lcview expiryHaloLayerCountForVerify] == 0
+                && ![lcview expiryLampHasSpecularForVerify],
+                @"无告警时不画到期光影");
+            [lcview updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:mm2]];
+            Say([lcview expirySheenPhaseForVerify:4] < 0 && [lcview expiryUrgencyForVerify] == 0,
+                @"无告警不出呼吸动画");
         }
 
         VerifyTraeRenew();

@@ -10,6 +10,17 @@
 static int gFail = 0;
 static int gPass = 0;
 
+@interface DeskPayRedrawProbe : DeskPayView
+@property (nonatomic, assign) NSUInteger redrawMarks;
+@end
+
+@implementation DeskPayRedrawProbe
+- (void)setNeedsDisplay:(BOOL)flag {
+    if (flag) self.redrawMarks++;
+    [super setNeedsDisplay:flag];
+}
+@end
+
 static void Check(BOOL ok, NSString *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -375,6 +386,180 @@ int main(int argc, const char *argv[]) {
               @"自定义月薪总额应按比例缩放：%.6f", custom.totalEarned);
         DeskPaySnapshot zero = DeskPayComputeWithHolidays(salDate, 0.0, cal, nil);
         Check(fabs(zero.dailyPay - def.dailyPay) < 1e-9, @"月薪≤0 应回退默认 13045：%.6f", zero.dailyPay);
+
+        // 工作日作息：默认值、严格输入、校验、存档往返与动态费率
+        DeskPaySchedule defaultSchedule = DeskPayDefaultSchedule();
+        Check(defaultSchedule.startSeconds == 8 * 3600 + 30 * 60 &&
+              defaultSchedule.breakStartSeconds == 11 * 3600 &&
+              defaultSchedule.breakEndSeconds == 11 * 3600 + 30 * 60 &&
+              defaultSchedule.endSeconds == 17 * 3600 && defaultSchedule.lunchEnabled,
+              @"默认作息必须保持 08:30–17:00 / 11:00–11:30");
+        Check(DeskPayValidateSchedule(defaultSchedule, nil), @"默认作息必须通过校验");
+
+        DeskPaySchedule oneMinuteSchedule = { .startSeconds = 9 * 3600,
+                                              .endSeconds = 9 * 3600 + 60,
+                                              .lunchEnabled = NO };
+        Check(DeskPayValidateSchedule(oneMinuteSchedule, nil), @"恰好 1 分钟有效工时必须通过");
+        DeskPaySchedule underOneMinuteSchedule = { .startSeconds = 9 * 3600,
+                                                   .endSeconds = 9 * 3600 + 59,
+                                                   .lunchEnabled = NO };
+        Check(!DeskPayValidateSchedule(underOneMinuteSchedule, nil), @"不足 1 分钟有效工时必须拒绝");
+        DeskPaySchedule unalignedSchedule = { .startSeconds = 9 * 3600,
+                                              .breakStartSeconds = 12 * 3600 + 30,
+                                              .breakEndSeconds = 13 * 3600,
+                                              .endSeconds = 19 * 3600,
+                                              .lunchEnabled = YES };
+        Check(!DeskPayValidateSchedule(unalignedSchedule, nil), @"作息边界必须对齐整分钟");
+
+        DeskPaySchedule customSchedule;
+        memset(&customSchedule, 0, sizeof customSchedule);
+        NSError *scheduleErr = nil;
+        Check(DeskPayScheduleFromInputs(@"09:00", @"12:00", @"13:00", @"19:00", YES,
+                                        &customSchedule, &scheduleErr) &&
+              customSchedule.startSeconds == 9 * 3600 &&
+              customSchedule.breakStartSeconds == 12 * 3600 &&
+              customSchedule.breakEndSeconds == 13 * 3600 &&
+              customSchedule.endSeconds == 19 * 3600,
+              @"自定义作息解析失败：%@", scheduleErr);
+        Check(DeskPayValidateSchedule(customSchedule, nil), @"有序且午休完整落在工作日内必须通过");
+
+        DeskPaySchedule rejectedSchedule;
+        memset(&rejectedSchedule, 0, sizeof rejectedSchedule);
+        scheduleErr = nil;
+        Check(!DeskPayScheduleFromInputs(@"09:00", @"12:00", @"13:00", @"08:00", YES,
+                                         &rejectedSchedule, &scheduleErr) && scheduleErr != nil,
+              @"下班早于上班必须拒绝：%@", scheduleErr);
+        scheduleErr = nil;
+        Check(!DeskPayScheduleFromInputs(@"09:00", @"08:00", @"13:00", @"19:00", YES,
+                                         &rejectedSchedule, &scheduleErr) && scheduleErr != nil,
+              @"午休早于上班必须拒绝：%@", scheduleErr);
+        scheduleErr = nil;
+        Check(!DeskPayScheduleFromInputs(@"09:00", @"09:00", @"19:00", @"19:00", YES,
+                                         &rejectedSchedule, &scheduleErr) && scheduleErr != nil,
+              @"午休占满工作日必须拒绝：%@", scheduleErr);
+        DeskPaySchedule ignoredLunchSchedule;
+        memset(&ignoredLunchSchedule, 0, sizeof ignoredLunchSchedule);
+        scheduleErr = nil;
+        Check(DeskPayScheduleFromInputs(@"09:00", @"bad", @"bad", @"18:00", NO,
+                                        &ignoredLunchSchedule, &scheduleErr),
+              @"关闭午休时必须忽略午休输入：%@", scheduleErr);
+        DeskPaySchedule preservedLunchSchedule;
+        memset(&preservedLunchSchedule, 0, sizeof preservedLunchSchedule);
+        Check(DeskPayScheduleFromInputs(@"09:00", @"12:00", @"13:00", @"18:00", NO,
+                                        &preservedLunchSchedule, NULL) &&
+              preservedLunchSchedule.breakStartSeconds == 12 * 3600 &&
+              preservedLunchSchedule.breakEndSeconds == 13 * 3600,
+              @"关闭午休时仍应保留可恢复的午休时间");
+
+        NSString *encodedSchedule = DeskPayScheduleString(customSchedule);
+        DeskPaySchedule decodedSchedule;
+        memset(&decodedSchedule, 0, sizeof decodedSchedule);
+        scheduleErr = nil;
+        Check(DeskPayScheduleFromString(encodedSchedule, &decodedSchedule, &scheduleErr) &&
+              decodedSchedule.startSeconds == customSchedule.startSeconds &&
+              decodedSchedule.breakStartSeconds == customSchedule.breakStartSeconds &&
+              decodedSchedule.breakEndSeconds == customSchedule.breakEndSeconds &&
+              decodedSchedule.endSeconds == customSchedule.endSeconds &&
+              decodedSchedule.lunchEnabled == customSchedule.lunchEnabled,
+              @"作息存档往返失败：%@ / %@", encodedSchedule, scheduleErr);
+        scheduleErr = nil;
+        Check(!DeskPayScheduleFromString(@"09:00|bad|13:00|19:00|1", &decodedSchedule, &scheduleErr),
+              @"损坏存档必须拒绝：%@", scheduleErr);
+
+        NSDate *customMorning = [df dateFromString:@"2026-11-18 10:00:00"];
+        DeskPaySnapshot customMorningSnap = DeskPayComputeWithSchedule(customMorning, salary, cal, nil,
+                                                                       customSchedule);
+        CheckNear(customMorningSnap.effectiveSeconds, 9 * 3600.0, @"effectiveSeconds", @"自定义上午");
+        CheckNear(customMorningSnap.elapsedSeconds, 3600.0, @"elapsedSeconds", @"自定义上午");
+        CheckNear(customMorningSnap.hourlyPay, (salary / 21.0) / 9.0, @"hourlyPay", @"自定义上午");
+        CheckNear(customMorningSnap.perSecond, (salary / 21.0) / (9 * 3600.0), @"perSecond", @"自定义上午");
+
+        NSDate *customLunch = [df dateFromString:@"2026-11-18 12:30:00"];
+        DeskPaySnapshot customLunchSnap = DeskPayComputeWithSchedule(customLunch, salary, cal, nil,
+                                                                     customSchedule);
+        Check(customLunchSnap.phase == DeskPayPhaseBreak && customLunchSnap.isBreakWindow,
+              @"自定义午休必须进入冻结相位");
+        CheckNear(customLunchSnap.elapsedSeconds, 3 * 3600.0, @"elapsedSeconds", @"自定义午休");
+        Check(customLunchSnap.perSecond == 0.0, @"自定义午休每秒必须为 0");
+
+        NSDate *customAfternoon = [df dateFromString:@"2026-11-18 14:30:00"];
+        DeskPaySnapshot customAfternoonSnap = DeskPayComputeWithSchedule(customAfternoon, salary, cal, nil,
+                                                                         customSchedule);
+        CheckNear(customAfternoonSnap.elapsedSeconds, 4.5 * 3600.0, @"elapsedSeconds", @"自定义下午");
+        CheckNear(customAfternoonSnap.todayEarned,
+                  customAfternoonSnap.dailyPay * 4.5 / 9.0, @"todayEarned", @"自定义下午");
+
+        NSDate *customDone = [df dateFromString:@"2026-11-18 19:00:00"];
+        DeskPaySnapshot customDoneSnap = DeskPayComputeWithSchedule(customDone, salary, cal, nil,
+                                                                    customSchedule);
+        Check(customDoneSnap.phase == DeskPayPhaseAfterWork, @"自定义下班边界必须进入下班相位");
+        CheckNear(customDoneSnap.elapsedSeconds, 9 * 3600.0, @"elapsedSeconds", @"自定义下班");
+        CheckNear(customDoneSnap.remainingSeconds, 0.0, @"remainingSeconds", @"自定义下班");
+        NSDate *customNext = [df dateFromString:@"2026-11-19 09:00:00"];
+        CheckNear(customDoneSnap.secondsToNextPhase, [customNext timeIntervalSinceDate:customDone],
+                  @"secondsToNextPhase", @"自定义下班调度");
+
+        DeskPaySchedule noLunchSchedule;
+        memset(&noLunchSchedule, 0, sizeof noLunchSchedule);
+        Check(DeskPayScheduleFromInputs(@"09:00", @"", @"", @"18:00", NO,
+                                        &noLunchSchedule, NULL), @"无午休作息解析必须通过");
+        NSDate *noLunchNow = [df dateFromString:@"2026-11-18 13:30:00"];
+        DeskPaySnapshot noLunchSnap = DeskPayComputeWithSchedule(noLunchNow, salary, cal, nil,
+                                                                 noLunchSchedule);
+        CheckNear(noLunchSnap.effectiveSeconds, 9 * 3600.0, @"effectiveSeconds", @"无午休");
+        CheckNear(noLunchSnap.elapsedSeconds, 4.5 * 3600.0, @"elapsedSeconds", @"无午休");
+        CheckNear(noLunchSnap.hourlyPay, (salary / 21.0) / 9.0, @"hourlyPay", @"无午休");
+
+        DeskPaySchedule invalidSchedule;
+        memset(&invalidSchedule, 0, sizeof invalidSchedule);
+        NSDate *fallbackNow = [df dateFromString:@"2026-11-18 10:00:00"];
+        DeskPaySnapshot fallbackSnap = DeskPayComputeWithSchedule(fallbackNow, salary, cal, nil,
+                                                                  invalidSchedule);
+        CheckNear(fallbackSnap.effectiveSeconds, 28800.0, @"effectiveSeconds", @"非法作息回退");
+        CheckNear(fallbackSnap.elapsedSeconds, 5400.0, @"elapsedSeconds", @"非法作息回退");
+
+        Check([DeskPayScheduleSummaryText(customSchedule)
+               isEqualToString:@"09:00–19:00 · 午休 12:00–13:00"],
+              @"作息菜单摘要错误：%@", DeskPayScheduleSummaryText(customSchedule));
+        Check([DeskPayTimeText(9 * 3600) isEqualToString:@"09:00"] &&
+              [DeskPayTimeText(23 * 3600 + 59 * 60) isEqualToString:@"23:59"],
+              @"作息时间文本格式化错误");
+        NSInteger parsedTime = -1;
+        Check(DeskPayParseTimeText(@"09:00", &parsedTime) && parsedTime == 9 * 3600,
+              @"单时间严格解析 09:00");
+        Check(!DeskPayParseTimeText(@"9:00", &parsedTime) &&
+              !DeskPayParseTimeText(@"24:00", &parsedTime) &&
+              !DeskPayParseTimeText(@"12:60", &parsedTime),
+              @"单时间解析拒绝非 HH:mm 或越界值");
+        Check([DeskPayScheduleBasisText(customSchedule)
+               isEqualToString:@"09:00–19:00 · 12:00–13:00 冻结 · 9 小时 · 假日带薪"],
+              @"自定义悬停口径错误：%@", DeskPayScheduleBasisText(customSchedule));
+        Check([DeskPayScheduleBasisText(noLunchSchedule)
+               isEqualToString:@"09:00–18:00 · 无午休 · 9 小时 · 假日带薪"],
+              @"无午休悬停口径错误：%@", DeskPayScheduleBasisText(noLunchSchedule));
+        hover.schedule = customSchedule;
+        Check([[hover basisLine] isEqualToString:DeskPayScheduleBasisText(customSchedule)],
+              @"悬停视图必须使用快照作息：%@", [hover basisLine]);
+        hover.phase = DeskPayPhaseHoliday;
+        hover.isBreakWindow = YES;
+        hover.perSecond = 0.0;
+        Check([[hover perSecondLine] hasSuffix:@"（午休冻结）"],
+              @"法定假日午休也必须显示冻结提示：%@", [hover perSecondLine]);
+        DeskPayRedrawProbe *holidayView = [[DeskPayRedrawProbe alloc]
+            initWithFrame:NSMakeRect(0, 0, kPayViewWidth, kPayViewHeight)];
+        DeskPaySnapshot holidayBefore;
+        memset(&holidayBefore, 0, sizeof holidayBefore);
+        holidayBefore.isHoliday = YES;
+        holidayBefore.phase = DeskPayPhaseHoliday;
+        holidayBefore.isBreakWindow = YES;
+        holidayBefore.schedule = customSchedule;
+        [holidayView updateSnapshot:holidayBefore];
+        NSUInteger marksBefore = holidayView.redrawMarks;
+        DeskPaySnapshot holidayAfter = holidayBefore;
+        holidayAfter.isBreakWindow = NO;
+        [holidayView updateSnapshot:holidayAfter];
+        Check(holidayView.redrawMarks == marksBefore + 1,
+              @"法定假日午休结束，即使文本相同也必须请求重画冻结色");
 
         printf("verify_pay: %d 通过, %d 失败（%lu 个时刻）\n",
                gPass, gFail, (unsigned long)vectors.count);

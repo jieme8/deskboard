@@ -1,6 +1,6 @@
 // 金钱计数器的唯一计算实现：只依赖 Foundation，不读时钟、不碰 AppKit。
 // 规则：月薪 13045；日薪 = 月薪 / 当月计薪天数（周一至周五 + 调休上班日；
-// 法定假日落在工作日照薪逐秒，落在周末不计）；08:30–17:00 累计，11:00–11:30 冻结，全天有效 8 小时。
+// 法定假日落在工作日照薪逐秒，落在周末不计）；工作日作息可配置，午休冻结。
 // holidays 传 nil = 历史口径（纯周一至周五），供无日历年份与旧向量对账。
 #import <Foundation/Foundation.h>
 #import "holiday_calendar.h"
@@ -9,12 +9,34 @@ NS_ASSUME_NONNULL_BEGIN
 
 extern const double kDeskPayMonthlySalary;   // 13045
 
+typedef struct {
+    NSInteger startSeconds;
+    NSInteger breakStartSeconds;
+    NSInteger breakEndSeconds;
+    NSInteger endSeconds;
+    BOOL lunchEnabled;
+} DeskPaySchedule;
+
+DeskPaySchedule DeskPayDefaultSchedule(void);
+BOOL DeskPayScheduleFromInputs(NSString *start, NSString *breakStart, NSString *breakEnd,
+                               NSString *end, BOOL lunchEnabled,
+                               DeskPaySchedule *_Nullable outSchedule,
+                               NSError *_Nullable *_Nullable err);
+BOOL DeskPayValidateSchedule(DeskPaySchedule schedule, NSError *_Nullable *_Nullable err);
+NSString *DeskPayScheduleString(DeskPaySchedule schedule);
+BOOL DeskPayScheduleFromString(NSString *encoded, DeskPaySchedule *_Nullable outSchedule,
+                               NSError *_Nullable *_Nullable err);
+NSString *DeskPayScheduleSummaryText(DeskPaySchedule schedule);
+NSString *DeskPayScheduleBasisText(DeskPaySchedule schedule);
+NSString *DeskPayTimeText(NSInteger secondsOfDay);
+BOOL DeskPayParseTimeText(NSString *input, NSInteger *outSecondsOfDay);
+
 typedef NS_ENUM(NSInteger, DeskPayPhase) {
     DeskPayPhaseOffDay = 0,   // 休息日
-    DeskPayPhaseBeforeWork,   // 工作日 08:30 前
-    DeskPayPhaseWorking,      // 08:30–11:00 / 11:30–17:00
-    DeskPayPhaseBreak,        // 11:00–11:30
-    DeskPayPhaseAfterWork,    // 17:00 后
+    DeskPayPhaseBeforeWork,   // 工作日上班前
+    DeskPayPhaseWorking,      // 工作日有效工作区间
+    DeskPayPhaseBreak,        // 工作日午休
+    DeskPayPhaseAfterWork,    // 工作日下班后
     DeskPayPhaseHoliday,      // 法定假日（带薪：工作日逐秒进账，周末不计）
 };
 
@@ -31,7 +53,10 @@ typedef struct {
     NSInteger year, month, day;   // 当前日期，视图日期行用
     NSInteger weekday;            // 1=周日 … 7=周六（NSCalendar 口径）
     double dailyPay, hourlyPay, perSecond;
-    double elapsedSeconds;        // 0…28800，已扣 11:00–11:30
+    double effectiveSeconds;
+    BOOL isBreakWindow;
+    DeskPaySchedule schedule;
+    double elapsedSeconds;        // 0…effectiveSeconds，已扣午休
     double remainingSeconds;
     double todayEarned, totalEarned, yearEarned;
     NSInteger totalPaidDays;      // 当月计薪天数（周一至周五 + 调休上班日）
@@ -49,6 +74,10 @@ DeskPaySnapshot DeskPayCompute(NSDate *now, double monthlySalary, NSCalendar *_N
 DeskPaySnapshot DeskPayComputeWithHolidays(NSDate *now, double monthlySalary,
                                            NSCalendar *_Nullable calendar,
                                            DeskHolidayCalendar *_Nullable holidays);
+DeskPaySnapshot DeskPayComputeWithSchedule(NSDate *now, double monthlySalary,
+                                          NSCalendar *_Nullable calendar,
+                                          DeskHolidayCalendar *_Nullable holidays,
+                                          DeskPaySchedule schedule);
 
 NSString *DeskPayMoneyText(double v);            // "7,959.00"（无货币符）
 // 月薪输入解析：容忍 ¥/￥/千分位逗号/空格；须为 (0, 1e7] 的有限十进制数，否则 NO+中文原因。

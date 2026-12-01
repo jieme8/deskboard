@@ -72,6 +72,7 @@ typedef NS_ENUM(NSInteger, DeskCreditsPlatform) {
     DeskCreditsPlatformTrae,
     DeskCreditsPlatformWorkBuddy,
     DeskCreditsPlatformQoder,
+    DeskCreditsPlatformLongCat,
 };
 
 typedef NS_ENUM(NSInteger, DeskCreditsSlotKind) {
@@ -82,6 +83,9 @@ typedef NS_ENUM(NSInteger, DeskCreditsSlotKind) {
     DeskCreditsSlotKindNeedsAuth,         // 未授权 / 登录过期
     DeskCreditsSlotKindError,             // 领取失败 / 接口异常
     DeskCreditsSlotKindWorking,           // 同步中 / 领取中
+    DeskCreditsSlotKindReady,             // 只读额度已就绪（LongCat）
+    DeskCreditsSlotKindWarning,           // 只读额度较低 / 即将到期
+    DeskCreditsSlotKindStale,             // 只读额度使用旧快照
 };
 
 // 每个平台的主状态视觉不同：MiniMax 轮次点、Trae 登录态条、
@@ -92,6 +96,7 @@ typedef NS_ENUM(NSInteger, DeskCreditsVisualKind) {
     DeskCreditsVisualLoginLife,
     DeskCreditsVisualStreak,
     DeskCreditsVisualClaim,
+    DeskCreditsVisualTokenPacks,
 };
 
 // 90 天记录尺的一格：按位组合。没有采样 = 0；峰值日/今天可以同时成立。
@@ -112,6 +117,9 @@ typedef NS_OPTIONS(NSInteger, DeskCreditsRecordRailFlag) {
 @property (nonatomic, copy) NSString *planLine;          // 副行：套餐 / 版本 / 接入方式
 @property (nonatomic, copy) NSString *statusText;        // 今日结果
 @property (nonatomic, copy) NSString *footerText;        // 平台专属底部提示
+// 底栏里「因到期而发琥珀」的那一段（LongCat 的「72h N」），空串 = 无。
+// 拆出来是为了只给金额染色，单位（TOKEN）仍用纸色——整段染色会读成「TOKEN 也要到期」。
+@property (nonatomic, copy) NSString *footerExpiryAmount;
 @property (nonatomic, assign) DeskCreditsVisualKind visual;
 // cycleStates: 0 未签 / 1 已签 / 2 今天已签 / 3 今天待签
 @property (nonatomic, copy) NSArray<NSNumber *> *cycleStates;
@@ -122,11 +130,26 @@ typedef NS_OPTIONS(NSInteger, DeskCreditsRecordRailFlag) {
 @property (nonatomic, assign) double loginTotalDays;
 @property (nonatomic, assign) BOOL loginWarn;
 @property (nonatomic, assign) NSInteger claimCount;      // <0 未知 / 占位
+@property (nonatomic, assign) NSInteger packCount;       // LongCat 有效资源包数
+@property (nonatomic, assign) double currentBalance;     // LongCat 当前消耗包，<0 未知
+@property (nonatomic, assign) double queuedBalance;      // LongCat 待消耗包，<0 未知
+@property (nonatomic, assign) NSTimeInterval nearestExpiryAt;
 @property (nonatomic, assign) BOOL deviceReady;
 @property (nonatomic, assign) NSTimeInterval lastSyncAt;
 @property (nonatomic, copy) NSString *authActionTitle;   // 菜单里的接入动作
 @property (nonatomic, copy) NSString *hint;              // 平台约束提示
 @property (nonatomic, copy) NSArray<NSString *> *actionTitles;
+
+// —— 余额拆分（MiniMax 三数值副行）——
+// 独立字段，不占用 planLine：planLine 在 tooltip / verify / README 里表示「套餐 / 接入方式」。
+@property (nonatomic, assign) double freeBalance;         // <0 未知
+@property (nonatomic, assign) double purchasedBalance;    // <0 未知
+
+// —— 最近 72h 到期积分（WorkBuddy）——
+@property (nonatomic, assign) double expiring3dAmount;   // <=0 无到期 / 未知
+@property (nonatomic, assign) NSTimeInterval expiring3dNearestAt; // 最近一笔抵扣截止，0 = 未知
+@property (nonatomic, copy) NSString *expiring3dDetail;  // 悬停逐包明细，空串 = 无
+@property (nonatomic, copy) NSString *expiring3dCycleResetText; // 循环包周期重置提示，空串 = 无
 
 // —— 90 天总积分纪录 + 最后一次签到事件（main 用本地记录填充） ——
 @property (nonatomic, assign) double recordMax;          // <0 = 没有记录 / 未知
@@ -141,6 +164,7 @@ typedef NS_OPTIONS(NSInteger, DeskCreditsRecordRailFlag) {
 @class DeskTraeSnapshot;
 @class DeskQoderSnapshot;
 @class DeskWorkbuddySnapshot;
+@class DeskLongCatSnapshot;
 
 @interface DeskCreditsCenterSnapshot : NSObject
 @property (nonatomic, copy) NSArray<DeskCreditsSlot *> *slots;
@@ -148,6 +172,7 @@ typedef NS_OPTIONS(NSInteger, DeskCreditsRecordRailFlag) {
 @property (nonatomic, strong, nullable) DeskTraeSnapshot *trae;
 @property (nonatomic, strong, nullable) DeskQoderSnapshot *qoder;
 @property (nonatomic, strong, nullable) DeskWorkbuddySnapshot *workbuddy;
+@property (nonatomic, strong, nullable) DeskLongCatSnapshot *longcat;
 @property (nonatomic, assign) NSInteger connectedCount;
 @property (nonatomic, assign) NSInteger doneCount;       // 已签 + 已领
 @property (nonatomic, assign) NSInteger pendingCount;
@@ -158,6 +183,11 @@ typedef NS_OPTIONS(NSInteger, DeskCreditsRecordRailFlag) {
                              trae:(nullable DeskTraeSnapshot *)t
                             qoder:(nullable DeskQoderSnapshot *)q
                         workbuddy:(nullable DeskWorkbuddySnapshot *)w;
++ (instancetype)centerWithMiniMax:(DeskCreditsSnapshot *)m
+                             trae:(nullable DeskTraeSnapshot *)t
+                            qoder:(nullable DeskQoderSnapshot *)q
+                        workbuddy:(nullable DeskWorkbuddySnapshot *)w
+                          longcat:(nullable DeskLongCatSnapshot *)l;
 // 设计预览/断言用：MiniMax 保持真实数据，另外三槽填满示例状态
 + (instancetype)previewFullCenterWithMiniMax:(DeskCreditsSnapshot *)m;
 - (DeskCreditsSlot *)slotForPlatform:(DeskCreditsPlatform)p;
@@ -179,6 +209,13 @@ typedef NS_ENUM(NSInteger, DeskCreditsClaimOutcome) {
 @end
 
 // —— 纯函数：绘制、命令行和校验共用同一套口径 ——
+// 到期告警：绘制、命令行、校验共用同一套判定口径。
+// urgency 0 = 静默（无告警 / 剩 >48h 且占比 <5%）、1 = 巡光 8s、2 = 巡光 5s。
+#define DeskCreditsExpiringWindow (72.0 * 3600.0)  // 滚动 72h；用宏保证各处都是编译期常量
+BOOL DeskCreditsInExpiringWindow(NSTimeInterval expiry, NSTimeInterval now);
+BOOL DeskCreditsSlotHasExpiring(DeskCreditsSlot *s);
+NSInteger DeskCreditsExpiryUrgency(DeskCreditsSlot *s, NSTimeInterval now);
+
 NSString *DeskCreditsFormatPoints(double v);          // -1/NaN → "—"
 NSString *DeskCreditsFormatSignedPoints(double v);    // "+1,000" / "—"
 NSString *DeskCreditsDayKey(NSTimeInterval t);        // UTC+8 的日期

@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>金钱计数器 · 每月薪资确认领取 高保真设计稿 v5</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%230a0e16'/%3E%3Ccircle cx='8' cy='8' r='4' fill='%2300f0ff'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#04060c; --panel:#0a0e16; --panel2:#0d121c;
+  --cyan:#00f0ff; --magenta:#ff2bd6; --gold:#ffd54a;
+  --paper:#e6f2f6; --muted:#7f8c94; --line:rgba(0,240,255,.16);
+  --font:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --ease:cubic-bezier(.22,1,.36,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--paper);font-family:var(--font);
+  -webkit-font-smoothing:antialiased;line-height:1.5;
+  background-image:radial-gradient(900px 420px at 50% -12%,rgba(0,240,255,.055),transparent 70%)}
+.wrap{max-width:1080px;margin:0 auto;padding:30px 24px 64px}
+header{border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:24px}
+.kicker{color:var(--cyan);font-size:11px;letter-spacing:.22em;text-transform:uppercase;margin-bottom:9px}
+h1{font-size:22px;font-weight:500;letter-spacing:.02em}
+h1 span{color:var(--magenta)}
+.sub{color:var(--muted);font-size:12px;margin-top:8px}
+.sub b{color:var(--paper);font-weight:500}
+.section-label{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin:26px 0 12px}
+.scenes{display:flex;gap:9px;flex-wrap:wrap}
+.scene{cursor:pointer;border:1px solid rgba(255,255,255,.12);background:var(--panel);
+  color:var(--muted);font-family:var(--font);font-size:12px;padding:9px 16px;border-radius:999px;
+  transition:border-color .25s var(--ease),color .25s var(--ease),background .25s var(--ease),transform .25s var(--ease)}
+.scene:hover{border-color:rgba(0,240,255,.45);color:var(--paper);transform:translateY(-1px)}
+.scene.on{border-color:var(--cyan);color:var(--cyan);background:rgba(0,240,255,.08);
+  box-shadow:0 0 0 1px rgba(0,240,255,.14),0 0 18px rgba(0,240,255,.10)}
+.scene .dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:8px;vertical-align:1px;background:currentColor}
+.demo{display:grid;grid-template-columns:auto 1fr;gap:34px;align-items:start;
+  background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:28px 30px;margin-top:16px}
+.stage-wrap{display:flex;flex-direction:column;align-items:center;gap:14px}
+.status{font-size:12px;color:var(--cyan);border:1px solid var(--line);border-radius:999px;
+  padding:6px 14px;background:rgba(0,240,255,.05);white-space:nowrap;
+  transition:color .3s,border-color .3s,background .3s}
+.status.deduct{color:var(--magenta);border-color:rgba(255,43,214,.3);background:rgba(255,43,214,.05)}
+.stage{width:544px;height:328px;position:relative}
+.card{position:absolute;width:272px;height:164px;top:0;left:0;transform:scale(2);transform-origin:top left;
+  background:linear-gradient(150deg,#121a24 0%,#0b1119 55%,#080d14 100%);
+  border:1px solid rgba(0,240,255,.16);border-radius:14px;overflow:visible;
+  box-shadow:0 24px 60px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.03)}
+.card::before{content:"";position:absolute;inset:0;border-radius:14px;pointer-events:none;
+  background:repeating-linear-gradient(0deg,rgba(255,255,255,.013) 0 1px,transparent 1px 3px);opacity:.5}
+.reticle{position:absolute;width:13px;height:13px;border-color:rgba(0,240,255,.45);border-style:solid;border-width:0;z-index:2}
+.r-tl{top:6px;left:6px;border-top-width:1.2px;border-left-width:1.2px}
+.r-tr{top:6px;right:6px;border-top-width:1.2px;border-right-width:1.2px}
+.r-bl{bottom:6px;left:6px;border-bottom-width:1.2px;border-left-width:1.2px}
+.r-br{bottom:6px;right:6px;border-bottom-width:1.2px;border-right-width:1.2px}
+.el{position:absolute;white-space:nowrap}
+.date{left:14px;top:12px;font-size:10px;font-weight:500;color:rgba(230,242,246,.82)}
+.pill{right:14px;top:10px;height:15px;display:flex;align-items:center;padding:0 8px;border-radius:7px;
+  font-size:8.5px;font-weight:600;letter-spacing:.03em;color:var(--cyan);
+  background:rgba(0,240,255,.10);border:1px solid rgba(0,240,255,.45)}
+.eye{position:absolute;right:58px;top:10px;width:14px;height:14px;border-radius:7px;cursor:pointer;
+  background:rgba(255,255,255,.05);border:1px solid rgba(0,240,255,.45);color:var(--cyan);
+  display:flex;align-items:center;justify-content:center;padding:0;z-index:3;
+  transition:transform .25s var(--ease),box-shadow .25s var(--ease)}
+.eye:hover{transform:scale(1.14);box-shadow:0 0 8px rgba(0,240,255,.4)}
+.eye svg{width:9px;height:9px}
+.amount{left:14px;top:26px;font-size:20px;font-weight:700;line-height:28px;color:var(--gold);
+  letter-spacing:.4px;text-shadow:0 1px 2px rgba(0,0,0,.9);transition:opacity .35s,filter .35s,color .35s}
+.amount.deduct{color:var(--magenta)}
+.amount.mask{opacity:0;filter:blur(3px)}
+.maskText{left:14px;top:26px;font-size:20px;font-weight:700;line-height:28px;color:#5f6b73;
+  letter-spacing:1px;opacity:0;transition:opacity .35s}
+.maskText.on{opacity:1}
+.year{right:14px;top:41px;font-size:10px;color:rgba(230,242,246,.86)}
+.pct{left:14px;top:56px;font-size:10px;font-weight:600;color:rgba(230,242,246,.86)}
+.bar{position:absolute;left:62px;right:14px;top:59.5px;height:3.5px;border-radius:2px;
+  background:rgba(0,0,0,.55);border:.6px solid rgba(0,240,255,.10);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--cyan);box-shadow:0 0 6px rgba(0,240,255,.5)}
+.tile{position:absolute;left:12px;right:12px;top:70px;height:46px;border-radius:9px;
+  background:rgba(0,0,0,.30);border:0.5px solid rgba(0,240,255,.14)}
+.tile .lbl{left:10px;top:5px;font-size:9px;color:rgba(230,242,246,.72)}
+.tile .tv{left:62px;top:2px;font-size:13px;font-weight:700;color:var(--gold)}
+.tile .tp{right:10px;top:5.5px;font-size:8px;color:rgba(230,242,246,.72)}
+.tile .tbar{left:10px;right:10px;top:21px;height:2.5px;border-radius:2px;background:rgba(0,0,0,.6);overflow:hidden}
+.tile .tbar i{display:block;height:100%;background:var(--cyan);border-radius:2px}
+.tile .worked{left:10px;top:26px;font-size:8.5px;color:rgba(230,242,246,.82)}
+.tile .remain{right:10px;top:26px;font-size:8.5px;color:var(--muted)}
+.hair{left:14px;right:14px;top:119px;height:1px;background:rgba(0,240,255,.10)}
+.wd-l{left:14px;font-size:8px;color:rgba(230,242,246,.72)}
+.wd-v{left:68px;font-size:8px;font-weight:600;color:rgba(230,242,246,.95)}
+.wd1{top:121px}.wd2{top:132px}
+
+/* 底部领取条：12 个独立药丸格子，均匀间距，不再挤在一起 */
+.track{position:absolute;left:11px;right:11px;top:143px;height:18px;
+  display:grid;grid-template-columns:repeat(12,1fr);gap:3px;align-items:center}
+.mdot{position:relative;width:100%;height:16px;border-radius:8px;
+  display:flex;align-items:center;justify-content:center;cursor:pointer;
+  border:0.5px solid rgba(255,255,255,.16);background:rgba(255,255,255,.03);
+  transition:background .3s var(--ease),border-color .3s var(--ease),transform .25s var(--ease),box-shadow .3s var(--ease)}
+.mn{font-size:7px;font-weight:600;line-height:1;color:#8b979f;letter-spacing:-.3px;transition:color .3s var(--ease)}
+.mdot.done{background:rgba(0,240,255,.92);border-color:var(--cyan);box-shadow:0 0 8px rgba(0,240,255,.4)}
+.mdot.done .mn{color:#04121c}
+.mdot.now{background:rgba(255,213,74,.92);border-color:var(--gold);box-shadow:0 0 9px rgba(255,213,74,.45);
+  animation:glow 2s ease-in-out infinite}
+.mdot.now .mn{color:#1a1204}
+.mdot.future{cursor:not-allowed;opacity:.4}
+.mdot.future .mn{color:#5b656d}
+.mdot:not(.future):hover{transform:translateY(-2px) scale(1.08)}
+.tip{position:absolute;bottom:calc(100% + 5px);left:50%;transform:translateX(-50%) translateY(3px);
+  background:#04121c;border:0.5px solid rgba(0,240,255,.35);border-radius:5px;
+  padding:3px 6px;font-size:7.5px;color:var(--paper);white-space:nowrap;
+  opacity:0;pointer-events:none;transition:opacity .2s,transform .2s var(--ease);z-index:9}
+.mdot:hover .tip{opacity:1;transform:translateX(-50%) translateY(0)}
+.halo{position:absolute;inset:-1px;border-radius:9px;border:1px solid var(--cyan);opacity:0;pointer-events:none}
+.mdot.claiming .halo{animation:halo .6s var(--ease)}
+.mdot.claiming{animation:claimPop .5s var(--ease)}
+
+.legend{list-style:none;display:flex;flex-direction:column;gap:11px;margin-bottom:14px}
+.legend li{font-size:12px;color:var(--muted);display:flex;gap:11px;align-items:flex-start;line-height:1.5}
+.legend .sw{flex:none;width:14px;height:14px;border-radius:7px;background:rgba(255,255,255,.05);border:0.5px solid rgba(255,255,255,.16)}
+.legend .sw.done{background:var(--cyan);border-color:var(--cyan)}
+.legend .sw.now{background:var(--gold);border-color:var(--gold)}
+.legend .sw.future{opacity:.4}
+.legend b{color:var(--paper);font-weight:500}
+.note{font-size:11px;color:var(--muted);border-left:2px solid var(--magenta);padding-left:12px;line-height:1.7}
+.note b{color:var(--magenta);font-weight:500}
+.side h2{font-size:14px;font-weight:500;margin-bottom:12px;color:var(--paper)}
+.side h2 b{color:var(--cyan)}
+.calc{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.calc .ct{font-size:11px;color:var(--cyan);margin-bottom:8px;letter-spacing:.04em}
+.calc .row{display:flex;justify-content:space-between;font-size:11px;padding:3px 0;color:var(--muted)}
+.calc .row.in b{color:var(--paper);font-weight:500}
+.calc .row.out b{color:var(--magenta);font-weight:500}
+.calc .sum{border-top:1px solid rgba(255,255,255,.08);margin-top:6px;padding-top:8px;
+  display:flex;justify-content:space-between;font-size:12px;color:var(--paper)}
+.calc .sum b{color:var(--gold);font-weight:600}
+.calc .formula{font-size:11px;color:var(--muted);margin-top:7px;line-height:1.6}
+.calc .formula b{color:var(--paper);font-weight:500}
+.warn{background:rgba(0,240,255,.05);border:1px solid var(--line);border-radius:10px;
+  padding:11px 13px;margin-bottom:14px;font-size:11px;color:var(--muted);line-height:1.7}
+.warn b{color:var(--cyan);font-weight:500}
+.miniMenu{margin-top:14px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);padding:5px;font-size:11px}
+.miniMenu .row{padding:6px 9px;border-radius:6px;color:var(--muted);display:flex;justify-content:space-between;cursor:pointer;transition:background .2s,color .2s}
+.miniMenu .row:hover{background:rgba(0,240,255,.07);color:var(--paper)}
+.miniMenu .row.reset{color:var(--magenta);border-top:1px solid rgba(255,255,255,.07);margin-top:4px;padding-top:9px}
+.miniMenu .row span{color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.07)}
+th{color:var(--muted);font-weight:500;font-size:11px;letter-spacing:.06em;text-transform:uppercase}
+td:first-child{color:var(--cyan);font-weight:500}
+td{color:var(--paper)}
+td.bad{color:#ff7b7b}
+td.good{color:var(--cyan)}
+.chips{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
+.chip{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:5px 10px}
+.chip b{color:var(--gold);font-weight:500}
+footer{margin-top:28px;padding-top:16px;border-top:1px solid var(--line);font-size:11px;color:var(--muted);line-height:1.75}
+footer b{color:var(--paper);font-weight:500}
+.modal{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%) scale(.96);
+  width:300px;background:#0b1119;border:1px solid rgba(255,43,214,.28);border-radius:12px;
+  padding:18px;z-index:20;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s var(--ease);box-shadow:0 24px 60px rgba(0,0,0,.6)}
+.modal.on{opacity:1;transform:translate(-50%,-50%) scale(1);pointer-events:auto}
+.modal h3{font-size:13px;font-weight:500;color:var(--paper);margin-bottom:8px}
+.modal p{font-size:11px;color:var(--muted);line-height:1.7;margin-bottom:16px}
+.modal .acts{display:flex;justify-content:flex-end;gap:8px}
+.modal button{font-family:var(--font);font-size:11px;padding:6px 13px;border-radius:6px;cursor:pointer;
+  background:transparent;border:0.5px solid var(--line);color:var(--muted);transition:all .2s}
+.modal button:hover{color:var(--paper);border-color:rgba(0,240,255,.4)}
+.modal button.go{border-color:rgba(255,43,214,.5);color:var(--magenta)}
+.modal button.go:hover{background:rgba(255,43,214,.08)}
+@keyframes glow{0%,100%{box-shadow:0 0 9px rgba(255,213,74,.45)}50%{box-shadow:0 0 14px rgba(255,213,74,.75)}}
+@keyframes halo{0%{opacity:.85;transform:scale(1)}100%{opacity:0;transform:scale(1.5)}}
+@keyframes claimPop{0%{transform:scale(1)}45%{transform:scale(1.25)}100%{transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="kicker">Desktop widget / pay counter · 高保真设计稿 v5</div>
+  <h1>金钱计数器 · <span>每月薪资确认领取</span></h1>
+  <div class="sub">大字初值 = 今年 = <b>¥9,000</b> · 每领取一月按<b>配置月薪</b>递减 · 今年累计恒定 · 底部 12 药丸独立领取条</div>
+</header>
+
+<div class="section-label">01 · 场景切换（可点击演示）</div>
+<div class="scenes" id="scenes">
+  <button class="scene on" data-k="normal"><span class="dot"></span>未领过 · 大字 9000</button>
+  <button class="scene" data-k="onepaid"><span class="dot"></span>领 1 月 · 大字 6000</button>
+  <button class="scene" data-k="allpaid"><span class="dot"></span>全领 · 大字 0</button>
+  <button class="scene" data-k="hidden"><span class="dot"></span>金额隐藏 · 药丸照常</button>
+</div>
+
+<div class="section-label">02 · 卡面效果（1:1 坐标，2× 放大）</div>
+<div class="demo">
+  <div class="stage-wrap">
+    <div class="status" id="status">未领过 · 大字 ¥9,000 = 今年 ¥9,000</div>
+    <div class="stage" id="stage">
+      <div class="card" id="card">
+        <span class="reticle r-tl"></span><span class="reticle r-tr"></span>
+        <span class="reticle r-bl"></span><span class="reticle r-br"></span>
+
+        <div class="el date">2026年3月20日 星期五</div>
+        <div class="el pill" id="pill">工作中</div>
+        <button class="eye" id="eye" title="切换金额显隐" aria-label="切换金额显隐">
+          <svg viewBox="0 0 12 12" fill="none"><path d="M1 6s2-3 5-3 5 3 5 3-2 3-5 3-5-3-5-3Z" stroke="currentColor" stroke-width="1"/><circle cx="6" cy="6" r="1.3" fill="currentColor"/></svg>
+        </button>
+
+        <div class="el amount" id="amount">¥ 9,000.00</div>
+        <div class="el maskText" id="maskText">¥ ••••••••</div>
+        <div class="el year">今年 ¥ 9,000.00</div>
+
+        <div class="el pct">100.00%</div>
+        <div class="bar"><i style="width:100%"></i></div>
+
+        <div class="tile">
+          <span class="el lbl">今日已赚</span>
+          <span class="el tv" id="today">¥ 137.00</span>
+          <span class="el tp">今日 4.57%</span>
+          <div class="el tbar"><i style="width:4.57%"></i></div>
+          <span class="el worked">已工作 00:18:00</span>
+          <span class="el remain">剩余 03:42:00</span>
+        </div>
+
+        <div class="el hair"></div>
+        <span class="el wd-l wd1">本月工作日</span><span class="el wd-v wd1">第 15 / 22 个工作日</span>
+        <span class="el wd-l wd2">今年工作日</span><span class="el wd-v wd2">第 55 / 250 个工作日</span>
+
+        <div class="track" id="track"></div>
+      </div>
+      <div class="modal" id="modal">
+        <h3>重置 2026 年领取记录？</h3>
+        <p>清空 12 个药丸的领取状态，大字恢复为今年累计 ¥9,000。月薪基数与作息配置不受影响。</p>
+        <div class="acts"><button id="cancelReset">取消</button><button class="go" id="confirmReset">重置</button></div>
+      </div>
+    </div>
+    <div style="font-size:11px;color:var(--muted)">点底部药丸即可领取 / 撤销 · 悬停查看状态</div>
+  </div>
+
+  <div class="side">
+    <div class="calc">
+      <div class="ct">大字（本月累计）计算 · 配置月薪 ¥3,000</div>
+      <div id="calcRows"></div>
+      <div class="sum"><span>大字</span><b id="calcSum">¥ 9,000</b></div>
+      <div class="formula" id="formula">公式：<b>9,000 − 0 × 3,000 = 9,000</b></div>
+      <div class="row" style="border-top:1px solid rgba(255,255,255,.08);margin-top:7px;padding-top:8px">
+        <span>今年累计（恒定）</span><b style="color:var(--paper)">¥ 9,000</b>
+      </div>
+    </div>
+    <div class="warn">
+      <b>逻辑：</b>从未领取时，大字 = 今年 = <b>¥9,000</b>。每领取一个月，大字减去一个<b>配置月薪</b>（当前 ¥3,000）。领 1 月 → 6,000；领 2 月 → 3,000；全领 → 0。今年累计始终 9,000 不变。
+    </div>
+    <h2>设计要点 · <b id="sideState">未领过</b></h2>
+    <ul class="legend">
+      <li><span class="sw now"></span><span><b>当前月</b>金色药丸，未领取时金额持续计入</span></li>
+      <li><span class="sw done"></span><span><b>已领取</b>青实心药丸，大字<b>减去配置月薪</b>，再点撤销</span></li>
+      <li><span class="sw"></span><span><b>未领取</b>暗色描边药丸，该月仍在累计中</span></li>
+      <li><span class="sw future"></span><span><b>未来月</b>暗灰禁用，不可点</span></li>
+    </ul>
+    <div class="note">
+      <b>领取条重做：</b>由「胶囊内 12 个小点」改为<b>12 个独立药丸格子</b>（17×16pt，间距均匀），两位数月份不再挤压。位置仍在<b>卡片最底部</b> top 143，卡面 272×164 外框不变。
+    </div>
+    <div class="miniMenu" id="miniMenu">
+      <div class="row">设置月薪基数…<span>¥ 3,000</span></div>
+      <div class="row">设置工作日作息…<span>09:00–18:00</span></div>
+      <div class="row reset" id="resetRow">当年重置领取记录…<span>2026 →</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="section-label">03 · 逻辑与布局对照（old vs new）</div>
+<table>
+<thead><tr><th>维度</th><th>上一版 v4（错误）</th><th>本版 v5</th></tr></thead>
+<tbody>
+<tr><td>大字初值</td><td class="bad">3,000（与今年不等）</td><td class="good">9,000（= 今年）</td></tr>
+<tr><td>领取递减</td><td class="bad">每月扣 1,000</td><td class="good">每月扣配置月薪 3,000</td></tr>
+<tr><td>今年累计</td><td class="good">恒定 9,000</td><td class="good">恒定 9,000</td></tr>
+<tr><td>领 1 月大字</td><td class="bad">2,000</td><td class="good">6,000（9,000−3,000）</td></tr>
+<tr><td>领取条样式</td><td class="bad">胶囊内 12 小点，两位数挤压</td><td class="good">12 独立药丸，间距均匀</td></tr>
+<tr><td>卡面尺寸</td><td>272×164</td><td class="good">272×164 不变</td></tr>
+</tbody>
+</table>
+<div class="chips">
+  <span class="chip">卡面 <b>272×164</b> 不变</span>
+  <span class="chip">配置月薪 <b>¥3,000</b></span>
+  <span class="chip">药丸 <b>17×16pt</b></span>
+  <span class="chip">计算层 <b>payclock.m</b> 不改</span>
+</div>
+
+<footer>
+  <b>高保真交互原型，非最终组件。</b> 确认后按清单落码：<code>pay_view.m</code>（底部药丸条 + 12 点状态 + 点击命中）、<code>pay_view.h</code>（领取状态接口 + 校验口）、<code>main.m</code>（菜单「当年重置」+ 按年持久化 + 大字递减）、<code>tools/verify_pay.m</code>（状态断言 + 截图验收 errors=0）。
+</footer>
+</div>
+
+<script>
+(function(){
+  var MONTHLY = 3000;     // 配置月薪（现有菜单项）
+  var YEAR_TOTAL = 9000;  // 今年累计：恒定
+  var NOW_MONTH = 3;
+  var TOTAL_MONTHS = 3;
+  var track = document.getElementById('track');
+  var state = {};
+  var dots = [];
+
+  for (var m = 1; m <= 12; m++) {
+    var d = document.createElement('div');
+    d.className = 'mdot';
+    d.dataset.m = String(m);
+    d.innerHTML = '<span class="halo"></span><span class="mn">' + m + '</span><span class="tip"></span>';
+    d.addEventListener('click', function(){ toggle(parseInt(this.dataset.m, 10)); });
+    track.appendChild(d);
+    dots.push(d);
+  }
+
+  function money(v){ return v.toLocaleString('en-US'); }
+  function claimedCount(){
+    var n = 0;
+    for (var m = 1; m <= TOTAL_MONTHS; m++) if (state[m]) n++;
+    return n;
+  }
+  function mainAmount(){ return YEAR_TOTAL - claimedCount() * MONTHLY; }
+
+  function render(){
+    dots.forEach(function(d, i){
+      var m = i + 1;
+      d.classList.remove('done','now','future');
+      var tip = d.querySelector('.tip');
+      if (m > NOW_MONTH) {
+        d.classList.add('future');
+        tip.textContent = '未到月份';
+      } else if (state[m]) {
+        d.classList.add('done');
+        tip.textContent = m + ' 月已领 · 大字 −¥' + money(MONTHLY) + ' · 撤销';
+      } else if (m === NOW_MONTH) {
+        d.classList.add('now');
+        tip.textContent = '当前月 · 计入中 · 点按领取';
+      } else {
+        tip.textContent = m + ' 月未领 · 点按领取 −¥' + money(MONTHLY);
+      }
+    });
+
+    var main = mainAmount();
+    var aEl = document.getElementById('amount');
+    if (!aEl.classList.contains('mask')) aEl.textContent = '¥ ' + money(main) + '.00';
+    document.getElementById('calcSum').textContent = '¥ ' + money(main);
+
+    var rows = '';
+    for (var m = 1; m <= TOTAL_MONTHS; m++) {
+      if (state[m]) rows += '<div class="row out"><span>' + m + ' 月 · 已领</span><b>− ' + money(MONTHLY) + '</b></div>';
+      else rows += '<div class="row in"><span>' + m + ' 月 · 未领</span><b>计入</b></div>';
+    }
+    document.getElementById('calcRows').innerHTML = rows;
+    document.getElementById('formula').innerHTML = '大字：<b>' + money(YEAR_TOTAL) + ' − ' + claimedCount() +
+      ' × ' + money(MONTHLY) + ' = ' + money(main) + '</b>';
+
+    if (claimedCount() > 0 && !aEl.classList.contains('mask')) aEl.classList.add('deduct');
+    else aEl.classList.remove('deduct');
+  }
+
+  function setStatus(text, deduct){
+    var s = document.getElementById('status');
+    s.textContent = text;
+    s.classList.toggle('deduct', !!deduct);
+  }
+
+  function toggle(m){
+    if (m > NOW_MONTH) return;
+    var d = dots[m - 1];
+    d.classList.add('claiming');
+    setTimeout(function(){ d.classList.remove('claiming'); }, 560);
+    if (state[m]) {
+      delete state[m];
+      setStatus(m + ' 月撤销 · 大字恢复计入', false);
+      document.getElementById('sideState').textContent = '部分已领';
+    } else {
+      state[m] = true;
+      setStatus(m + ' 月已领 · 大字 −¥' + money(MONTHLY), true);
+      document.getElementById('sideState').textContent = '已领取';
+    }
+    render();
+  }
+
+  function applyScene(k){
+    state = {};
+    document.getElementById('amount').classList.remove('mask');
+    document.getElementById('maskText').classList.remove('on');
+    if (k === 'normal') {
+      setStatus('未领过 · 大字 ¥9,000 = 今年 ¥9,000', false);
+      document.getElementById('sideState').textContent = '未领过';
+    } else if (k === 'onepaid') {
+      state[1] = true;
+      setStatus('领 1 月 · 大字 ¥6,000 / 今年仍 ¥9,000', true);
+      document.getElementById('sideState').textContent = '已领取';
+    } else if (k === 'allpaid') {
+      for (var m = 1; m <= TOTAL_MONTHS; m++) state[m] = true;
+      setStatus('全领 · 大字 ¥0 / 今年仍 ¥9,000', true);
+      document.getElementById('sideState').textContent = '全已领';
+    } else if (k === 'hidden') {
+      document.getElementById('amount').classList.add('mask');
+      document.getElementById('maskText').classList.add('on');
+      setStatus('金额隐藏 · 药丸照常可点', false);
+      document.getElementById('sideState').textContent = '金额隐藏';
+    }
+    render();
+  }
+
+  document.getElementById('scenes').addEventListener('click', function(e){
+    var b = e.target.closest('.scene');
+    if (!b) return;
+    [].forEach.call(this.querySelectorAll('.scene'), function(x){ x.classList.remove('on'); });
+    b.classList.add('on');
+    applyScene(b.dataset.k);
+  });
+
+  document.getElementById('eye').addEventListener('click', function(){
+    var a = document.getElementById('amount'), mk = document.getElementById('maskText');
+    a.classList.toggle('mask'); mk.classList.toggle('on');
+    if (!a.classList.contains('mask')) a.textContent = '¥ ' + money(mainAmount()) + '.00';
+  });
+
+  var modal = document.getElementById('modal');
+  document.getElementById('resetRow').addEventListener('click', function(){ modal.classList.add('on'); });
+  document.getElementById('cancelReset').addEventListener('click', function(){ modal.classList.remove('on'); });
+  document.getElementById('confirmReset').addEventListener('click', function(){
+    modal.classList.remove('on');
+    state = {};
+    setStatus('已重置 · 大字 ¥9,000 = 今年 ¥9,000', false);
+    document.getElementById('sideState').textContent = '未领过';
+    render();
+  });
+
+  applyScene('normal');
+})();
+</script>
+</body>
+</html>

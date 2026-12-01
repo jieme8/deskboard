@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>DeskBoard · 磁盘详情弹层设计稿</title>
+<style>
+  :root{
+    --paper:#f3f7fd;
+    --primary:rgba(243,247,253,.96);
+    --label:rgba(228,238,250,.72);
+    --muted:rgba(210,224,242,.48);
+    --hair:rgba(255,255,255,.14);
+    --sep:rgba(255,255,255,.09);
+    --accent:#9fd8f5;
+    --clean:#a9e3b8;
+    --confirm:#f2cb86;
+    --keep:rgba(210,224,242,.56);
+    --crit:#f7a39b;
+    --mono:"SF Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;overflow:hidden;background:#05080f}
+  body{font-family:var(--sans);color:var(--primary);-webkit-font-smoothing:antialiased}
+  button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+  button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+  ::selection{background:rgba(159,216,245,.28)}
+
+  .wallpaper{position:fixed;inset:-2%;background:url('../disk-widget/bg.jpg') center/cover no-repeat;filter:saturate(.92) brightness(.7);transform:scale(1.02)}
+  .wallpaper::after{content:"";position:absolute;inset:0;background:
+    radial-gradient(120% 90% at 78% 18%,rgba(3,9,20,.02),rgba(3,9,20,.34)),
+    linear-gradient(180deg,rgba(3,9,20,.18),rgba(3,9,20,.48))}
+  .grain{position:fixed;inset:0;pointer-events:none;opacity:.13;z-index:2;
+    background-image:radial-gradient(rgba(255,255,255,.24) .5px,transparent .7px);
+    background-size:4px 4px;mix-blend-mode:soft-light}
+
+  .viewport{position:fixed;inset:0;display:grid;place-items:center;z-index:3}
+  .scene{position:relative;width:1512px;height:982px;transform-origin:center;flex:none}
+
+  .scene-brand{position:absolute;left:42px;top:30px;display:flex;align-items:center;gap:10px;
+    font:650 12px/1 var(--sans);letter-spacing:.04em;color:rgba(238,247,255,.9);text-shadow:0 1px 8px #000}
+  .scene-brand i{width:7px;height:7px;border-radius:2px;background:var(--accent);box-shadow:0 0 12px rgba(159,216,245,.8)}
+  .scene-brand small{font:600 9px/1 var(--mono);letter-spacing:.16em;color:rgba(190,214,230,.56);margin-left:3px}
+  .scene-note{position:absolute;right:42px;top:30px;font:500 10px/1 var(--sans);letter-spacing:.02em;
+    color:rgba(220,236,248,.62);text-shadow:0 1px 8px #000}
+
+  .credits-strip{position:absolute;left:42px;top:76px;width:868px;height:132px;display:flex;gap:10px;padding:10px 12px 8px;
+    border-radius:16px;background:linear-gradient(180deg,rgba(10,18,30,.3),rgba(8,14,26,.22));
+    border:.5px solid rgba(255,255,255,.12);box-shadow:0 20px 46px rgba(0,0,0,.34),inset 0 1px rgba(255,255,255,.04);
+    backdrop-filter:blur(20px) saturate(1.06);-webkit-backdrop-filter:blur(20px) saturate(1.06)}
+  .credit-tile{flex:1;min-width:0;padding:8px 9px;border-radius:9px;background:rgba(4,12,23,.48);border:.5px solid rgba(255,255,255,.1);
+    box-shadow:inset 0 1px rgba(255,255,255,.025)}
+  .credit-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+  .credit-name{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:650;white-space:nowrap}
+  .credit-name i{width:5px;height:5px;border-radius:1.5px;background:var(--accent);box-shadow:0 0 7px rgba(159,216,245,.65)}
+  .credit-open{font:600 7.5px/1 var(--mono);color:rgba(225,239,249,.68);padding:4px 6px;border-radius:4px;border:.5px solid rgba(255,255,255,.13)}
+  .credit-plan{margin-top:6px;font-size:7.4px;color:rgba(210,224,242,.5);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .credit-value{margin-top:7px;font:700 22px/1 var(--mono);letter-spacing:-.05em;color:var(--primary)}
+  .credit-value small{font-size:7.5px;font-weight:500;letter-spacing:0;color:rgba(210,224,242,.5);margin-left:4px}
+  .credit-status{display:flex;align-items:center;justify-content:space-between;gap:5px;margin-top:8px;font-size:8px;color:rgba(228,238,250,.62)}
+  .credit-pill{font:600 7.5px/1 var(--mono);padding:3px 6px;border-radius:4px;color:#bff0d4;background:rgba(169,227,184,.13);border:.5px solid rgba(169,227,184,.28);white-space:nowrap}
+  .credit-foot{display:flex;align-items:center;gap:6px;margin-top:7px;font:500 7.2px/1 var(--mono);color:rgba(210,224,242,.42);white-space:nowrap}
+  .credit-foot b{color:rgba(228,238,250,.7);font-weight:600}
+
+  .disk-card{position:absolute;right:42px;top:76px;width:272px;height:188px;padding:14px 16px 12px;border-radius:16px;
+    background:linear-gradient(180deg,rgba(10,18,30,.34),rgba(8,14,26,.24));border:.5px solid var(--hair);
+    box-shadow:0 20px 46px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.05);
+    backdrop-filter:blur(20px) saturate(1.06);-webkit-backdrop-filter:blur(20px) saturate(1.06);
+    cursor:pointer;transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+  .disk-card:hover{transform:translateY(-2px);border-color:rgba(159,216,245,.42);box-shadow:0 24px 54px rgba(0,0,0,.48),0 0 0 1px rgba(159,216,245,.08)}
+  .disk-card:active{transform:translateY(0)}
+  .disk-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+  .disk-volume{display:flex;align-items:center;gap:6px;min-width:0}
+  .disk-volume>i{width:7px;height:7px;border-radius:2px;background:var(--accent);box-shadow:0 0 8px rgba(159,216,245,.7);flex:none}
+  .disk-name{font-size:12.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .disk-sub{margin-top:3px;font:500 9px/1 var(--mono);color:var(--muted);white-space:nowrap}
+  .disk-percent{text-align:right;flex:none}
+  .disk-percent b{font:600 19px/1 var(--mono);letter-spacing:-.045em}
+  .disk-percent em{display:block;margin-top:3px;font:600 8px/1 var(--mono);font-style:normal;color:var(--muted);letter-spacing:.1em}
+  .disk-bar{position:relative;height:6px;margin-top:8px;border-radius:3px;background:rgba(255,255,255,.14);overflow:hidden}
+  .disk-bar i{position:absolute;inset:0 auto 0 0;width:48%;border-radius:3px;background:var(--accent);opacity:.92}
+  .disk-tier{display:flex;height:7px;margin-top:6px;border-radius:3.5px;overflow:hidden;background:rgba(255,255,255,.08)}
+  .disk-tier i{display:block;height:100%}
+  .disk-tier .clean{width:8%;background:var(--clean)}
+  .disk-tier .confirm{width:46%;background:var(--confirm)}
+  .disk-tier .keep{width:46%;background:rgba(210,224,242,.34)}
+  .disk-legend{display:grid;grid-template-columns:1fr 1fr;gap:5px 8px;margin-top:8px}
+  .disk-leg{display:flex;align-items:center;gap:4px;font:500 9px/1 var(--mono);color:var(--label);white-space:nowrap;min-width:0}
+  .disk-leg i{width:5px;height:5px;border-radius:1.5px;flex:none}
+  .disk-leg.clean i{background:var(--clean)} .disk-leg.confirm i{background:var(--confirm)} .disk-leg.keep i{background:var(--keep)}
+  .disk-leg b{font-weight:600;color:var(--primary)}
+  .disk-list{margin-top:7px;display:flex;flex-direction:column}
+  .disk-row{display:flex;align-items:center;gap:6px;height:16px;position:relative;padding-left:8px}
+  .disk-row::before{content:"";position:absolute;left:0;top:2px;bottom:2px;width:2px;border-radius:1px;background:var(--rc)}
+  .disk-row.clean{--rc:var(--clean)} .disk-row.confirm{--rc:var(--confirm)} .disk-row.keep{--rc:var(--keep)}
+  .disk-row span{flex:1;min-width:0;font-size:10px;color:var(--label);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .disk-row b{font:600 10px/1 var(--mono);color:var(--primary)}
+  .disk-foot{margin-top:auto;padding-top:8px;border-top:.5px solid var(--sep);display:flex;align-items:center;gap:8px;
+    font:500 8.5px/1 var(--mono);color:var(--muted)}
+  .disk-foot .st{display:flex;align-items:center;gap:5px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .disk-foot .st i{width:4px;height:4px;border-radius:50%;background:var(--clean);box-shadow:0 0 6px rgba(169,227,184,.7);flex:none}
+  .disk-foot .rt{margin-left:auto;flex:none;color:rgba(159,216,245,.82)}
+
+  .popup-anchor{position:absolute;left:718px;top:244px;width:430px;height:min(704px,calc(100vh - 96px));min-height:560px;
+    transform-origin:top left;animation:popup-in .28s cubic-bezier(.2,.8,.2,1)}
+  .popup-anchor.closed{display:none}
+  @keyframes popup-in{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+
+  .disk-popup{position:relative;width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;border-radius:20px;
+    background:linear-gradient(180deg,rgba(12,22,36,.975),rgba(6,13,24,.985));
+    border:.5px solid rgba(255,255,255,.17);box-shadow:0 34px 90px rgba(0,0,0,.58),0 0 0 1px rgba(0,0,0,.22),inset 0 1px rgba(255,255,255,.055);
+    backdrop-filter:blur(30px) saturate(1.12);-webkit-backdrop-filter:blur(30px) saturate(1.12)}
+  .disk-popup::before{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
+    background:radial-gradient(120% 60% at 20% 0%,rgba(159,216,245,.055),transparent 58%)}
+
+  .popup-header{position:relative;display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 20px 14px}
+  .popup-title{display:flex;align-items:flex-start;gap:10px;min-width:0}
+  .popup-title>i{width:8px;height:8px;margin-top:5px;border-radius:2px;background:var(--accent);box-shadow:0 0 12px rgba(159,216,245,.72);flex:none}
+  .popup-title h1{margin:0;font-size:16px;line-height:1.2;font-weight:680;letter-spacing:-.015em}
+  .popup-title p{margin:5px 0 0;font:500 9px/1 var(--mono);color:var(--muted);letter-spacing:.02em}
+  .icon-btn{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;color:rgba(228,238,250,.62);
+    border:.5px solid rgba(255,255,255,.1);background:rgba(255,255,255,.035);transition:.16s ease}
+  .icon-btn:hover{color:var(--primary);background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.2)}
+  .icon-btn svg{width:13px;height:13px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round}
+
+  .capacity-hero{position:relative;margin:0 20px;padding:14px 15px 13px;border-radius:13px;
+    background:linear-gradient(180deg,rgba(159,216,245,.085),rgba(159,216,245,.025));
+    border:.5px solid rgba(159,216,245,.19);box-shadow:inset 0 1px rgba(255,255,255,.025)}
+  .capacity-top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+  .capacity-label{display:block;font-size:9px;color:rgba(210,224,242,.56);margin-bottom:5px}
+  .capacity-value{font:650 27px/1 var(--mono);letter-spacing:-.055em;color:#eef8ff}
+  .capacity-value small{font-size:11px;font-weight:500;letter-spacing:0;color:rgba(210,224,242,.56);margin-left:4px}
+  .capacity-meta{text-align:right;font:500 8.5px/1.55 var(--mono);color:rgba(210,224,242,.48)}
+  .capacity-meta b{display:block;font-size:10px;color:rgba(238,248,255,.82);font-weight:600}
+  .capacity-bar{height:5px;margin-top:12px;border-radius:3px;background:rgba(255,255,255,.1);overflow:hidden}
+  .capacity-bar i{display:block;height:100%;width:48%;border-radius:3px;background:linear-gradient(90deg,#7fc6e9,#9fd8f5)}
+
+  .tier-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px 20px 0}
+  .tier-card{position:relative;padding:10px 10px 9px;border-radius:10px;background:rgba(255,255,255,.035);border:.5px solid rgba(255,255,255,.085);overflow:hidden}
+  .tier-card::after{content:"";position:absolute;left:0;top:10px;bottom:10px;width:2px;border-radius:1px;background:var(--tone)}
+  .tier-card.clean{--tone:var(--clean)} .tier-card.confirm{--tone:var(--confirm)} .tier-card.keep{--tone:var(--keep)}
+  .tier-label{display:flex;align-items:center;gap:5px;font-size:8.5px;color:rgba(228,238,250,.62);white-space:nowrap}
+  .tier-label i{width:4px;height:4px;border-radius:1px;background:var(--tone);flex:none}
+  .tier-value{margin-top:6px;font:600 15px/1 var(--mono);letter-spacing:-.04em;color:var(--primary);white-space:nowrap}
+  .tier-value small{font-size:8px;font-weight:500;letter-spacing:0;color:rgba(210,224,242,.46);margin-left:2px}
+
+  .tabs{display:flex;gap:4px;margin:14px 20px 0;padding:3px;border-radius:9px;background:rgba(0,0,0,.2);border:.5px solid rgba(255,255,255,.07)}
+  .tab{flex:1;height:29px;border-radius:6px;font-size:10px;font-weight:600;color:rgba(210,224,242,.5);transition:.16s ease}
+  .tab:hover{color:rgba(238,248,255,.82)}
+  .tab.active{color:#10202d;background:rgba(159,216,245,.9);box-shadow:0 1px 5px rgba(0,0,0,.2)}
+
+  .list-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px 8px}
+  .list-title{display:flex;align-items:center;gap:7px;font-size:10px;font-weight:650;color:rgba(238,248,255,.86)}
+  .list-title span{font:500 8px/1 var(--mono);color:rgba(210,224,242,.42)}
+  .mode-switch{display:flex;padding:2px;border-radius:6px;border:.5px solid rgba(255,255,255,.1);background:rgba(255,255,255,.025)}
+  .mode-switch button{height:21px;padding:0 7px;border-radius:4px;font-size:8px;font-weight:600;color:rgba(210,224,242,.48)}
+  .mode-switch button.active{color:rgba(238,248,255,.9);background:rgba(255,255,255,.1)}
+
+  .item-scroll{position:relative;flex:1;min-height:0;overflow:auto;padding:0 20px 8px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.16) transparent}
+  .item-scroll::-webkit-scrollbar{width:5px}
+  .item-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.14);border-radius:3px}
+  .item-list{display:flex;flex-direction:column;gap:7px}
+  .item{position:relative;flex:none;border-radius:11px;background:rgba(255,255,255,.038);border:.5px solid rgba(255,255,255,.085);
+    overflow:hidden;transition:background .16s ease,border-color .16s ease}
+  .item:hover{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.15)}
+  .item.open{background:rgba(159,216,245,.055);border-color:rgba(159,216,245,.24)}
+  .item::before{content:"";position:absolute;left:0;top:11px;bottom:11px;width:2px;border-radius:1px;background:var(--tone)}
+  .item.clean{--tone:var(--clean)} .item.confirm{--tone:var(--confirm)} .item.keep{--tone:var(--keep)}
+  .item-button{display:block;width:100%;padding:11px 12px 10px 15px;text-align:left}
+  .item-top{display:flex;align-items:center;gap:10px}
+  .item-name{flex:1;min-width:0;font-size:11px;font-weight:650;color:rgba(243,247,253,.94);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .item-size{flex:none;font:600 10.5px/1 var(--mono);letter-spacing:-.02em;color:rgba(243,247,253,.92)}
+  .item-chevron{width:12px;height:12px;stroke:rgba(210,224,242,.42);stroke-width:1.5;fill:none;stroke-linecap:round;stroke-linejoin:round;transition:transform .18s ease}
+  .item.open .item-chevron{transform:rotate(180deg)}
+  .item-sub{display:flex;align-items:center;gap:7px;margin-top:6px;min-width:0}
+  .item-tag{flex:none;font-size:7.5px;font-weight:650;padding:3px 5px;border-radius:4px;color:var(--tone);background:color-mix(in srgb,var(--tone) 14%,transparent);border:.5px solid color-mix(in srgb,var(--tone) 28%,transparent)}
+  .item-desc{min-width:0;font-size:9px;line-height:1.4;color:rgba(210,224,242,.56);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .item-detail{display:none;padding:0 12px 11px 15px}
+  .item.open .item-detail{display:block;animation:detail-in .18s ease}
+  @keyframes detail-in{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
+  .detail-rule{height:.5px;background:rgba(255,255,255,.075);margin:2px 0 9px}
+  .detail-path{display:flex;align-items:center;gap:7px;font:500 8px/1.4 var(--mono);color:rgba(159,216,245,.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .detail-path svg{width:11px;height:11px;stroke:currentColor;stroke-width:1.4;fill:none;flex:none}
+  .detail-meta{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:7px;font-size:8px;color:rgba(210,224,242,.42)}
+  .detail-actions{display:flex;gap:6px;margin-top:9px}
+  .detail-actions button{height:24px;padding:0 8px;border-radius:5px;font-size:8px;font-weight:600;color:rgba(228,238,250,.72);
+    border:.5px solid rgba(255,255,255,.11);background:rgba(255,255,255,.035);transition:.15s ease}
+  .detail-actions button:hover{color:var(--primary);background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.2)}
+  .detail-actions button.primary{color:#10202d;background:rgba(159,216,245,.88);border-color:transparent}
+
+  .growth-hero{margin:0 20px 10px;padding:13px 14px;border-radius:12px;
+    background:linear-gradient(180deg,rgba(169,227,184,.12),rgba(169,227,184,.03));border:.5px solid rgba(169,227,184,.24)}
+  .growth-hero label{display:block;font-size:8.5px;color:rgba(191,243,210,.68);margin-bottom:6px}
+  .growth-hero b{font:650 28px/1 var(--mono);letter-spacing:-.055em;color:#bff3d2}
+  .growth-hero b small{font-size:11px;font-weight:500;letter-spacing:0;margin-left:4px;color:rgba(191,243,210,.66)}
+  .growth-hero p{margin:8px 0 0;font-size:9px;line-height:1.65;color:rgba(220,237,227,.72)}
+  .growth-item{padding:11px 12px 10px 15px}
+  .growth-item .item-size.up{color:var(--clean)} .growth-item .item-size.down{color:var(--crit)}
+
+  .popup-footer{position:relative;flex:none;padding:11px 20px 13px;border-top:.5px solid rgba(255,255,255,.075);background:rgba(0,0,0,.12)}
+  .permission-row{display:flex;align-items:center;gap:8px;font-size:8.5px;color:rgba(242,203,134,.76)}
+  .permission-row i{width:5px;height:5px;border-radius:1.5px;background:var(--confirm);box-shadow:0 0 7px rgba(242,203,134,.52);flex:none}
+  .permission-row span{flex:1;min-width:0}
+  .permission-row button{flex:none;font-size:8px;font-weight:650;color:#ffe3b0;padding:4px 7px;border-radius:5px;background:rgba(242,203,134,.12);border:.5px solid rgba(242,203,134,.26)}
+  .readonly-note{display:flex;align-items:center;gap:6px;margin-top:8px;font:500 7.5px/1 var(--mono);color:rgba(210,224,242,.35);letter-spacing:.03em}
+  .readonly-note i{width:4px;height:4px;border-radius:50%;background:rgba(159,216,245,.55)}
+
+  .demo-controls{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:6px;padding:6px;
+    border-radius:12px;background:rgba(5,12,23,.78);border:.5px solid rgba(255,255,255,.13);box-shadow:0 16px 40px rgba(0,0,0,.38);
+    backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+  .demo-controls button{height:29px;padding:0 11px;border-radius:7px;font-size:9px;font-weight:600;color:rgba(228,238,250,.62);white-space:nowrap;transition:.15s ease}
+  .demo-controls button:hover{color:var(--primary);background:rgba(255,255,255,.08)}
+  .demo-controls button.active{color:#10202d;background:rgba(159,216,245,.9)}
+  .demo-controls .divider{width:1px;height:16px;background:rgba(255,255,255,.1);margin:0 2px}
+  .demo-hint{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);z-index:19;font-size:9px;color:rgba(220,236,248,.5);text-shadow:0 1px 6px #000;white-space:nowrap}
+
+  @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wallpaper"></div>
+<div class="grain"></div>
+
+<div class="viewport">
+  <div class="scene" id="scene">
+    <div class="scene-brand"><i></i>DESKBOARD <small>DISK DETAIL / POPUP</small></div>
+    <div class="scene-note">设计稿 · 点击磁盘卡打开 · 单击外部或 Esc 关闭</div>
+
+    <div class="credits-strip" aria-hidden="true">
+      <div class="credit-tile">
+        <div class="credit-head"><span class="credit-name"><i></i>Trae</span><span class="credit-open">打开</span></div>
+        <div class="credit-plan">订阅制 · 剩余 14 天</div>
+        <div class="credit-value">3,483<small>积分</small></div>
+        <div class="credit-status"><span>今日已签 +100</span><span class="credit-pill">签到</span></div>
+        <div class="credit-foot">90天最高 <b>3,600</b></div>
+      </div>
+      <div class="credit-tile">
+        <div class="credit-head"><span class="credit-name"><i style="background:#f2cb86"></i>WorkBuddy</span><span class="credit-open">打开</span></div>
+        <div class="credit-plan">免费额度 · 每 5 小时刷新</div>
+        <div class="credit-value">1,250<small>积分</small></div>
+        <div class="credit-status"><span>今日待签</span><span class="credit-pill" style="color:#ffe3b0;background:rgba(242,203,134,.12);border-color:rgba(242,203,134,.26)">签到</span></div>
+        <div class="credit-foot">连签 <b>6 天</b></div>
+      </div>
+      <div class="credit-tile">
+        <div class="credit-head"><span class="credit-name"><i></i>Qoder</span><span class="credit-open">打开</span></div>
+        <div class="credit-plan">PT 额度 · 今日 10:00 刷新</div>
+        <div class="credit-value">8,420<small>Credits</small></div>
+        <div class="credit-status"><span>本窗口已领 +500</span><span class="credit-pill">签到</span></div>
+        <div class="credit-foot">90天最高 <b>9,000</b></div>
+      </div>
+      <div class="credit-tile">
+        <div class="credit-head"><span class="credit-name"><i style="background:#c9b8ff"></i>MiniMax</span><span class="credit-open">打开</span></div>
+        <div class="credit-plan">独立 OAuth · 14 天最高</div>
+        <div class="credit-value">22,395<small>积分</small></div>
+        <div class="credit-status"><span>待签 +400</span><span class="credit-pill" style="color:#ffe3b0;background:rgba(242,203,134,.12);border-color:rgba(242,203,134,.26)">签到</span></div>
+        <div class="credit-foot">上次 <b>11/26</b></div>
+      </div>
+      <div class="credit-tile">
+        <div class="credit-head"><span class="credit-name"><i style="background:#a9e3b8"></i>LongCat</span><span class="credit-open">打开</span></div>
+        <div class="credit-plan">API 平台 · 2 个资源包</div>
+        <div class="credit-value">5,081,631<small>TOKEN</small></div>
+        <div class="credit-status"><span>当前包 81,631</span><span class="credit-pill">刷新</span></div>
+        <div class="credit-foot">最近到期 <b>12-03</b></div>
+      </div>
+    </div>
+
+    <div class="disk-card" id="diskCard" role="button" tabindex="0" aria-label="打开磁盘占用详情">
+      <div class="disk-head">
+        <div class="disk-volume"><i></i><div><div class="disk-name">Macintosh HD</div><div class="disk-sub">已用 222.5 GB · 共 460.4 GB</div></div></div>
+        <div class="disk-percent"><b>48%</b><em>占用</em></div>
+      </div>
+      <div class="disk-bar"><i></i></div>
+      <div class="disk-tier"><i class="clean"></i><i class="confirm"></i><i class="keep"></i></div>
+      <div class="disk-legend">
+        <span class="disk-leg clean"><i></i>可清理 <b>18.7 GB</b></span>
+        <span class="disk-leg confirm"><i></i>需确认 <b>107.1 GB</b></span>
+        <span class="disk-leg keep"><i></i>勿动 <b>59.1 GB</b></span>
+      </div>
+      <div class="disk-list">
+        <div class="disk-row clean"><span>手机模拟器库</span><b>18.8 GB</b></div>
+        <div class="disk-row clean"><span>临时文件</span><b>117 MB</b></div>
+        <div class="disk-row clean"><span>运行日志</span><b>24 MB</b></div>
+      </div>
+      <div class="disk-foot"><span class="st"><i></i>上次扫描 今天 10:44</span><span class="rt">查看明细 ↗</span></div>
+    </div>
+
+    <div class="popup-anchor" id="popupAnchor">
+      <section class="disk-popup" id="diskPopup" role="dialog" aria-modal="false" aria-labelledby="popupTitle">
+        <header class="popup-header">
+          <div class="popup-title"><i></i><div><h1 id="popupTitle">磁盘占用</h1><p>Macintosh HD · 今天 10:44 扫描</p></div></div>
+          <button class="icon-btn" id="closePopup" aria-label="关闭">
+            <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+          </button>
+        </header>
+
+        <div class="capacity-hero">
+          <div class="capacity-top">
+            <div><span class="capacity-label">剩余空间</span><div class="capacity-value">237.9<small>GB</small></div></div>
+            <div class="capacity-meta">已用 222.5 GB / 460.4 GB<b>48% 已用</b></div>
+          </div>
+          <div class="capacity-bar"><i></i></div>
+        </div>
+
+        <div class="tier-summary">
+          <div class="tier-card clean"><div class="tier-label"><i></i>可清理</div><div class="tier-value">18.7<small>GB</small></div></div>
+          <div class="tier-card confirm"><div class="tier-label"><i></i>需确认</div><div class="tier-value">107.1<small>GB</small></div></div>
+          <div class="tier-card keep"><div class="tier-label"><i></i>勿动</div><div class="tier-value">59.1<small>GB</small></div></div>
+        </div>
+
+        <nav class="tabs" aria-label="明细类型">
+          <button class="tab active" data-tab="now">现在占用</button>
+          <button class="tab" data-tab="growth">最近增长</button>
+        </nav>
+
+        <div id="nowPanel">
+          <div class="list-toolbar">
+            <div class="list-title">主要占用 <span>按体积排序</span></div>
+            <div class="mode-switch" aria-label="说明模式">
+              <button class="active" data-mode="plain">说人话</button>
+              <button data-mode="tech">看技术</button>
+            </div>
+          </div>
+          <div class="item-scroll">
+            <div class="item-list" id="itemList"></div>
+          </div>
+        </div>
+
+        <div id="growthPanel" hidden>
+          <div class="growth-hero">
+            <label>比上次扫描多出</label>
+            <b>+15.2<small>GB</small></b>
+            <p>主要来自下载文件夹：新下了 3 个安装包和一个 4.1 GB 的镜像文件。</p>
+          </div>
+          <div class="list-toolbar"><div class="list-title">增长来源 <span>昨天 13:42 → 今天 10:44</span></div></div>
+          <div class="item-scroll">
+            <div class="item-list" id="growthList"></div>
+          </div>
+        </div>
+
+        <footer class="popup-footer">
+          <div class="permission-row"><i></i><span>805 处路径没权限读取，统计可能不完整</span><button id="authorizeBtn">去授权</button></div>
+          <div class="readonly-note"><i></i>只报告 · 不删除 · 所有操作都需要你自己确认</div>
+        </footer>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="demo-hint" id="demoHint">弹层内容区为实色底，背后的组件文字不会透上来</div>
+<div class="demo-controls" aria-label="设计稿控制">
+  <button id="togglePopup" class="active">关闭弹层</button>
+  <span class="divider"></span>
+  <button class="active" data-control-tab="now">现在占用</button>
+  <button data-control-tab="growth">最近增长</button>
+  <span class="divider"></span>
+  <button id="expandFirst">展开第一条</button>
+  <button id="resetDemo">重置</button>
+</div>
+
+<script>
+(function(){
+  const items = [
+    {name:'手机模拟器库', size:'18.8 GB', level:'clean', tag:'可清理', desc:'旧手机模拟器占得很大，可自行判断是否移除。', path:'~/Library/Developer/CoreSimulator', meta:'最近到期 12-03 · 18.8 GB'},
+    {name:'临时文件', size:'117 MB', level:'clean', tag:'可清理', desc:'系统运行时的临时资料，占用不大，可自行清理。', path:'/private/var/folders', meta:'今天更新 · 117 MB'},
+    {name:'运行日志', size:'24 MB', level:'clean', tag:'可清理', desc:'系统运行记录，占用不大，可自己挑着清理。', path:'~/Library/Logs', meta:'昨天更新 · 24 MB'},
+    {name:'临时资料', size:'1 MB', level:'clean', tag:'可清理', desc:'临时存放的资料，几乎不占地方，删了会自己回来。', path:'~/Library/Caches', meta:'今天更新 · 1 MB'},
+    {name:'系统更新包', size:'456 KB', level:'clean', tag:'可清理', desc:'系统更新的临时文件，几乎不占地方，可清理。', path:'/Library/Updates', meta:'11 月 26 日 · 456 KB'},
+    {name:'系统分析记录', size:'4 KB', level:'clean', tag:'可清理', desc:'系统统计记录，占得很少，可自行清理。', path:'/Library/Logs/DiagnosticReports', meta:'今天更新 · 4 KB'}
+  ];
+  const growth = [
+    {name:'下载文件夹', size:'+12.4 GB', level:'confirm', tag:'需确认', desc:'新下了 3 个安装包和一个 4.1 GB 的镜像文件。', path:'~/Downloads'},
+    {name:'影片文件夹', size:'+2.1 GB', level:'confirm', tag:'需确认', desc:'多了 2 个视频文件，一共 2.1 GB。', path:'~/Movies'},
+    {name:'临时缓存', size:'+0.7 GB', level:'clean', tag:'可清理', desc:'日常涨落，不用管。', path:'~/Library/Caches'},
+    {name:'废纸篓', size:'-3.1 GB', level:'clean', tag:'可清理', desc:'你清空过废纸篓，这一块反而小了 3.1 GB。', path:'~/.Trash'}
+  ];
+  const chevron = '<svg class="item-chevron" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg>';
+  const folder = '<svg viewBox="0 0 16 16"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.1a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg>';
+  let mode = 'plain';
+  let tab = 'now';
+  let openItem = -1;
+
+  const itemList = document.getElementById('itemList');
+  const growthList = document.getElementById('growthList');
+  const popupAnchor = document.getElementById('popupAnchor');
+  const togglePopup = document.getElementById('togglePopup');
+  const diskCard = document.getElementById('diskCard');
+  const demoHint = document.getElementById('demoHint');
+
+  function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+
+  function itemHTML(it, index, isGrowth){
+    const expanded = !isGrowth && openItem === index;
+    const desc = mode === 'tech' ? it.path : it.desc;
+    const direction = isGrowth && it.size.startsWith('-') ? 'down' : 'up';
+    return `<article class="item ${it.level} ${expanded?'open':''} ${isGrowth?'growth-item':''}" data-index="${index}">
+      <button class="item-button" aria-expanded="${expanded}">
+        <div class="item-top"><span class="item-name">${esc(it.name)}</span><span class="item-size ${direction}">${esc(it.size)}</span>${chevron}</div>
+        <div class="item-sub"><span class="item-tag">${esc(it.tag)}</span><span class="item-desc">${esc(desc)}</span></div>
+      </button>
+      ${isGrowth?'':`<div class="item-detail">
+        <div class="detail-rule"></div>
+        <div class="detail-path">${folder}<span>${esc(it.path)}</span></div>
+        <div class="detail-meta"><span>${esc(it.meta||'')}</span><span>来源：模型判定</span></div>
+        <div class="detail-actions"><button class="primary" data-action="finder">在 Finder 中显示</button><button data-action="copy">复制路径</button></div>
+      </div>`}
+    </article>`;
+  }
+
+  function renderItems(){
+    itemList.innerHTML = items.map((it,i)=>itemHTML(it,i,false)).join('');
+    growthList.innerHTML = growth.map((it,i)=>itemHTML(it,i,true)).join('');
+  }
+
+  function setPopup(open){
+    popupAnchor.classList.toggle('closed', !open);
+    togglePopup.textContent = open ? '关闭弹层' : '打开弹层';
+    togglePopup.classList.toggle('active', open);
+    demoHint.textContent = open ? '弹层内容区为实色底，背后的组件文字不会透上来' : '点击右侧磁盘卡重新打开弹层';
+  }
+
+  function setTab(next){
+    tab = next;
+    document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===next));
+    document.querySelectorAll('[data-control-tab]').forEach(b=>b.classList.toggle('active',b.dataset.controlTab===next));
+    document.getElementById('nowPanel').hidden = next !== 'now';
+    document.getElementById('growthPanel').hidden = next !== 'growth';
+  }
+
+  function setMode(next){
+    mode = next;
+    document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',b.dataset.mode===next));
+    renderItems();
+  }
+
+  itemList.addEventListener('click',e=>{
+    const action = e.target.closest('[data-action]');
+    if(action){
+      const btn = action;
+      const old = btn.textContent;
+      btn.textContent = action.dataset.action === 'finder' ? '已定位' : '已复制';
+      setTimeout(()=>btn.textContent=old,1200);
+      return;
+    }
+    const button = e.target.closest('.item-button');
+    if(!button) return;
+    const article = button.closest('.item');
+    const index = Number(article.dataset.index);
+    openItem = openItem === index ? -1 : index;
+    renderItems();
+  });
+
+  growthList.addEventListener('click',e=>{
+    const button = e.target.closest('.item-button');
+    if(!button) return;
+    const article = button.closest('.item');
+    article.classList.toggle('open');
+  });
+
+  document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));
+  document.querySelectorAll('[data-control-tab]').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.controlTab)));
+  document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
+  togglePopup.addEventListener('click',()=>setPopup(popupAnchor.classList.contains('closed')));
+  diskCard.addEventListener('click',()=>setPopup(true));
+  diskCard.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setPopup(true);}});
+  document.getElementById('closePopup').addEventListener('click',()=>setPopup(false));
+  document.getElementById('expandFirst').addEventListener('click',()=>{
+    setTab('now'); setPopup(true); openItem = openItem === 0 ? -1 : 0; renderItems();
+  });
+  document.getElementById('authorizeBtn').addEventListener('click',function(){
+    this.textContent='已打开系统设置'; setTimeout(()=>this.textContent='去授权',1400);
+  });
+  document.getElementById('resetDemo').addEventListener('click',()=>{
+    openItem=-1; setMode('plain'); setTab('now'); setPopup(true);
+  });
+  document.addEventListener('keydown',e=>{if(e.key==='Escape') setPopup(false);});
+  document.addEventListener('click',e=>{
+    if(popupAnchor.classList.contains('closed')) return;
+    if(e.target.closest('#diskPopup') || e.target.closest('#diskCard') || e.target.closest('.demo-controls')) return;
+    setPopup(false);
+  });
+
+  function fit(){
+    const scene = document.getElementById('scene');
+    const scale = Math.min(window.innerWidth/1512, window.innerHeight/982);
+    scene.style.transform = `scale(${scale})`;
+  }
+  window.addEventListener('resize',fit);
+  renderItems();
+  fit();
+})();
+</script>
+</body>
+</html>

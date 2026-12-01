@@ -7,6 +7,12 @@
 #import "backdrop.h"
 #import "quad.h"
 
+static void FeedPreviewNetwork(DeskMonitorView *v) {
+    v.netInterface = @"en0";
+    v.netAddress = @"192.168.31.23";
+    v.netIsWiFi = YES;
+}
+
 static NSRect StandIn(NSSize card) {
     NSScreen *sc = [NSScreen mainScreen];
     NSRect vf = sc.visibleFrame;
@@ -52,12 +58,13 @@ static NSArray<DeskProc *> *LiveRows(DeskProcsMonitor *m) {
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        if (argc < 2) { fprintf(stderr, "用法：preview_monitor <输出目录> [放大倍数] [compact|vertical|vertical-compact]\n"); return 2; }
+        if (argc < 2) { fprintf(stderr, "用法：preview_monitor <输出目录> [放大倍数] [compact|vertical|vertical-compact|alert]\n"); return 2; }
         NSString *out = @(argv[1]);
         NSInteger scale = argc > 2 ? atoi(argv[2]) : 2;
         NSString *mode = argc > 3 ? @(argv[3]) : @"";
+        BOOL alertMode = [mode isEqualToString:@"alert"];
         BOOL compact = [mode isEqualToString:@"compact"] || [mode isEqualToString:@"vertical-compact"];
-        BOOL vertical = [mode hasPrefix:@"vertical"];
+        BOOL vertical = [mode hasPrefix:@"vertical"] || alertMode;
         BOOL gpu = vertical && !compact;
         NSString *suf = vertical
             ? (compact ? @"-vertical-compact" : @"-vertical")
@@ -77,6 +84,36 @@ int main(int argc, const char *argv[]) {
         double energySum = 0;
         for (DeskProc *p in rows) if (p.energy > 0) energySum += p.energy;
 
+        // 告警呼吸灯：同一张卡出两张——峰值相位（灯最亮、徽章反色、描边呼吸）和静息态
+        if (alertMode) {
+            for (int i = 0; i < 2; i++) {
+                DeskMonitorView *v = [[DeskMonitorView alloc] initWithRows:rows];
+                v.vertical = YES;
+                v.showGPU = YES;
+                v.style = DeskStylePlate;
+                FeedPreviewNetwork(v);
+                [v setStandInScreenRect:StandIn(card)];
+                v.totalCPU = (i == 0) ? 82 : 30;
+                v.cpuTemp = (i == 0) ? 68.4 : 42.0;
+                v.totalMemUsed = 10e9; v.totalMemPhys = 24e9;
+                v.totalEnergy = 10; v.totalNetRecv = 1e6; v.totalNetSend = 5e5;
+                v.netUsage = (DeskNetUsageSnapshot){ .today = 18.6e9, .total7d = 99.4e9,
+                    .total30d = 426.8e9, .coveredToday = 12 * 3600,
+                    .covered7d = 7 * 86400, .covered30d = 30 * 86400 };
+                v.totalGPU = (i == 0) ? 95 : 20;
+                v.gpuName = @"Apple M4 Pro"; v.gpuCores = 16;
+                [v updateRows:rows];
+                // 相位必须最后设：tick 会按 dt/周期 推进相位，先设后 tick 会把相位推走，
+                // 峰值图就画在呼吸低谷上了
+                for (int k = 0; k < 60; k++) [v tick:1.0 / 60.0];
+                [v setAlertPhase:(i == 0) ? 0.5 : 0.0];
+                NSString *name = (i == 0) ? @"9-alert-peak.png" : @"10-alert-rest.png";
+                WritePNG(Render(v, scale, StandIn(card)), [out stringByAppendingPathComponent:name]);
+                printf("  写了 %s\n", name.UTF8String);
+            }
+            return 0;
+        }
+
         DeskStyle styles[] = { DeskStylePlate, DeskStyleFeather, DeskStyleBare, DeskStyleHUD, DeskStyleMacGlass };
         const char *names[] = { "1-plate", "2-feather", "3-bare", "4-hud", "5-macglass" };
         for (int i = 0; i < 5; i++) {
@@ -88,11 +125,17 @@ int main(int argc, const char *argv[]) {
             v.gpuName = @"Apple M4 Pro";
             v.gpuCores = 16;
             v.style = styles[i];
+            FeedPreviewNetwork(v);
             [v setStandInScreenRect:StandIn(card)];
             v.totalCPU = 34;
+            v.cpuTemp = 52.6;
             v.totalMemUsed = 16.4 * 1073741824.0; v.totalMemPhys = 24.0 * 1073741824.0;
             v.totalEnergy = energySum;   // 和运行时同一个分母：全部进程实测瓦数之和
+            v.energyAverage24h = 12.6; v.energyAverageCovered24h = 24.0 * 3600.0;
             v.totalNetRecv = 1.24e6; v.totalNetSend = 340e3;
+            v.netUsage = (DeskNetUsageSnapshot){ .today = 18.6e9, .total7d = 99.4e9,
+                .total30d = 426.8e9, .coveredToday = 12 * 3600,
+                .covered7d = 7 * 86400, .covered30d = 30 * 86400 };
             // 受控实验：给每一格喂一个"12h 平均 = 现在的 35%"，好让淡条有确定的长度和位置，
             // 才能拿像素量它到底看不看得出来（真实数据里 12h 常常只差几个百分点，量不出结论）
             v.historyForPid = ^double(pid_t pid, DeskHistMetric hm, double *covered) {
@@ -138,13 +181,20 @@ int main(int argc, const char *argv[]) {
                 v.gpuName = @"Apple M4 Pro";
                 v.gpuCores = 16;
                 v.style = DeskStylePlate;
+                FeedPreviewNetwork(v);
                 v.showTotals = YES;
                 [v setStandInScreenRect:StandIn(card)];
                 v.totalCPU = states[i].cpu;
+                v.cpuTemp = states[i].cpu < 0 ? -1 : 52.6;
                 v.totalMemUsed = states[i].memGiB < 0 ? 0 : states[i].memGiB * 1073741824.0;
                 v.totalMemPhys = states[i].memGiB < 0 ? 0 : 24.0 * 1073741824.0;
                 v.totalEnergy = states[i].energy;
+                v.energyAverage24h = states[i].energy < 0 ? 0 : states[i].energy * 0.63;
+                v.energyAverageCovered24h = states[i].energy < 0 ? 0 : 24.0 * 3600.0;
                 v.totalNetRecv = states[i].recv; v.totalNetSend = states[i].send;
+                v.netUsage = (DeskNetUsageSnapshot){ .today = 18.6e9, .total7d = 99.4e9,
+                    .total30d = 426.8e9, .coveredToday = 12 * 3600,
+                    .covered7d = 7 * 86400, .covered30d = 30 * 86400 };
                 [v updateRows:rows];
                 for (int k = 0; k < 60; k++) [v tick:1.0 / 60.0];
                 NSString *file = [NSString stringWithFormat:@"%s%@.png", states[i].name, suf];
@@ -162,6 +212,7 @@ int main(int argc, const char *argv[]) {
         empty.gpuName = @"Apple M4 Pro";
         empty.gpuCores = 16;
         empty.style = DeskStylePlate;
+        FeedPreviewNetwork(empty);
         [empty setStandInScreenRect:StandIn(card)];
         for (int k = 0; k < 60; k++) [empty tick:1.0 / 60.0];
         NSString *emptyName = [NSString stringWithFormat:@"5-empty%@.png", suf];

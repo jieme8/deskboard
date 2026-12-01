@@ -1,0 +1,707 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeskBoard · 活动监视器 · 黄区呼吸灯 v2</title>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",Arial,sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,Monaco,monospace;
+  --cyan:#70D8FF; --paper:#E2F6FF; --muted:#7EB0CE;
+  --cpu:#5BB8FF; --mem:#86E0BF; --energy:#FFB26B; --net:#B4A4FF; --gpu:#FF9EB5;
+  --ui:#CFE6F2; --ui-muted:#8FB0C4;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{
+  font-family:var(--font);color:var(--ui);
+  background:
+    radial-gradient(120% 80% at 18% 0%, rgba(38,86,130,.55), rgba(6,16,30,0) 55%),
+    radial-gradient(90% 70% at 88% 10%, rgba(74,58,128,.30), rgba(6,16,30,0) 60%),
+    linear-gradient(165deg,#081726 0%,#050d18 52%,#03080f 100%);
+  background-attachment:fixed;-webkit-font-smoothing:antialiased;
+}
+body::before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background-image:
+    linear-gradient(rgba(112,216,255,.035) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(112,216,255,.035) 1px,transparent 1px);
+  background-size:48px 48px;
+  mask-image:radial-gradient(120% 90% at 50% 0%,#000 20%,transparent 78%);
+  -webkit-mask-image:radial-gradient(120% 90% at 50% 0%,#000 20%,transparent 78%);
+}
+.page{position:relative;z-index:1;padding-bottom:48px}
+.topbar{position:sticky;top:0;z-index:80;display:flex;flex-wrap:wrap;align-items:center;gap:12px 22px;
+  padding:13px 28px;background:rgba(5,13,24,.80);backdrop-filter:blur(18px) saturate(1.1);-webkit-backdrop-filter:blur(18px) saturate(1.1);
+  border-bottom:.5px solid rgba(112,216,255,.14)}
+.brand{display:flex;align-items:center;gap:9px;font:600 13px/1.2 var(--font);color:#EDF9FF;letter-spacing:.2px}
+.brand .dot{width:6px;height:6px;border-radius:1.6px;background:#FFB020;box-shadow:0 0 0 1px rgba(0,0,0,.55) inset,0 0 0 2px rgba(255,176,32,.28),0 0 10px 3px rgba(255,176,32,.45)}
+.brand small{font:500 11px/1 var(--mono);color:#7FA6BC;letter-spacing:.08em}
+.top-hint{font:11px/1.5 var(--font);color:var(--ui-muted)}
+.top-chips{margin-left:auto;display:flex;gap:7px;flex-wrap:wrap}
+.chip{font:600 10px/1 var(--mono);color:#CCEBFA;padding:5px 8px;border-radius:20px;background:rgba(112,216,255,.07);
+  border:.5px solid rgba(112,216,255,.24);white-space:nowrap}
+.chip b{color:#F2FBFF;font-weight:600}
+.chip.warn{color:#FFD9A8;border-color:rgba(255,176,32,.34);background:rgba(255,176,32,.08)}
+main{max-width:1500px;margin:0 auto;padding:0 28px}
+.hero{padding:38px 0 10px}
+.kicker{font:600 10px/1 var(--mono);letter-spacing:.18em;color:#6E9AB4;text-transform:uppercase}
+h1{margin:10px 0 8px;font:600 30px/1.18 var(--font);letter-spacing:-.02em;color:#F3FBFF}
+h1 em{font-style:normal;color:#FFD08A}
+.lede{margin:0;max-width:920px;font:13.5px/1.7 var(--font);color:#9FBDCE}
+.lede b{color:#E7F7FF;font-weight:600}
+.lede .todo{display:inline-block;margin-top:8px;padding:4px 9px;border-radius:5px;background:rgba(255,176,32,.08);
+  border:.5px solid rgba(255,176,32,.30);color:#FFD9A8;font:10.5px/1.5 var(--mono)}
+.stage{position:relative;overflow:hidden;border-radius:18px;background:url(bg.jpg) center/cover no-repeat;
+  border:.5px solid rgba(112,216,255,.14);box-shadow:inset 0 0 90px rgba(1,7,15,.30),0 22px 60px rgba(0,0,0,.38);isolation:isolate}
+.stage::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:linear-gradient(90deg,rgba(3,8,18,.16),rgba(3,8,18,0) 36%,rgba(3,8,18,0) 70%,rgba(3,8,18,.18)),
+             radial-gradient(120% 100% at 50% 118%,rgba(3,8,18,.28),rgba(3,8,18,0) 58%)}
+.stage > *{position:relative;z-index:2}
+.stage-chip{position:absolute;left:16px;top:14px;z-index:9;display:inline-flex;align-items:center;gap:7px;padding:5px 9px;border-radius:20px;
+  background:rgba(4,12,24,.52);border:.5px solid rgba(255,176,32,.24);font:600 8.5px/1 var(--mono);letter-spacing:.14em;color:#FFE3B0;backdrop-filter:blur(8px)}
+.stage-chip i{width:5px;height:5px;border-radius:1.4px;background:#FFB020;box-shadow:0 0 7px rgba(255,176,32,.85)}
+.hero-stage{width:100%;min-height:760px;display:flex;align-items:flex-end;justify-content:center;gap:48px;padding:28px 24px 46px}
+.slot{position:relative;flex:none}
+.slot-cap{position:absolute;left:0;right:0;bottom:-31px;display:flex;align-items:center;justify-content:center;gap:7px;
+  font:10px/1.4 var(--mono);color:#D7EDF9;text-shadow:0 1px 4px rgba(0,0,0,.8);white-space:nowrap}
+.slot-cap b{color:#F2FBFF;font-weight:600}
+.slot-cap .w{color:#9FC2D6}
+.caption{font:10.5px/1.5 var(--font);color:#86A9BD;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.caption b{color:#DCEEF9;font-weight:600}
+.dim{display:inline-flex;align-items:center;gap:6px;padding:3px 7px;border-radius:5px;background:rgba(112,216,255,.06);
+  border:.5px solid rgba(112,216,255,.18);font:10px/1.4 var(--mono);color:#BBD8E7;white-space:nowrap}
+.dim i{display:inline-block;width:9px;height:1px;background:rgba(255,176,32,.55)}
+.section{margin-top:52px}
+.section-head{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+.section-head h2{margin:0;font:600 18px/1.3 var(--font);color:#EDF9FF;letter-spacing:-.01em}
+.section-head p{margin:0;font:12px/1.6 var(--font);color:#8FB0C4;max-width:940px}
+.section-head .rule{flex:1;height:1px;background:linear-gradient(90deg,rgba(255,176,32,.22),rgba(255,176,32,0))}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+@media(max-width:1000px){.grid2,.grid3{grid-template-columns:1fr}}
+.panel{position:relative;border-radius:14px;padding:20px;background:rgba(7,18,32,.55);border:.5px solid rgba(112,216,255,.11);
+  box-shadow:inset 0 0 30px rgba(1,7,15,.4)}
+.panel h3{margin:0 0 8px;font:600 13px/1.4 var(--font);color:#E9F8FF}
+.panel p{margin:0;font:12px/1.65 var(--font);color:#93B3C6}
+.panel p+p{margin-top:6px}
+.panel .note{margin-top:10px;font:10.5px/1.6 var(--font);color:#7899AD}
+.panel .note b{color:#BBDCEA;font-weight:600}
+ul.tight{margin:8px 0 0;padding-left:16px}
+ul.tight li{font:12px/1.75 var(--font);color:#9FBDCE;margin:2px 0}
+ul.tight li b{color:#DCEFF9;font-weight:600}
+ul.tight li code{font:10.5px var(--mono);color:#B7DBEC;background:rgba(112,216,255,.07);padding:1px 4px;border-radius:3px}
+
+/* ---------- 组件 ---------- */
+.monitor{position:relative;flex:none;border-radius:14px;isolation:isolate}
+.monitor .reticle{position:absolute;inset:0;z-index:3;pointer-events:none}
+.monitor .reticle i{position:absolute;width:13px;height:13px;border:0 solid rgba(112,216,255,.45);border-radius:1px}
+.monitor .reticle i:nth-child(1){left:6px;top:6px;border-left-width:1.2px;border-top-width:1.2px}
+.monitor .reticle i:nth-child(2){right:6px;top:6px;border-right-width:1.2px;border-top-width:1.2px}
+.monitor .reticle i:nth-child(3){left:6px;bottom:6px;border-left-width:1.2px;border-bottom-width:1.2px}
+.monitor .reticle i:nth-child(4){right:6px;bottom:6px;border-right-width:1.2px;border-bottom-width:1.2px}
+.style-plate{background:linear-gradient(180deg,rgba(4,16,34,.50),rgba(4,16,34,.42) 16%,rgba(5,22,46,.28) 52%,rgba(5,22,46,.15));
+  border:.5px solid rgba(112,216,255,.16);box-shadow:inset 0 0 22px rgba(2,10,22,.42),0 12px 34px rgba(0,0,0,.42)}
+.board{position:absolute;border-radius:9px;background:rgba(8,26,46,.54);border:.5px solid rgba(112,216,255,.15);overflow:hidden}
+.board.gpu-board{background:linear-gradient(180deg,rgba(34,24,38,.62),rgba(22,17,32,.56));border-color:rgba(255,158,181,.24)}
+.b-label{position:absolute;font:600 11px/1.15 var(--font);color:#E2F6FF;white-space:nowrap}
+.b-model{position:absolute;font:500 8.5px/1.2 var(--mono);color:rgba(230,210,220,.72);white-space:nowrap}
+.b-agg{position:absolute;font:500 10px/1.15 var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.b-badge{position:absolute;height:12px;padding:0 5px;border-radius:3px;display:flex;align-items:center;
+  font:600 8px/1 var(--mono);white-space:nowrap;border:.5px solid transparent;overflow:visible}
+
+/* —— 呼吸灯：灯座 + 灯芯 + 内晕 + 外晕 + 扩散环 五层 ——
+   落地时（AppKit）光晕用同心圆逐层淡出画，因为 NSGradient 的径向模式在项目的
+   部署目标下不可用；效果与这里的 box-shadow 柔光一致。 */
+.lamp{
+  position:absolute;width:7px;height:7px;border-radius:1.8px;
+  background:linear-gradient(180deg, rgba(255,255,255,.60), var(--lamp-c) 45%, var(--lamp-c));
+  box-shadow:
+    0 0 0 1.5px rgba(0,0,0,.62) inset,
+    0 1px 0 rgba(255,255,255,.60) inset,
+    0 0 0 2px rgba(var(--lamp-rgb),.26),
+    0 0 12px 4px rgba(var(--lamp-rgb),.55);
+  animation:lampBreath 1.6s ease-in-out infinite;
+}
+.lamp::after{
+  content:"";position:absolute;left:50%;top:50%;width:7px;height:7px;
+  transform:translate(-50%,-50%) scale(1);border:1.2px solid rgba(var(--lamp-rgb),.75);
+  border-radius:2.4px;opacity:0;
+  animation:lampPing 1.6s cubic-bezier(.2,.65,.3,1) infinite;animation-delay:.8s;
+}
+.lamp.state-ok{--lamp-c:#7FD4FF;--lamp-rgb:112,216,255;opacity:.34;
+  box-shadow:0 0 0 1.5px rgba(0,0,0,.62) inset,0 0 0 2px rgba(112,216,255,.16)}
+.lamp.state-unknown{--lamp-c:#9FB4C2;--lamp-rgb:160,182,198;opacity:.26;animation:none;
+  box-shadow:0 0 0 1.5px rgba(0,0,0,.62) inset}
+.lamp.state-ok::after,.lamp.state-unknown::after{animation:none;opacity:0}
+.lamp.state-high{--lamp-c:#FFD166;--lamp-rgb:255,176,32}
+.lamp.state-crit{--lamp-c:#FF9A9A;--lamp-rgb:255,90,90}
+@keyframes lampBreath{
+  0%,100%{opacity:.34;
+    box-shadow:0 0 0 1.5px rgba(0,0,0,.62) inset,0 1px 0 rgba(255,255,255,.55) inset,
+               0 0 0 1px rgba(var(--lamp-rgb),.14),0 0 6px 2px rgba(var(--lamp-rgb),.24)}
+  50%{opacity:1;
+    box-shadow:0 0 0 1.5px rgba(0,0,0,.62) inset,0 1px 0 rgba(255,255,255,.85) inset,
+               0 0 0 4px rgba(var(--lamp-rgb),.34),0 0 18px 6px rgba(var(--lamp-rgb),.62)}
+}
+@keyframes lampPing{
+  0%{transform:translate(-50%,-50%) scale(1);opacity:.8}
+  62%{transform:translate(-50%,-50%) scale(3.6);opacity:0}
+  100%{transform:translate(-50%,-50%) scale(3.6);opacity:0}
+}
+/* 告警时整块卡片的描边也呼吸：一眼就知道是哪张卡出的问题 */
+.board.state-high,.head.state-high{--alert-rgb:255,176,32}
+.board.state-crit,.head.state-crit{--alert-rgb:255,90,90}
+.board.state-high,.board.state-crit,.head.state-high,.head.state-crit{
+  animation:boardAlert 1.6s ease-in-out infinite;
+}
+@keyframes boardAlert{
+  0%,100%{border-color:rgba(var(--alert-rgb),.28);box-shadow:0 0 0 rgba(var(--alert-rgb),0)}
+  50%{border-color:rgba(var(--alert-rgb),.95);
+       box-shadow:0 0 14px 1px rgba(var(--alert-rgb),.34),inset 0 0 22px rgba(var(--alert-rgb),.12)}
+}
+.b-badge.state-ok{color:#8FE0FF;background:rgba(112,216,255,.14);border-color:rgba(112,216,255,.50)}
+.b-badge.state-unknown{color:#A0B6C6;background:rgba(160,182,198,.12);border-color:rgba(160,182,198,.42)}
+.b-badge.state-high{--alert:255,176,32;color:#FFC978;background:rgba(255,176,32,.14);border-color:rgba(255,176,32,.52);
+  animation:badgeBreath 1.6s ease-in-out infinite}
+.b-badge.state-crit{--alert:255,90,90;color:#FF9E9E;background:rgba(255,90,90,.14);border-color:rgba(255,90,90,.52);
+  animation:badgeBreath 1.6s ease-in-out infinite}
+@keyframes badgeBreath{
+  0%,100%{border-color:rgba(var(--alert),.40);background:rgba(var(--alert),.14);color:#FFC978;box-shadow:none}
+  50%{border-color:rgba(var(--alert),1);background:rgba(var(--alert),.94);color:#2B1B04;
+       box-shadow:0 0 12px rgba(var(--alert),.45)}
+}
+/* 指标图标也跟着亮一下，和灯同相位 */
+.b-ico{position:absolute;left:10px;top:10px;width:11px;height:11px}
+.board.state-high .b-ico,.board.state-crit .b-ico,
+.head.state-high .b-ico,.head.state-crit .b-ico{animation:icoGlow 1.6s ease-in-out infinite}
+@keyframes icoGlow{
+  0%,100%{filter:drop-shadow(0 0 0 rgba(255,176,32,0))}
+  50%{filter:drop-shadow(0 0 6px rgba(255,176,32,.75))}
+}
+.tbar{position:absolute;border-radius:3px;background:rgba(112,216,255,.14);overflow:visible}
+.tbar .zone-h{position:absolute;top:0;bottom:0;background:rgba(255,176,32,.10);border-radius:3px 0 0 3px}
+.tbar .zone-c{position:absolute;top:0;bottom:0;background:rgba(255,90,90,.13)}
+.tbar .f{position:absolute;top:0;bottom:0;left:0;border-radius:3px 0 0 3px}
+.tbar .tick{position:absolute;top:50%;width:1.5px;background:currentColor;transform:translate(-50%,-50%);border-radius:1px}
+.tbar .tick.h{color:#FFB020}
+.tbar .tick.c{color:#FF5A5A}
+.ticklab{position:absolute;font:500 8px/1 var(--mono);white-space:nowrap;transform:translateX(-50%);font-variant-numeric:tabular-nums}
+.ticklab.h{color:rgba(255,176,32,.95)}
+.ticklab.c{color:rgba(255,90,90,.98)}
+/* 黄区自己也要呼吸一下：提示"你进了黄区"，而不是只靠一颗灯 */
+.board.state-high .zone-h,.head.state-high .zone-h{animation:zoneBreath 1.6s ease-in-out infinite}
+.board.state-crit .zone-c,.head.state-crit .zone-c{animation:zoneBreathCrit 1.6s ease-in-out infinite}
+@keyframes zoneBreath{0%,100%{box-shadow:0 0 0 rgba(255,176,32,0)}50%{box-shadow:0 0 14px 2px rgba(255,176,32,.58)}}
+@keyframes zoneBreathCrit{0%,100%{box-shadow:0 0 0 rgba(255,90,90,0)}50%{box-shadow:0 0 14px 2px rgba(255,90,90,.60)}}
+.cols{position:absolute;color:rgba(226,246,255,.90);white-space:nowrap}
+.cols .c1{font:500 8.5px/1 var(--mono)}
+.cols .c2{font:500 8.5px/1 var(--mono);position:absolute;white-space:nowrap}
+.cols .c3{font:500 10.5px/1 var(--mono);position:absolute;white-space:nowrap;color:rgba(226,246,255,.98)}
+.rrow{position:absolute;height:24px}
+.rrow .name{position:absolute;left:0;top:2px;font:400 10.5px/1.15 var(--font);color:rgba(226,246,255,.84);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rrow .now{position:absolute;top:2px;font:500 10.5px/1.15 var(--mono);color:#E2F6FF;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rrow .hist{position:absolute;top:1px;font:500 13px/1.1 var(--mono);color:rgba(226,246,255,.98);white-space:nowrap;font-variant-numeric:tabular-nums}
+.rrow .bar{position:absolute;left:0;height:2.5px;border-radius:1.25px;background:rgba(112,216,255,.14);overflow:hidden}
+.rrow .bar i{display:block;height:100%;border-radius:1.25px;background:var(--mc)}
+
+/* ---------- 头部特写 ---------- */
+.head-stage{min-height:300px;display:flex;align-items:center;justify-content:center;gap:26px;flex-wrap:wrap;padding:30px}
+.head-cmp{position:relative;width:435px;height:202px}
+.head-cmp .head{transform:scale(1.7);transform-origin:top left}
+.head{position:relative;width:256px;height:119px;border-radius:9px;background:rgba(8,26,46,.54);border:.5px solid rgba(112,216,255,.15);overflow:hidden}
+.head .b-label{left:26px;top:8px}
+.head .b-agg{right:52px;top:7px}
+.head .b-badge{right:10px;top:7px}
+.head .lamp{right:40px;top:11px}
+.head .tbar{left:10px;top:26px;width:236px;height:6px}
+.head .ticklab{top:11px}
+.head .cols{left:10px;top:46px}
+.head .rrow{left:10px;width:236px}
+.head .rrow .now{right:70px}
+.head .rrow .hist{right:5px}
+.head .rrow .bar{width:166px;top:19.5px}
+.head.no-zone.state-high .zone-h,.head.no-zone.state-crit .zone-c{animation:none}   /* .no-zone 关掉黄区发光 */
+.head.no-board.state-high,.head.no-board.state-crit{animation:none;border-color:rgba(112,216,255,.15);box-shadow:none}  /* .no-board 只留灯 */
+.head-cmp .cap{position:absolute;left:0;right:0;bottom:-26px;text-align:center;font:10px/1.4 var(--mono);color:#D7EDF9;white-space:nowrap}
+.head .cap b{color:#F2FBFF}
+
+/* ---------- 灯的构造 ---------- */
+.lamp-lab{display:flex;align-items:center;justify-content:center;gap:34px;padding:26px 0 10px;flex-wrap:wrap}
+.lamp-big{position:relative;width:36px;height:36px}
+.lamp-big .lamp{position:absolute;left:1px;top:1px;transform:scale(5);transform-origin:top left}
+.lamp-anno{font:10px/1.6 var(--mono);color:#8FB0C4;max-width:190px}
+.lamp-anno b{color:#FFE3B0}
+.lamp-anno i{display:block;font-style:normal;color:#D7EDF9}
+
+/* ---------- 方案 ---------- */
+.opt-row{display:flex;gap:18px;flex-wrap:wrap;align-items:stretch}
+.opt{flex:1 1 300px;padding:18px;border-radius:12px;background:rgba(7,18,32,.55);border:.5px solid rgba(112,216,255,.11);display:flex;flex-direction:column;gap:10px}
+.opt.best{border-color:rgba(255,176,32,.34);box-shadow:inset 0 0 24px rgba(255,176,32,.06)}
+.opt h4{margin:0;font:600 12.5px/1.3 var(--font);color:#E9F8FF;display:flex;align-items:center;gap:7px}
+.opt h4 em{font-style:normal;font:600 9px/1 var(--mono);color:#FFD08A;background:rgba(255,176,32,.12);
+  border:.5px solid rgba(255,176,32,.3);padding:3px 5px;border-radius:4px}
+.opt .sub{font:10.5px/1.55 var(--font);color:#8FA9BC}
+.opt .demo{height:56px;display:flex;align-items:center;justify-content:center;position:relative}
+.opt .tagline{margin-top:auto;font:10px/1.5 var(--mono);color:#A9C6D8}
+.opt .tagline b{color:#FFE3B0}
+
+/* ---------- 曲线 ---------- */
+.curve{width:100%;height:auto;display:block}
+.phase-strip{display:flex;gap:22px;align-items:flex-end;justify-content:center;margin-top:18px;flex-wrap:wrap}
+.phase{display:flex;flex-direction:column;align-items:center;gap:6px;font:9px/1.3 var(--mono);color:#8FB0C4}
+.phase i{display:block;width:6px;height:6px;border-radius:1.6px;background:#FFC24A}
+.phase span{color:#D7EDF9}
+
+/* ---------- 表 ---------- */
+table.spec{width:100%;border-collapse:collapse;font:11.5px/1.6 var(--font)}
+table.spec th,table.spec td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:.5px solid rgba(112,216,255,.10)}
+table.spec th{font:600 9.5px/1.4 var(--mono);letter-spacing:.10em;color:#7FA6BC;text-transform:uppercase;border-bottom-color:rgba(112,216,255,.22)}
+table.spec td{color:#A9C7D8}
+table.spec td:first-child{color:#DFF2FC;font-weight:600;white-space:nowrap}
+table.spec code{font:10.5px var(--mono);color:#B7DBEC;background:rgba(112,216,255,.07);padding:1px 4px;border-radius:3px}
+table.spec .ok{color:#A6EBD2}
+table.spec .no{color:#FFB8AC}
+.footer{margin-top:48px;padding:18px 0 0;border-top:.5px solid rgba(112,216,255,.12);display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap;font:10.5px/1.7 var(--font);color:#6F91A6}
+.footer b{color:#A9C9DA;font-weight:600}
+body.still .lamp,body.still .b-badge.state-high,body.still .b-badge.state-crit,
+body.still .board.state-high,body.still .board.state-crit,
+body.still .head.state-high,body.still .head.state-crit,
+body.still .board.state-high .zone-h,body.still .board.state-crit .zone-c,
+body.still .head.state-high .zone-h,body.still .head.state-crit .zone-c,
+body.still .board.state-high .b-ico,body.still .board.state-crit .b-ico,
+body.still .head.state-high .b-ico,body.still .head.state-crit .b-ico{
+  animation-delay:-.8s;animation-play-state:paused;
+}
+body.still .lamp::after{animation-delay:-1.02s;animation-play-state:paused}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="topbar">
+    <div class="brand"><span class="dot"></span>DeskBoard <small>/ MONITOR · ALERT v3</small></div>
+    <div class="top-hint">活动监视器 · 黄区呼吸灯设计稿</div>
+    <div class="top-chips">
+      <span class="chip">五层灯结构</span>
+      <span class="chip">卡片描边同步呼吸</span>
+      <span class="chip">1.6s <b>呼吸</b></span>
+      <span class="chip">黄区同步发光</span>
+      <span class="chip warn">已落地 · 2026-11-25</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="kicker">ACTIVITY MONITOR · WARNING LAMP</div>
+      <h1>进黄区，亮起一盏 <em>有结构的灯</em></h1>
+      <p class="lede">
+        这一版把「明显度」拉满：<b>灯座</b>（1.5px 暗边）+ <b>灯芯</b>（7pt 方芯 + 顶部高光，峰值过曝到近白）
+        + <b>内晕</b>（贴灯一圈 1→4pt）+ <b>外晕</b>（散进玻璃 6→18px）+ <b>扩散环</b>（每轮从灯心扩散一圈）。
+        呼吸时同时动五处：芯亮度 34%↔100%、内晕半径、外晕范围、<b>整块卡片的描边</b>、<b>指标图标</b>；
+        徽章在峰值<b>反色</b>（琥珀实底 + 深色字），临界条的黄区整段发 14px 薄光。
+        所以黄区一出现，是「整张卡在亮」而不是「有个点在闪」——一眼就看得见是哪张卡。
+        <span class="todo">设计稿 v3：警报级呼吸灯；未改产品代码</span>
+      </p>
+      <div class="stage hero-stage" id="hero-stage">
+        <div class="stage-chip"><i></i>1× 实际尺寸 · CPU / GPU 进黄区</div>
+      </div>
+      <div class="caption" style="margin-top:12px">
+        <b>示例：</b>
+        <span class="dim"><i></i>CPU 82% → 黄区：琥珀灯呼吸</span>
+        <span class="dim"><i></i>GPU 76% → 黄区：同相位</span>
+        <span class="dim"><i></i>内存 / 能耗 / 网络正常 → 静态暗灯</span>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>榜头特写：正常 / 黄区 / 红区</h2>
+        <p>灯在徽章左侧 4pt，徽章右缘不变；黄区那一段临界条在峰值会浮出一层薄琥珀光。
+           三个状态共用同一条 1.6s 曲线，只有颜色和幅度不同。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="stage head-stage" id="head-stage">
+        <div class="stage-chip"><i></i>榜头 2×</div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>灯的构造</h2>
+        <p>6pt 的方形灯，和卡片面板里那颗网络状态灯同一套做法：有暗边、有芯、有高光，不是贴一个纯色圆点。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid2">
+        <div class="panel">
+          <div class="lamp-lab">
+            <div class="lamp-big"><span class="lamp state-high"></span></div>
+            <div class="lamp-anno">
+              <i><b>灯座</b>：1.5px 暗边（黑 62%），灯芯才不会糊在玻璃上</i>
+              <i><b>灯芯</b>：7pt 实色方块 + 顶部 1px 高光，峰值过曝到近白</i>
+              <i><b>内晕</b>：贴灯一圈 1→4pt，琥珀 14%→34%</i>
+              <i><b>外晕</b>：散进玻璃 6→18px，琥珀 24%→62%</i>
+              <i><b>扩散环</b>：每轮从灯心扩散一圈 1→3.6×，和呼吸同相位</i>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>参数</h3>
+          <ul class="tight">
+            <li><b>周期</b>：1.6s 一轮，缓入缓出；所有告警共用同一相位。</li>
+            <li><b>芯</b>：透明度 34% ↔ 100%；顶部高光 55% ↔ 85%（峰值过曝）。</li>
+            <li><b>内晕</b>：1 → 4pt；<b>外晕</b>：6px/24% → 18px/62%。</li>
+            <li><b>扩散环</b>：峰值时从灯心扩散一圈 1 → 3.6× 后淡出。</li>
+            <li><b>卡片描边</b>：28% → 95%，外加 14px 外光；内加 22px 内光。</li>
+            <li><b>徽章</b>：峰值反色（琥珀实底 + 深色字）+ 12px 外光。</li>
+            <li><b>黄区</b>：临界条琥珀段发 14px 薄光；<b>指标图标</b>同相位发 6px 琥珀光。</li>
+            <li><b>正常 / 未知</b>：暗灯、无外晕、无扩散环、无动画（未知用灰灯）。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>呼吸曲线</h2>
+        <p>亮度不是线性三角波，是缓入缓出的正弦：慢起、快到顶、慢落。
+           下面这条曲线同时驱动灯芯、内晕、外晕、扩散环、卡片描边、指标图标、黄区薄光和徽章反色——所以八处永远同拍，
+           看到的是「一张卡在呼吸」，不是「几个零件各动各的」。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid2">
+        <div class="panel">
+          <svg class="curve" viewBox="0 0 600 150" role="img" aria-label="呼吸曲线">
+            <defs>
+              <linearGradient id="g2" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#FFB020" stop-opacity=".30"/>
+                <stop offset=".5" stop-color="#FFB020" stop-opacity="1"/>
+                <stop offset="1" stop-color="#FFB020" stop-opacity=".30"/>
+              </linearGradient>
+            </defs>
+            <line x1="0" y1="125" x2="600" y2="125" stroke="rgba(112,216,255,.15)"/>
+            <line x1="0" y1="25" x2="600" y2="25" stroke="rgba(255,176,32,.16)" stroke-dasharray="4 5"/>
+            <path d="M0 120 C 75 120, 75 25, 150 25 S 225 120, 300 120 S 375 25, 450 25 S 525 120, 600 120"
+                  fill="none" stroke="url(#g2)" stroke-width="2.5"/>
+            <text x="2" y="142" fill="#7FA6BC" font-family="SF Mono, monospace" font-size="10">0%</text>
+            <text x="140" y="18" fill="#FFD08A" font-family="SF Mono, monospace" font-size="10">peak 50%</text>
+            <text x="540" y="142" fill="#7FA6BC" font-family="SF Mono, monospace" font-size="10">100%</text>
+          </svg>
+          <div class="phase-strip">
+            <div class="phase"><i style="opacity:.55;box-shadow:0 0 0 1px rgba(0,0,0,.55) inset,0 0 0 1px rgba(255,176,32,.14),0 0 5px 1px rgba(255,176,32,.20)"></i><span>0%</span></div>
+            <div class="phase"><i style="opacity:.70;box-shadow:0 0 0 1px rgba(0,0,0,.55) inset,0 0 0 2px rgba(255,176,32,.20),0 0 7px 2px rgba(255,176,32,.32)"></i><span>25%</span></div>
+            <div class="phase"><i style="opacity:1;box-shadow:0 0 0 1.5px rgba(0,0,0,.62) inset,0 0 0 4px rgba(255,176,32,.34),0 0 18px 6px rgba(255,176,32,.62)"></i><span>50%</span></div>
+            <div class="phase"><i style="opacity:.70;box-shadow:0 0 0 1px rgba(0,0,0,.55) inset,0 0 0 2px rgba(255,176,32,.20),0 0 7px 2px rgba(255,176,32,.32)"></i><span>75%</span></div>
+            <div class="phase"><i style="opacity:.55;box-shadow:0 0 0 1px rgba(0,0,0,.55) inset,0 0 0 1px rgba(255,176,32,.14),0 0 5px 1px rgba(255,176,32,.20)"></i><span>100%</span></div>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>为什么是「呼吸」不是「闪」</h3>
+          <ul class="tight">
+            <li><b>闪</b>：亮/灭跳变，扫桌面时会打断视线；长时间盯更难受。</li>
+            <li><b>呼吸</b>：慢起慢落，亮度变化连续，提示还在但不抢注意力。</li>
+            <li><b>周期 1.6s</b>：比人眼「找闪烁」的节奏（约 3Hz 以上）慢得多，不会被误判成故障灯。</li>
+            <li><b>峰值不刺眼</b>：琥珀不是纯黄，外晕最大 50% 叠在深玻璃上，峰值仍比徽章文字弱。</li>
+            <li><b>只有该亮才亮</b>：正常态是静态暗灯，没有灯在动；桌面平时和现在一样安静。</li>
+            <li><b>扩散环只在峰值出现一次</b>，不是连续乱闪：扫桌面时是有节奏的提示。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>三个方案</h2>
+        <p>推荐 A：灯 + 卡片描边 + 徽章反色 + 黄区发光，四件事一起做，所以最明显也指得出是哪张卡；
+           B 只留灯，最安静；C 整条发光最抢眼，但和「壁纸当主角」冲突。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="opt-row">
+        <div class="opt best">
+          <h4>A · 灯 + 卡片描边 + 徽章反色 <em>推荐</em></h4>
+          <div class="sub">灯在徽章左侧；整块卡片的描边跟着呼吸；徽章峰值反色；黄区那一段临界条发薄光。</div>
+          <div class="demo">
+            <div class="head state-high">
+              <div class="b-label" style="left:26px;top:8px">CPU 10s</div>
+              <div class="b-agg" style="right:52px;top:7px;color:#5BB8FF">整机 82%</div>
+              <span class="lamp state-high" style="right:40px;top:11px"></span>
+              <div class="b-badge state-high" style="right:10px;top:7px">过高</div>
+              <div class="tbar">
+                <div class="zone-h" style="left:165px;width:47px"></div>
+                <div class="zone-c" style="left:212px;right:0"></div>
+                <div class="f" style="width:193px;background:#5BB8FF"></div>
+                <div class="f" style="left:165px;width:28px;background:#FFB020"></div>
+              </div>
+            </div>
+          </div>
+          <div class="tagline">一盏灯 + 一段光，指得出是哪张卡</div>
+        </div>
+        <div class="opt">
+          <h4>B · 只留灯</h4>
+          <div class="sub">徽章左侧一盏灯，卡片描边和黄区都不发光，界面更安静。</div>
+          <div class="demo">
+            <div class="head state-high no-zone no-board">
+              <div class="b-label" style="left:26px;top:8px">CPU 10s</div>
+              <div class="b-agg" style="right:52px;top:7px;color:#5BB8FF">整机 82%</div>
+              <span class="lamp state-high" style="right:40px;top:11px"></span>
+              <div class="b-badge state-high" style="right:10px;top:7px">过高</div>
+              <div class="tbar">
+                <div class="zone-h" style="left:165px;width:47px"></div>
+                <div class="zone-c" style="left:212px;right:0"></div>
+                <div class="f" style="width:193px;background:#5BB8FF"></div>
+                <div class="f" style="left:165px;width:28px;background:#FFB020"></div>
+              </div>
+            </div>
+          </div>
+          <div class="tagline">最安静，但少了「为什么亮」的出处</div>
+        </div>
+        <div class="opt">
+          <h4>C · 整条发光</h4>
+          <div class="sub">临界条整条呼吸，不加灯；最显眼也最吵。</div>
+          <div class="demo">
+            <div class="head state-high no-zone">
+              <div class="b-label" style="left:26px;top:8px">CPU 10s</div>
+              <div class="b-agg" style="right:46px;top:7px;color:#5BB8FF">整机 82%</div>
+              <div class="b-badge state-high" style="right:10px;top:7px">过高</div>
+              <div class="tbar" style="box-shadow:0 0 14px 2px rgba(255,176,32,.45)"></div>
+            </div>
+          </div>
+          <div class="tagline">整块都在抢 wallpaper，不建议</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>什么时候触发</h2>
+        <p>只按每张卡自己的总临界条状态；进程行不单独触发。黄区 = 达到「过高」，红区 = 达到「很高」；
+           低于黄区就是静态暗灯。GPU 卡同一套（固定 70/90）。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid2">
+        <div class="panel">
+          <h3>阈值（现有口径，不改）</h3>
+          <table class="spec">
+            <tr><th>卡片</th><th>黄区（过高）</th><th>红区（很高）</th></tr>
+            <tr><td>CPU</td><td>≥ 70%</td><td>≥ 90%</td></tr>
+            <tr><td>内存</td><td>≥ 75%</td><td>≥ 90%</td></tr>
+            <tr><td>能耗</td><td>≥ 60%</td><td>≥ 85%</td></tr>
+            <tr><td>网络</td><td>≥ 60%</td><td>≥ 85%</td></tr>
+            <tr><td>GPU</td><td>≥ 70%</td><td>≥ 90%</td></tr>
+          </table>
+          <p class="note">未知（哨兵 -1）用灰灯、不呼吸；正常用静态暗灯；不会出现「未知也在闪」。</p>
+        </div>
+        <div class="panel">
+          <h3>边界</h3>
+          <ul class="tight">
+            <li><b>多指标同时黄</b>：各自徽章都亮，但共用相位，看起来是一组呼吸，不是圣诞树。</li>
+            <li><b>黄 → 红</b>：颜色转红、幅度更大，节奏不跳；红 → 正常直接收灯。</li>
+            <li><b>全卡尺寸不变</b>：完整卡只在榜头右侧多留 12pt（灯 + 间距），卡宽高、榜位、悬停都不动。</li>
+            <li><b>整块描边会亮</b>：告警时卡片边框跟着呼吸，一眼知道是哪张卡，不用去比对数字。</li>
+            <li><b>简略格</b>：248×55 的竖排简略用 4pt 灯贴在徽章左缘；横排简略 120×55 沿用现有字号收缩。</li>
+            <li><b>减弱动态</b>：和现有监视器动效一致先不接；要接的话改成静态亮灯，不呼吸。</li>
+            <li><b>不做音频</b>：桌面组件不响，只做视觉提示。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>落地清单</h2>
+        <p>只改 monitor_view 的徽章绘制、临界条发光和 tick；不动几何、采样、阈值配置。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid2">
+        <div class="panel">
+          <h3>实现（已落地）</h3>
+          <ul class="tight">
+            <li><b>灯</b>：<code>drawAlertLamp:</code> —— 7pt 暗座 + 琥珀芯（红区用红）+ 顶部白高光 + 同心圆柔光晕 + 峰值后的扩散环。完整卡 7pt、简略格 3.5pt；徽章左侧留位，徽章宽 + 15pt 给灯让路。</li>
+            <li><b>卡片描边</b>：告警时该卡 1px 边框在琥珀 / 红之间呼吸，外加 14px 外光。</li>
+            <li><b>徽章</b>：峰值反色（琥珀实底 + 深色字）。</li>
+            <li><b>图标</b>：指标图标峰值发琥珀光。</li>
+            <li><b>黄区光</b>：<code>drawTotalBar</code> 给琥珀段 / 红段加薄光（画在 clip 之外，否则被 6pt 轨道裁掉）。</li>
+            <li><b>状态</b>：沿用 <code>DeskTotalStateForFraction</code>；<code>DeskTotalHigh</code> 琥珀，<code>DeskTotalVeryHigh</code> 红，其余静态暗灯。</li>
+            <li><b>相位</b>：视图存一个 0~1 的 <code>alertPhase</code>，所有告警共用；<code>tick:</code> 按 dt/1.6s 推进。</li>
+            <li><b>帧率</b>：相位分 <b>32 档</b>，只有档位跳了才 <code>needsDisplayNow</code>（≈20fps），正常时停表；采样仍是 10 秒。</li>
+            <li><b>开关</b>：不加新开关。灯长在徽章旁，跟着「显示临界条」一起生死：总量条关掉则整套告警消失，不留半截发光。</li>
+            <li><b>GPU</b>：固定 70/90，不进菜单。</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3>验证</h3>
+          <ul class="tight">
+            <li><b>verify</b>：黄/红触发、正常不触发、未知不触发、灯位在卡内、相位 0/0.25/0.5 的呼吸曲线、GPU 70/90、横排与简略都有灯、关掉临界条则告警归零 —— 共 20 条断言，全绿（487/0）。</li>
+            <li><b>preview_monitor alert</b>：出峰值 / 静息两态真机渲染图（CPU 82% 琥珀、GPU 95% 红）。</li>
+            <li><b>真机</b>：隔离自启量到灯位 {{228,23.5},{7,7}}、简略 {{242,21.25},{3.5,3.5}}。</li>
+          </ul>
+          <p class="note">性能预算：整卡绘制约 0.7ms/帧；20fps 只在告警时 ≈ 1.4% 单核，正常 0。</p>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div><b>DeskBoard · 活动监视器黄区呼吸灯设计稿 v3</b> · 2026-11-24 · 真实壁纸 1× / 榜头 1.7× / 灯 5×</div>
+      <div>已落地（2026-11-25）· 实现与本稿一致</div>
+    </footer>
+  </main>
+</div>
+
+<script>
+const METRICS = [
+  { key:'cpu', label:'CPU 10s', color:'#5BB8FF', agg:'整机 82%', totalFrac:0.82, high:70, crit:90,
+    ticks:['70%','90%'], state:'high', badge:'过高',
+    rows:[['WindowServer','23.4%','1.2%'],['kernel_task','12.3%','3.4%']], fracs:[1,.526] },
+  { key:'mem', label:'内存 GiB', color:'#86E0BF', agg:'16.4/24 GiB', totalFrac:0.68, high:75, crit:90,
+    ticks:['75%','90%'], state:'ok', badge:'正常',
+    rows:[['Google Chrome','2.1G','1.8G'],['Qoder','1.6G','1.4G']], fracs:[1,.76] },
+  { key:'energy', label:'能耗', color:'#FFB26B', agg:'前4名占全部 55%', totalFrac:0.55, high:60, crit:85,
+    ticks:['18W','25.5W'], state:'ok', badge:'正常',
+    rows:[['Qoder','18%','14%'],['Google Chrome','12%','9%']], fracs:[1,.667] },
+  { key:'net', label:'网络', color:'#B4A4FF', agg:'系统 ↓7.1M ↑1.9M', totalFrac:0.42, high:60, crit:85,
+    ticks:['7.5M','10.6M'], state:'ok', badge:'正常',
+    rows:[['Qoder','↓4.8M ↑1.2M','1.2G'],['Google Chrome','↓850K ↑120K','320M']], fracs:[1,.19] }
+];
+const GPU_M = { key:'gpu', label:'GPU', model:'M4 Pro · 16 核', color:'#FF9EB5', agg:'76%',
+  totalFrac:0.76, high:70, crit:90, ticks:['70%','90%'], state:'high', badge:'过高',
+  rows:[['WindowServer','53.0%','18.2%'],['Qoder Helper','4.6%','2.1%']], fracs:[1,.087] };
+
+function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function totalBarHTML(m, barW, barH, showTicks){
+  const highX = barW * m.high / 100, critX = barW * m.crit / 100;
+  const fx = Math.min(1, m.totalFrac) * barW;
+  const seg1 = Math.max(0, Math.min(fx, highX));
+  const seg2 = Math.max(0, Math.min(fx, critX) - highX);
+  const seg3 = Math.max(0, fx - critX);
+  const tickH = barH + 5;
+  let html = '<div class="tbar" style="left:0;top:0;width:' + barW + 'px;height:' + barH + 'px">';
+  html += '<div class="zone-h" style="left:' + highX + 'px;width:' + (critX - highX) + 'px"></div>';
+  html += '<div class="zone-c" style="left:' + critX + 'px;right:0"></div>';
+  if (seg1 > 0) html += '<div class="f" style="width:' + seg1 + 'px;background:' + m.color + '"></div>';
+  if (seg2 > 0) html += '<div class="f" style="left:' + highX + 'px;width:' + seg2 + 'px;background:#FFB020"></div>';
+  if (seg3 > 0) html += '<div class="f" style="left:' + critX + 'px;width:' + seg3 + 'px;background:#FF5A5A"></div>';
+  html += '<div class="tick h" style="left:' + highX + 'px;height:' + tickH + 'px"></div>';
+  html += '<div class="tick c" style="left:' + critX + 'px;height:' + tickH + 'px"></div>';
+  html += '</div>';
+  if (showTicks){
+    html += '<div class="ticklab h" style="left:' + highX + 'px;top:' + (barH + 5) + 'px">' + esc(m.ticks[0]) + '</div>';
+    html += '<div class="ticklab c" style="left:' + critX + 'px;top:' + (barH + 5) + 'px">' + esc(m.ticks[1]) + '</div>';
+  }
+  return html;
+}
+
+function iconSVG(kind, s){
+  const map = {
+    cpu:'<rect x="2" y="2" width="7" height="7" rx="1.4" fill="none" stroke="#5BB8FF" stroke-width="1.2"/><rect x="4.2" y="4.2" width="2.6" height="2.6" fill="#F4FAFF"/>',
+    mem:'<rect x="0" y="2" width="11" height="2.3" fill="#86E0BF"/><rect x="0" y="6.6" width="11" height="2.3" fill="rgba(134,224,191,.6)"/>',
+    energy:'<path d="M6 0 L11 0 L5.6 5.2 L8.6 5.2 L2.4 11 L4.2 5 L1 5 Z" fill="#FFB26B"/>',
+    net:'<path d="M1 6.5 L4.4 2 L7.8 6.5" fill="none" stroke="#B4A4FF" stroke-width="1.4"/><path d="M1 7 L6.6 11 L10 7" fill="none" stroke="rgba(180,164,255,.75)" stroke-width="1.4"/>',
+    gpu:'<rect x="2" y="2" width="7" height="7" rx="1.4" fill="none" stroke="#FF9EB5" stroke-width="1.2"/><path d="M5.5 3.4 L4 6.1 L5.4 6.1 L4.9 8 L7.1 5.2 L5.7 5.2 Z" fill="#FFD5E0"/>'
+  };
+  return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 11 11" style="display:block">' + map[kind] + '</svg>';
+}
+
+function badgeHTML(m){
+  return '<div class="b-badge state-' + m.state + '" style="right:10px;top:7px">' + esc(m.badge) + '</div>';
+}
+
+function boardHTML(m, w, h){
+  const padX = 10, padY = 8, headerH = 50, rowH = 24;
+  const innerW = w - 2 * padX;
+  const area = h - 2 * padY - headerH - 4;
+  const slot = area / 2;
+  const nowW = 64, histW = 64, gap = 6;
+  const nameW = innerW - nowW - histW - 2 * gap;
+  const barW = innerW - histW - gap;
+  let html = '<div class="board state-' + m.state + (m.key === 'gpu' ? ' gpu-board' : '') + '" style="left:0;top:0;width:' + w + 'px;height:' + h + 'px;--mc:' + m.color + '">';
+  html += '<div class="b-ico">' + iconSVG(m.key, 11) + '</div>';
+  html += '<div class="b-label" style="left:26px;top:8px">' + esc(m.label) + '</div>';
+  if (m.model) html += '<div class="b-model" style="left:60px;top:8px">' + esc(m.model) + '</div>';
+  html += '<span class="lamp state-' + m.state + '" style="right:40px;top:11px"></span>';
+  html += badgeHTML(m);
+  html += '<div class="b-agg" style="right:52px;top:7px;color:' + m.color + '">' + esc(m.agg) + '</div>';
+  html += '<div style="position:absolute;left:10px;top:26px;width:' + innerW + 'px;height:6px">' + totalBarHTML(m, innerW, 6, true) + '</div>';
+  html += '<div class="cols" style="left:10px;top:46px"><span class="c1">进程</span></div>';
+  html += '<div class="cols" style="right:80px;top:46px"><span class="c2" style="right:0">现在</span></div>';
+  html += '<div class="cols" style="right:15px;top:45.5px"><span class="c3" style="right:0">12h 均</span></div>';
+  for (let r = 0; r < 2; r++){
+    const p = m.rows[r];
+    const top = padY + headerH + 4 + r * slot + (slot - rowH) / 2;
+    html += '<div class="rrow" style="left:' + padX + 'px;top:' + top + 'px;width:' + innerW + 'px">';
+    html += '<span class="name" style="max-width:' + nameW + 'px">' + esc(p[0]) + '</span>';
+    html += '<span class="now" style="right:70px">' + esc(p[1]) + '</span>';
+    html += '<span class="hist" style="right:5px">' + esc(p[2]) + '</span>';
+    html += '<div class="bar" style="width:' + barW + 'px;top:19.5px"><i style="width:' + (m.fracs[r] * 100) + '%"></i></div>';
+    html += '</div>';
+  }
+  html += '</div>';
+  return html;
+}
+
+function monitorHTML(){
+  const H = 663;
+  let html = '<div class="monitor style-plate" style="width:288px;height:' + H + 'px">';
+  html += '<div class="reticle"><i></i><i></i><i></i><i></i></div>';
+  const ys = [14,143,272,401,530];
+  html += boardHTML(METRICS[0], 256, 119).replace('left:0;top:0;', 'left:16px;top:' + ys[0] + 'px;');
+  html += boardHTML(GPU_M, 256, 119).replace('left:0;top:0;', 'left:16px;top:' + ys[1] + 'px;');
+  for (let i = 1; i < 4; i++){
+    html += boardHTML(METRICS[i], 256, 119).replace('left:0;top:0;', 'left:16px;top:' + ys[i+1] + 'px;');
+  }
+  html += '</div>';
+  return html;
+}
+
+// 榜头特写（2×）：同一张卡头，三种状态
+function headHTML(m){
+  const innerW = 236;
+  let html = '<div class="head state-' + m.state + '">';
+  html += '<div class="b-ico">' + iconSVG(m.key, 11) + '</div>';
+  html += '<div class="b-label" style="left:26px;top:8px">' + esc(m.label) + '</div>';
+  html += '<span class="lamp state-' + m.state + '" style="right:40px;top:11px"></span>';
+  html += '<div class="b-badge state-' + m.state + '" style="right:10px;top:7px">' + esc(m.badge) + '</div>';
+  html += '<div class="b-agg" style="right:52px;top:7px;color:' + m.color + '">' + esc(m.agg) + '</div>';
+  html += '<div style="position:absolute;left:10px;top:26px;width:' + innerW + 'px;height:6px">' + totalBarHTML(m, innerW, 6, true) + '</div>';
+  html += '<div class="cols" style="left:10px;top:46px"><span class="c1">进程</span></div>';
+  html += '<div class="cols" style="right:80px;top:46px"><span class="c2" style="right:0">现在</span></div>';
+  html += '<div class="cols" style="right:15px;top:45.5px"><span class="c3" style="right:0">12h 均</span></div>';
+  const rows = [['WindowServer','23.4%','1.2%'],['kernel_task','12.3%','3.4%']];
+  for (let r = 0; r < 2; r++){
+    const top = 62 + r * 24.5;
+    html += '<div class="rrow" style="left:10px;top:' + top + 'px;width:' + innerW + 'px">';
+    html += '<span class="name" style="max-width:96px">' + esc(rows[r][0]) + '</span>';
+    html += '<span class="now" style="right:70px">' + esc(rows[r][1]) + '</span>';
+    html += '<span class="hist" style="right:5px">' + esc(rows[r][2]) + '</span>';
+    html += '<div class="bar" style="width:166px;top:19.5px"><i style="width:' + (m.fracs[r] * 100) + '%"></i></div>';
+    html += '</div>';
+  }
+  html += '</div>';
+  return html;
+}
+
+// hero: 1× 五卡
+(function(){
+  const stage = document.getElementById('hero-stage');
+  stage.insertAdjacentHTML('beforeend', '<div class="slot" style="width:288px">' + monitorHTML() + '<div class="slot-cap"><b>五卡竖排</b><span class="w">288 × 663 · CPU / GPU 进黄区</span></div></div>');
+})();
+
+// 榜头三态 2×
+(function(){
+  const stage = document.getElementById('head-stage');
+  const defs = [
+    { name:'正常', frac:.62, state:'ok', badge:'正常', agg:'整机 62%' },
+    { name:'黄区', frac:.82, state:'high', badge:'过高', agg:'整机 82%' },
+    { name:'红区', frac:.95, state:'crit', badge:'很高', agg:'整机 95%' }
+  ];
+  defs.forEach(d => {
+    const m = Object.assign({}, METRICS[0], { totalFrac:d.frac, state:d.state, badge:d.badge, agg:d.agg });
+    stage.insertAdjacentHTML('beforeend',
+      '<div class="head-cmp">' + headHTML(m) + '<div class="cap"><b>' + d.name + '</b></div></div>');
+  });
+})();
+
+if (new URLSearchParams(location.search).get('still') === '1') document.body.classList.add('still');
+</script>
+</body>
+</html>

@@ -1,0 +1,1407 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<title>金钱计数器 · 工作日作息 DEMO</title>
+<style>
+  :root {
+    --bg: #050a12;
+    --panel: rgba(10, 20, 34, 0.92);
+    --panel-strong: rgba(8, 17, 29, 0.97);
+    --panel-soft: rgba(255, 255, 255, 0.035);
+    --ink: #eef8fb;
+    --muted: #8ea4b1;
+    --faint: #607785;
+    --cyan: #62e7ff;
+    --cyan-deep: #1aa9c4;
+    --gold: #ffd76a;
+    --amber: #ffb020;
+    --danger: #ff7e86;
+    --line: rgba(153, 224, 242, 0.14);
+    --line-strong: rgba(98, 231, 255, 0.34);
+    --sans: "SF Pro Display", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --mono: "SFMono-Regular", "Cascadia Code", Consolas, "Liberation Mono", monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html { min-width: 320px; background: var(--bg); }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--ink);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    background:
+      radial-gradient(900px 520px at 12% -8%, rgba(33, 155, 184, 0.17), transparent 66%),
+      radial-gradient(760px 500px at 92% 16%, rgba(25, 77, 120, 0.16), transparent 68%),
+      linear-gradient(155deg, #07111d 0%, #040910 58%, #07111b 100%);
+    overflow-x: hidden;
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.16;
+    background-image:
+      repeating-linear-gradient(115deg, transparent 0 22px, rgba(255,255,255,.018) 23px, transparent 24px 46px),
+      repeating-linear-gradient(25deg, transparent 0 31px, rgba(98,231,255,.014) 32px, transparent 33px 64px);
+    mask-image: linear-gradient(to bottom, black, transparent 88%);
+  }
+
+  button, input { font: inherit; }
+  button { color: inherit; }
+  button, input[type="range"] { -webkit-tap-highlight-color: transparent; }
+  button:focus-visible, input:focus-visible {
+    outline: 2px solid var(--cyan);
+    outline-offset: 3px;
+  }
+
+  .shell {
+    position: relative;
+    width: min(1160px, calc(100% - 48px));
+    margin: 0 auto;
+    padding: 42px 0 30px;
+  }
+
+  .page-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+    margin-bottom: 26px;
+    animation: rise .55s ease both;
+  }
+
+  .eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-bottom: 11px;
+    color: var(--cyan);
+    font: 600 10px/1 var(--mono);
+    letter-spacing: .2em;
+    text-transform: uppercase;
+  }
+
+  .eyebrow::before {
+    content: "";
+    width: 18px;
+    height: 1px;
+    background: var(--cyan);
+    box-shadow: 0 0 10px rgba(98,231,255,.7);
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(25px, 3vw, 36px);
+    font-weight: 650;
+    letter-spacing: -.035em;
+    line-height: 1.18;
+  }
+
+  h1 span { color: var(--gold); }
+
+  .header-note {
+    max-width: 330px;
+    margin: 0 0 2px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.75;
+    text-align: right;
+  }
+
+  .prototype-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 9px;
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--muted);
+    background: rgba(255,255,255,.025);
+    font: 500 10px/1 var(--mono);
+    letter-spacing: .06em;
+  }
+
+  .prototype-badge::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--cyan);
+    box-shadow: 0 0 9px rgba(98,231,255,.7);
+  }
+
+  .workspace {
+    display: flex;
+    align-items: flex-start;
+    gap: 24px;
+  }
+
+  .panel {
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    background: linear-gradient(150deg, rgba(15, 29, 46, .94), rgba(7, 16, 28, .96));
+    box-shadow:
+      0 26px 70px rgba(0,0,0,.34),
+      inset 0 1px 0 rgba(255,255,255,.035);
+    backdrop-filter: blur(24px);
+  }
+
+  .settings-panel {
+    flex: 0 0 378px;
+    padding: 24px;
+    animation: rise .55s .08s ease both;
+  }
+
+  .preview-panel {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    animation: rise .55s .14s ease both;
+  }
+
+  .panel-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 22px;
+  }
+
+  .panel-heading h2, .preview-heading h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 620;
+    letter-spacing: -.015em;
+  }
+
+  .panel-heading p, .preview-heading p {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.55;
+  }
+
+  .local-tag {
+    flex: none;
+    padding: 5px 8px;
+    border: 1px solid rgba(98,231,255,.16);
+    border-radius: 6px;
+    color: var(--cyan);
+    background: rgba(98,231,255,.045);
+    font: 500 9px/1 var(--mono);
+    letter-spacing: .05em;
+  }
+
+  .salary-field { margin-bottom: 22px; }
+  .field-label {
+    display: block;
+    margin-bottom: 9px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 550;
+  }
+
+  .salary-box {
+    display: flex;
+    align-items: center;
+    height: 48px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: rgba(2, 9, 17, .48);
+    transition: border-color .2s, box-shadow .2s;
+  }
+
+  .salary-box:focus-within {
+    border-color: var(--line-strong);
+    box-shadow: 0 0 0 3px rgba(98,231,255,.06);
+  }
+
+  .salary-prefix {
+    padding-left: 14px;
+    color: var(--gold);
+    font: 600 18px/1 var(--mono);
+  }
+
+  .salary-box input {
+    min-width: 0;
+    flex: 1;
+    height: 100%;
+    border: 0;
+    outline: 0;
+    padding: 0 10px;
+    color: var(--ink);
+    background: transparent;
+    font: 600 17px/1 var(--mono);
+  }
+
+  .salary-suffix {
+    padding-right: 14px;
+    color: var(--faint);
+    font-size: 11px;
+  }
+
+  .section-caption {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 12px;
+    color: var(--faint);
+    font: 550 9px/1 var(--mono);
+    letter-spacing: .16em;
+    text-transform: uppercase;
+  }
+
+  .section-caption::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--line);
+  }
+
+  .time-list { display: flex; flex-direction: column; gap: 10px; }
+
+  .time-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    min-height: 46px;
+  }
+
+  .time-copy label {
+    display: block;
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 550;
+    cursor: pointer;
+  }
+
+  .time-copy span {
+    display: block;
+    margin-top: 4px;
+    color: var(--faint);
+    font-size: 10px;
+  }
+
+  .stepper {
+    display: flex;
+    align-items: center;
+    flex: none;
+    height: 40px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: rgba(2, 9, 17, .5);
+    overflow: hidden;
+    transition: border-color .2s, opacity .2s;
+  }
+
+  .stepper:focus-within { border-color: var(--line-strong); }
+
+  .stepper button {
+    width: 34px;
+    height: 100%;
+    border: 0;
+    color: var(--muted);
+    background: transparent;
+    font: 400 19px/1 var(--mono);
+    cursor: pointer;
+    transition: color .18s, background .18s;
+  }
+
+  .stepper button:hover { color: var(--cyan); background: rgba(98,231,255,.07); }
+  .stepper button:active { background: rgba(98,231,255,.13); }
+
+  .stepper input {
+    width: 72px;
+    height: 100%;
+    border: 0;
+    border-left: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    outline: 0;
+    padding: 0;
+    color: var(--ink);
+    background: rgba(255,255,255,.018);
+    text-align: center;
+    font: 600 15px/1 var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stepper input.invalid { color: var(--danger); background: rgba(255,126,134,.06); }
+
+  .lunch-switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    margin: 12px 0 8px;
+    padding: 13px 14px;
+    border: 1px solid rgba(255,176,32,.16);
+    border-radius: 11px;
+    background: rgba(255,176,32,.035);
+  }
+
+  .lunch-switch-row label { font-size: 12px; font-weight: 550; cursor: pointer; }
+  .lunch-switch-row label span {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 400;
+  }
+
+  .switch {
+    position: relative;
+    flex: none;
+    width: 42px;
+    height: 24px;
+    border: 1px solid rgba(255,176,32,.34);
+    border-radius: 999px;
+    background: rgba(255,176,32,.16);
+    cursor: pointer;
+    transition: background .2s, border-color .2s;
+  }
+
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 21px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--amber);
+    box-shadow: 0 2px 8px rgba(0,0,0,.35);
+    transition: transform .2s, background .2s;
+  }
+
+  .switch[aria-checked="false"] { border-color: var(--line); background: rgba(255,255,255,.04); }
+  .switch[aria-checked="false"]::after { transform: translateX(-18px); background: var(--faint); }
+
+  .lunch-fields {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-left: 7px;
+    padding-left: 15px;
+    border-left: 1px solid rgba(255,176,32,.22);
+    transition: opacity .2s;
+  }
+
+  .lunch-fields.disabled { opacity: .38; }
+  .lunch-fields.disabled .stepper button, .lunch-fields.disabled .stepper input { cursor: not-allowed; }
+
+  .validation {
+    min-height: 34px;
+    margin: 15px 0 12px;
+    padding: 9px 11px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    color: var(--muted);
+    background: rgba(255,255,255,.025);
+    font-size: 10px;
+    line-height: 1.55;
+    transition: color .2s, border-color .2s, background .2s;
+  }
+
+  .validation.error { color: var(--danger); border-color: rgba(255,126,134,.2); background: rgba(255,126,134,.045); }
+  .validation.ready { color: var(--cyan); border-color: rgba(98,231,255,.13); background: rgba(98,231,255,.035); }
+
+  .metrics {
+    display: flex;
+    gap: 8px;
+    margin: 4px 0 18px;
+  }
+
+  .metric {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 12px 10px 11px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: linear-gradient(160deg, rgba(255,255,255,.04), rgba(255,255,255,.015));
+  }
+
+  .metric-label { display: block; margin-bottom: 7px; color: var(--muted); font-size: 9px; }
+  .metric-value {
+    display: block;
+    color: var(--gold);
+    font: 600 15px/1.2 var(--mono);
+    letter-spacing: -.04em;
+    white-space: nowrap;
+  }
+
+  .metric:first-child .metric-value { color: var(--cyan); }
+  .metric-unit { margin-left: 3px; color: var(--faint); font: 400 9px/1 var(--sans); letter-spacing: 0; }
+
+  .actions { display: flex; gap: 10px; }
+  .btn {
+    min-height: 42px;
+    border-radius: 10px;
+    padding: 0 16px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform .18s, border-color .18s, background .18s, opacity .18s;
+  }
+
+  .btn:hover { transform: translateY(-1px); }
+  .btn:active { transform: translateY(0); }
+  .btn-secondary { flex: 0 0 auto; border: 1px solid var(--line); color: var(--muted); background: rgba(255,255,255,.025); }
+  .btn-secondary:hover { border-color: rgba(255,255,255,.24); color: var(--ink); }
+  .btn-primary { flex: 1; border: 1px solid rgba(98,231,255,.7); color: #03121a; background: linear-gradient(135deg, #8af0ff, #4ed5ee); box-shadow: 0 7px 22px rgba(44,193,220,.16); }
+  .btn-primary:hover { background: linear-gradient(135deg, #a1f4ff, #62dff4); }
+  .btn-primary:disabled { opacity: .35; cursor: not-allowed; transform: none; box-shadow: none; }
+
+  .preview-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 21px 24px 0;
+  }
+
+  .phase-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    flex: none;
+    padding: 7px 11px;
+    border: 1px solid rgba(98,231,255,.23);
+    border-radius: 999px;
+    color: var(--cyan);
+    background: rgba(98,231,255,.055);
+    font: 550 10px/1 var(--mono);
+  }
+
+  .phase-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+  .phase-badge.lunch { color: var(--amber); border-color: rgba(255,176,32,.25); background: rgba(255,176,32,.055); }
+  .phase-badge.before, .phase-badge.after { color: var(--muted); border-color: var(--line); background: rgba(255,255,255,.025); }
+
+  .preview-hero {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 27px 24px 25px;
+  }
+
+  .preview-hero::before {
+    content: "";
+    position: absolute;
+    width: 520px;
+    height: 300px;
+    top: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse at 30% 40%, rgba(41,163,189,.12), transparent 58%),
+      radial-gradient(ellipse at 75% 30%, rgba(255,215,106,.055), transparent 54%);
+    filter: blur(10px);
+  }
+
+  .card-stage {
+    position: relative;
+    z-index: 1;
+    width: 408px;
+    height: 246px;
+  }
+
+  .pay-card {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 272px;
+    height: 164px;
+    transform: scale(1.5);
+    transform-origin: top left;
+    border: 1px solid rgba(98,231,255,.18);
+    border-radius: 14px;
+    background:
+      radial-gradient(180px 110px at 20% 0%, rgba(69,158,180,.11), transparent 70%),
+      linear-gradient(150deg, rgba(19,32,46,.97), rgba(7,14,23,.98));
+    box-shadow: 0 26px 50px rgba(0,0,0,.48), inset 0 1px 0 rgba(255,255,255,.04);
+    overflow: hidden;
+    color: #edf6f8;
+    font-family: var(--mono);
+  }
+
+  .pay-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: .34;
+    background: repeating-linear-gradient(0deg, rgba(255,255,255,.012) 0 1px, transparent 1px 3px);
+  }
+
+  .reticle { position: absolute; z-index: 2; width: 13px; height: 13px; border-color: rgba(98,231,255,.42); border-style: solid; border-width: 0; }
+  .reticle.tl { top: 6px; left: 6px; border-top-width: 1.2px; border-left-width: 1.2px; }
+  .reticle.tr { top: 6px; right: 6px; border-top-width: 1.2px; border-right-width: 1.2px; }
+  .reticle.bl { bottom: 6px; left: 6px; border-bottom-width: 1.2px; border-left-width: 1.2px; }
+  .reticle.br { bottom: 6px; right: 6px; border-bottom-width: 1.2px; border-right-width: 1.2px; }
+
+  .card-top { position: absolute; z-index: 2; top: 10px; left: 14px; right: 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .card-date { color: rgba(237,246,248,.8); font-size: 8.5px; white-space: nowrap; }
+  .card-status { display: flex; align-items: center; gap: 6px; }
+  .eye-button {
+    position: relative;
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    border: 1px solid rgba(98,231,255,.42);
+    border-radius: 50%;
+    background: rgba(4,18,30,.6);
+    cursor: pointer;
+  }
+
+  .eye-button::before { content: ""; position: absolute; width: 6px; height: 4px; top: 4px; left: 3px; border: 1px solid var(--cyan); border-radius: 50%; }
+  .eye-button::after { content: ""; position: absolute; width: 2px; height: 2px; top: 5px; left: 5px; border-radius: 50%; background: var(--cyan); }
+  .eye-button[aria-pressed="true"] { border-color: rgba(255,255,255,.22); }
+  .eye-button[aria-pressed="true"]::before { border-color: var(--faint); transform: rotate(45deg); }
+  .eye-button[aria-pressed="true"]::after { display: none; }
+
+  .card-pill { min-width: 36px; height: 15px; display: flex; align-items: center; justify-content: center; padding: 0 7px; border: 1px solid rgba(98,231,255,.42); border-radius: 7.5px; color: var(--cyan); background: rgba(98,231,255,.09); font-size: 7.5px; font-weight: 600; white-space: nowrap; }
+  .card-pill.lunch { color: var(--amber); border-color: rgba(255,176,32,.45); background: rgba(255,176,32,.1); }
+  .card-pill.before, .card-pill.after { color: #8ea4b1; border-color: rgba(255,255,255,.2); background: rgba(255,255,255,.045); }
+
+  .card-amount-row { position: absolute; z-index: 2; top: 27px; left: 14px; right: 14px; display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
+  .card-amount { color: var(--gold); font-size: 21px; font-weight: 700; line-height: 26px; letter-spacing: -.045em; text-shadow: 0 2px 3px rgba(0,0,0,.8); white-space: nowrap; }
+  .card-amount.masked { color: #71818a; font-size: 17px; letter-spacing: .02em; }
+  .card-year { padding-bottom: 2px; color: rgba(237,246,248,.74); font-size: 8px; white-space: nowrap; }
+
+  .card-month-row { position: absolute; z-index: 2; top: 56px; left: 14px; right: 14px; display: flex; align-items: center; gap: 7px; }
+  .card-month-pct { width: 43px; color: rgba(237,246,248,.84); font-size: 8px; font-weight: 600; }
+  .card-bar { position: relative; flex: 1; height: 3.5px; border: .6px solid rgba(98,231,255,.1); border-radius: 999px; background: rgba(0,0,0,.55); overflow: hidden; }
+  .card-bar i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--cyan); box-shadow: 0 0 6px rgba(98,231,255,.45); transition: width .25s ease; }
+
+  .card-tile { position: absolute; z-index: 2; top: 70px; left: 12px; right: 12px; height: 54px; padding: 8px 10px; border: .6px solid rgba(98,231,255,.14); border-radius: 10px; background: rgba(0,0,0,.31); }
+  .tile-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .tile-label { color: rgba(237,246,248,.72); font-family: var(--sans); font-size: 9px; }
+  .tile-value { color: var(--gold); font-size: 13px; font-weight: 700; }
+  .tile-value.masked { color: #71818a; font-size: 11px; letter-spacing: .08em; }
+  .tile-pct { color: rgba(237,246,248,.72); font-size: 8px; }
+  .card-tile .card-bar { margin-top: 8px; }
+  .card-tile .card-bar i.lunch { background: var(--amber); box-shadow: 0 0 6px rgba(255,176,32,.4); }
+  .tile-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; color: rgba(237,246,248,.84); font-size: 8px; }
+  .tile-bottom span:last-child { color: rgba(237,246,248,.64); }
+
+  .card-hair { position: absolute; z-index: 2; top: 127px; left: 14px; right: 14px; height: 1px; background: rgba(98,231,255,.1); }
+  .workday-row { position: absolute; z-index: 2; top: 131px; left: 14px; right: 14px; display: flex; align-items: center; gap: 9px; color: rgba(237,246,248,.64); font-size: 7.5px; }
+  .workday-row.last { top: 143px; }
+  .workday-row span:first-child { width: 56px; }
+  .workday-row strong { color: rgba(237,246,248,.9); font-weight: 600; }
+
+  .preview-caption { position: relative; z-index: 1; margin-top: 17px; color: var(--faint); font: 500 9px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+
+  .time-console {
+    width: min(100%, 520px);
+    margin-top: 22px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+  }
+
+  .time-console-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+  .time-console-label { color: var(--muted); font-size: 10px; }
+  .preview-time { display: block; margin-top: 5px; color: var(--ink); font: 600 28px/1 var(--mono); letter-spacing: -.06em; font-variant-numeric: tabular-nums; }
+  .phase-copy { max-width: 250px; color: var(--muted); font-size: 10px; line-height: 1.65; text-align: right; }
+  .phase-copy strong { color: var(--cyan); font-weight: 550; }
+  .phase-copy.lunch strong { color: var(--amber); }
+
+  .time-slider {
+    width: 100%;
+    height: 22px;
+    margin: 17px 0 4px;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .time-slider::-webkit-slider-runnable-track { height: 4px; border-radius: 999px; background: linear-gradient(to right, rgba(98,231,255,.55), rgba(255,255,255,.09)); }
+  .time-slider::-webkit-slider-thumb { width: 15px; height: 15px; margin-top: -5.5px; appearance: none; border: 3px solid #07131f; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 0 1px rgba(98,231,255,.5), 0 0 14px rgba(98,231,255,.35); }
+  .time-slider::-moz-range-track { height: 4px; border-radius: 999px; background: rgba(255,255,255,.09); }
+  .time-slider::-moz-range-thumb { width: 11px; height: 11px; border: 3px solid #07131f; border-radius: 50%; background: var(--cyan); }
+
+  .quick-times { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+  .quick-time { min-height: 30px; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; color: var(--muted); background: rgba(255,255,255,.025); font-size: 10px; cursor: pointer; transition: color .18s, border-color .18s, background .18s; }
+  .quick-time:hover { color: var(--cyan); border-color: rgba(98,231,255,.3); background: rgba(98,231,255,.05); }
+  .quick-time:disabled { opacity: .3; cursor: not-allowed; }
+
+  .timeline-panel { padding: 20px 24px 23px; border-top: 1px solid var(--line); background: rgba(2,9,17,.24); }
+  .timeline-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 15px; }
+  .timeline-heading h3 { margin: 0; font-size: 12px; font-weight: 550; }
+  .timeline-legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 9px; }
+  .timeline-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .timeline-legend i { width: 7px; height: 7px; border-radius: 2px; background: var(--cyan); }
+  .timeline-legend .lunch-key i { background: var(--amber); }
+  .timeline-legend .off-key i { background: #263847; }
+
+  .timeline { position: relative; height: 22px; border: 1px solid rgba(255,255,255,.06); border-radius: 7px; background: #101d29; overflow: visible; }
+  .timeline-segments { display: flex; height: 100%; border-radius: inherit; overflow: hidden; }
+  .timeline-segment { position: relative; min-width: 0; height: 100%; }
+  .timeline-segment.before, .timeline-segment.after { background: rgba(255,255,255,.025); }
+  .timeline-segment.work { background: linear-gradient(180deg, rgba(98,231,255,.7), rgba(33,157,184,.58)); box-shadow: inset 0 1px 0 rgba(255,255,255,.18); }
+  .timeline-segment.lunch { background: linear-gradient(180deg, rgba(255,190,65,.86), rgba(221,137,15,.68)); }
+  .timeline-segment span { position: absolute; top: 5px; left: 7px; color: rgba(2,15,22,.8); font: 650 8px/1 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .timeline-marker { position: absolute; z-index: 3; top: -5px; bottom: -5px; width: 1px; background: #fff; box-shadow: 0 0 8px rgba(255,255,255,.7); pointer-events: none; transition: left .12s linear; }
+  .timeline-marker::before { content: ""; position: absolute; top: -3px; left: -3px; width: 7px; height: 7px; border-radius: 50%; background: #fff; box-shadow: 0 0 10px rgba(255,255,255,.55); }
+  .timeline-scale { display: flex; justify-content: space-between; margin-top: 9px; color: var(--faint); font: 500 8px/1 var(--mono); }
+
+  .rule-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-top: 18px;
+    padding: 13px 15px;
+    border: 1px solid rgba(255,215,106,.12);
+    border-radius: 11px;
+    color: var(--muted);
+    background: rgba(255,215,106,.025);
+    font-size: 10px;
+    line-height: 1.7;
+  }
+
+  .rule-note::before { content: "i"; display: flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; margin-top: 1px; border: 1px solid rgba(255,215,106,.3); border-radius: 50%; color: var(--gold); font: 600 10px/1 var(--mono); }
+  .rule-note strong { color: var(--gold); font-weight: 550; }
+
+  .page-footer { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 20px; color: var(--faint); font-size: 10px; line-height: 1.6; }
+  .page-footer code { color: var(--muted); font: 500 9px/1 var(--mono); }
+
+  .toast {
+    position: fixed;
+    z-index: 20;
+    left: 50%;
+    bottom: 26px;
+    transform: translate(-50%, 14px);
+    padding: 11px 17px;
+    border: 1px solid rgba(98,231,255,.28);
+    border-radius: 10px;
+    color: var(--ink);
+    background: rgba(7,20,32,.96);
+    box-shadow: 0 16px 44px rgba(0,0,0,.4);
+    font-size: 11px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .22s, transform .22s;
+  }
+
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @media (max-width: 980px) {
+    .workspace { flex-direction: column; }
+    .settings-panel, .preview-panel { width: 100%; flex-basis: auto; }
+    .settings-panel { display: flex; flex-wrap: wrap; column-gap: 28px; }
+    .settings-panel .panel-heading, .settings-panel .salary-field, .settings-panel .section-caption, .settings-panel .time-list, .settings-panel .validation, .settings-panel .actions { width: 100%; }
+    .settings-panel .metrics { width: 100%; }
+  }
+
+  @media (max-width: 640px) {
+    .shell { width: min(100% - 28px, 1160px); padding-top: 25px; }
+    .page-header { align-items: flex-start; flex-direction: column; gap: 12px; margin-bottom: 20px; }
+    .header-note { max-width: none; text-align: left; }
+    .prototype-badge { margin-bottom: 0; }
+    .settings-panel { padding: 20px; }
+    .metrics { flex-direction: column; }
+    .metric { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; }
+    .metric-label { margin: 0; }
+    .metric-value { font-size: 15px; }
+    .preview-heading { padding: 19px 20px 0; }
+    .preview-hero { padding: 24px 16px; }
+    .card-stage { width: 312.8px; height: 188.6px; }
+    .pay-card { transform: scale(1.15); }
+    .timeline-panel { padding: 18px 20px 20px; }
+    .timeline-heading { align-items: flex-start; flex-direction: column; gap: 10px; }
+    .time-console-top { align-items: flex-start; flex-direction: column; gap: 9px; }
+    .phase-copy { max-width: none; text-align: left; }
+    .page-footer { align-items: flex-start; flex-direction: column; gap: 6px; }
+  }
+
+  @media (max-width: 380px) {
+    .shell { width: calc(100% - 20px); }
+    .settings-panel { padding: 17px; }
+    .time-row { gap: 8px; }
+    .time-copy span { display: none; }
+    .stepper button { width: 30px; }
+    .stepper input { width: 66px; }
+    .card-stage { width: 285.6px; height: 172.2px; }
+    .pay-card { transform: scale(1.05); }
+    .metric { padding-inline: 8px; }
+    .metric-value { font-size: 13px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  }
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="page-header">
+    <div>
+      <div class="eyebrow">DeskBoard / Pay Clock</div>
+      <h1>金钱计数器 · <span>工作日作息</span></h1>
+    </div>
+    <div class="header-note">
+      <span class="prototype-badge">可交互原型</span><br>
+      手动设置上班、午休与下班时间，立即查看工时和收入节奏。
+    </div>
+  </header>
+
+  <section class="workspace" aria-label="工作日作息设置与预览">
+    <aside class="panel settings-panel" aria-labelledby="settingsTitle">
+      <div class="panel-heading">
+        <div>
+          <h2 id="settingsTitle">设置工作日作息</h2>
+          <p>一套时间，应用到每个工作日。</p>
+        </div>
+        <span class="local-tag">本机保存</span>
+      </div>
+
+      <div class="salary-field">
+        <label class="field-label" for="salary">月薪基数</label>
+        <div class="salary-box">
+          <span class="salary-prefix">¥</span>
+          <input id="salary" type="text" inputmode="decimal" value="13045.00" autocomplete="off" aria-describedby="salaryHint">
+          <span class="salary-suffix">元 / 月</span>
+        </div>
+        <span id="salaryHint" hidden>月薪需大于 0 且不超过 1000 万。</span>
+      </div>
+
+      <div class="section-caption">Daily schedule</div>
+
+      <div class="time-list">
+        <div class="time-row">
+          <div class="time-copy">
+            <label for="startTime">上班时间</label>
+            <span>从这一刻开始计薪</span>
+          </div>
+          <div class="stepper">
+            <button type="button" data-target="startTime" data-step="-15" aria-label="上班时间提前 15 分钟">−</button>
+            <input id="startTime" type="text" inputmode="numeric" maxlength="5" value="08:30" autocomplete="off">
+            <button type="button" data-target="startTime" data-step="15" aria-label="上班时间延后 15 分钟">+</button>
+          </div>
+        </div>
+
+        <div class="lunch-switch-row">
+          <label for="lunchToggle">午休休息<span>午休期间暂停计薪</span></label>
+          <button id="lunchToggle" class="switch" type="button" role="switch" aria-checked="true" aria-label="启用午休休息"></button>
+        </div>
+
+        <div class="lunch-fields" id="lunchFields">
+          <div class="time-row">
+            <div class="time-copy">
+              <label for="breakStartTime">午休开始</label>
+              <span>第一次冻结收入</span>
+            </div>
+            <div class="stepper">
+              <button type="button" data-target="breakStartTime" data-step="-15" aria-label="午休开始提前 15 分钟">−</button>
+              <input id="breakStartTime" type="text" inputmode="numeric" maxlength="5" value="11:00" autocomplete="off">
+              <button type="button" data-target="breakStartTime" data-step="15" aria-label="午休开始延后 15 分钟">+</button>
+            </div>
+          </div>
+          <div class="time-row">
+            <div class="time-copy">
+              <label for="breakEndTime">午休结束</label>
+              <span>恢复逐秒计薪</span>
+            </div>
+            <div class="stepper">
+              <button type="button" data-target="breakEndTime" data-step="-15" aria-label="午休结束提前 15 分钟">−</button>
+              <input id="breakEndTime" type="text" inputmode="numeric" maxlength="5" value="11:30" autocomplete="off">
+              <button type="button" data-target="breakEndTime" data-step="15" aria-label="午休结束延后 15 分钟">+</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="time-row">
+          <div class="time-copy">
+            <label for="endTime">下班时间</label>
+            <span>完成当日有效工时</span>
+          </div>
+          <div class="stepper">
+            <button type="button" data-target="endTime" data-step="-15" aria-label="下班时间提前 15 分钟">−</button>
+            <input id="endTime" type="text" inputmode="numeric" maxlength="5" value="17:00" autocomplete="off">
+            <button type="button" data-target="endTime" data-step="15" aria-label="下班时间延后 15 分钟">+</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="validation" class="validation ready" role="status" aria-live="polite">时间安排有效，预览会随修改实时更新。</div>
+
+      <div class="metrics" aria-label="当前费率">
+        <div class="metric">
+          <span class="metric-label">有效工时</span>
+          <span class="metric-value" id="metricHours">8<span class="metric-unit">小时</span></span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">时薪</span>
+          <span class="metric-value" id="metricHourly">¥77.65</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">每秒</span>
+          <span class="metric-value" id="metricSecond">¥0.0216</span>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="resetButton" class="btn btn-secondary" type="button">恢复默认</button>
+        <button id="saveButton" class="btn btn-primary" type="button">保存设置</button>
+      </div>
+    </aside>
+
+    <section class="panel preview-panel" aria-labelledby="previewTitle">
+      <div class="preview-heading">
+        <div>
+          <h2 id="previewTitle">桌面卡片预览</h2>
+          <p>272 × 164 · 1.5× 放大</p>
+        </div>
+        <span id="phaseBadge" class="phase-badge">工作中</span>
+      </div>
+
+      <div class="preview-hero">
+        <div class="card-stage" aria-label="金钱计数器卡片预览">
+          <div class="pay-card" id="payCard">
+            <span class="reticle tl"></span><span class="reticle tr"></span>
+            <span class="reticle bl"></span><span class="reticle br"></span>
+
+            <div class="card-top">
+              <span class="card-date">2026年11月25日 星期三</span>
+              <div class="card-status">
+                <button id="eyeButton" class="eye-button" type="button" aria-label="隐藏金额" aria-pressed="false"></button>
+                <span id="cardPill" class="card-pill">工作中</span>
+              </div>
+            </div>
+
+            <div class="card-amount-row">
+              <span id="cardAmount" class="card-amount">¥10,929.07</span>
+              <span id="cardYear" class="card-year">今年 ¥140,474.07</span>
+            </div>
+
+            <div class="card-month-row">
+              <span id="cardMonthPct" class="card-month-pct">83.79%</span>
+              <div class="card-bar"><i id="cardMonthBar"></i></div>
+            </div>
+
+            <div class="card-tile">
+              <div class="tile-top">
+                <span class="tile-label">今日已赚</span>
+                <span id="cardToday" class="tile-value">¥368.83</span>
+                <span id="cardTodayPct" class="tile-pct">今日 59.38%</span>
+              </div>
+              <div class="card-bar"><i id="cardTodayBar"></i></div>
+              <div class="tile-bottom">
+                <span id="cardWorked">已工作 04:45:00</span>
+                <span id="cardRemaining">剩余 03:15:00</span>
+              </div>
+            </div>
+
+            <div class="card-hair"></div>
+            <div class="workday-row"><span>本月工作日</span><strong>第 18 / 21 个工作日</strong></div>
+            <div class="workday-row last"><span>今年工作日</span><strong>第 238 / 250 个工作日</strong></div>
+          </div>
+        </div>
+        <div class="preview-caption">Live schedule preview</div>
+
+        <div class="time-console">
+          <div class="time-console-top">
+            <div>
+              <span class="time-console-label">预览时刻</span>
+              <output id="previewTime" class="preview-time" for="timeSlider">13:45</output>
+            </div>
+            <div id="phaseCopy" class="phase-copy"><strong>正在计薪。</strong><br>午休时间不会计入有效工时。</div>
+          </div>
+          <input id="timeSlider" class="time-slider" type="range" min="0" max="1439" step="1" value="825" aria-label="预览一天中的时刻">
+          <div class="quick-times" aria-label="快速切换预览时刻">
+            <button class="quick-time" type="button" data-phase="before">上班前</button>
+            <button class="quick-time" type="button" data-phase="work">工作中</button>
+            <button class="quick-time" type="button" data-phase="lunch">午休中</button>
+            <button class="quick-time" type="button" data-phase="after">下班后</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="timeline-panel">
+        <div class="timeline-heading">
+          <h3>24 小时收入节奏</h3>
+          <div class="timeline-legend" aria-hidden="true">
+            <span><i></i>工作</span>
+            <span class="lunch-key"><i></i>午休</span>
+            <span class="off-key"><i></i>非计薪时段</span>
+          </div>
+        </div>
+        <div id="timeline" class="timeline" role="img" aria-label="工作日收入时间轴">
+          <div id="timelineSegments" class="timeline-segments"></div>
+          <div id="timelineMarker" class="timeline-marker"></div>
+        </div>
+        <div class="timeline-scale" aria-hidden="true"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+        <div class="rule-note">
+          <div><strong>计算口径：</strong>日薪 = 月薪 ÷ 当月计薪天数；时薪 = 日薪 ÷ 有效工时。demo 按 21 个计薪日估算，节假日逻辑不在本次原型范围内。</div>
+        </div>
+      </div>
+    </section>
+  </section>
+
+  <footer class="page-footer">
+    <span>独立交互原型 · 不修改原生金钱计数器</span>
+    <code>localStorage: desk-pay-worktime-demo-v1</code>
+  </footer>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script id="pay-worktime-core">
+(function () {
+  const DEFAULT_SCHEDULE = Object.freeze({
+    start: '08:30',
+    breakStart: '11:00',
+    breakEnd: '11:30',
+    end: '17:00',
+    lunch: true,
+  });
+  const DEFAULT_SALARY = 13045;
+  const DEFAULT_PAID_DAYS = 21;
+
+  function parseTime(value) {
+    if (typeof value !== 'string') return null;
+    const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+    if (!match) return null;
+    return Number(match[1]) * 60 + Number(match[2]);
+  }
+
+  function validateSchedule(schedule) {
+    if (!schedule || typeof schedule !== 'object') return { ok: false, message: '作息设置无效。' };
+    const start = parseTime(schedule.start);
+    const end = parseTime(schedule.end);
+    if (start === null) return { ok: false, message: '请输入有效的上班时间（HH:mm）。' };
+    if (end === null) return { ok: false, message: '请输入有效的下班时间（HH:mm）。' };
+    if (start >= end) return { ok: false, message: '下班时间必须晚于上班时间，本期不支持跨夜班次。' };
+
+    if (schedule.lunch) {
+      const breakStart = parseTime(schedule.breakStart);
+      const breakEnd = parseTime(schedule.breakEnd);
+      if (breakStart === null || breakEnd === null) return { ok: false, message: '请输入有效的午休开始和结束时间（HH:mm）。' };
+      if (breakStart < start || breakEnd > end) return { ok: false, message: '午休必须完整落在上班与下班之间。' };
+      if (breakStart > breakEnd) return { ok: false, message: '午休结束不能早于午休开始。' };
+      if (breakEnd - breakStart >= end - start) return { ok: false, message: '午休后必须至少保留 1 分钟有效工时。' };
+    }
+
+    return { ok: true, message: '' };
+  }
+
+  function getMetrics(schedule, monthlySalary = DEFAULT_SALARY, paidDays = DEFAULT_PAID_DAYS) {
+    const start = parseTime(schedule.start);
+    const end = parseTime(schedule.end);
+    const breakStart = schedule.lunch ? parseTime(schedule.breakStart) : start;
+    const breakEnd = schedule.lunch ? parseTime(schedule.breakEnd) : start;
+    const lunchSeconds = schedule.lunch ? (breakEnd - breakStart) * 60 : 0;
+    const effectiveSeconds = (end - start) * 60 - lunchSeconds;
+    const salary = Number.isFinite(monthlySalary) && monthlySalary > 0 ? monthlySalary : DEFAULT_SALARY;
+    const days = Number.isFinite(paidDays) && paidDays > 0 ? paidDays : DEFAULT_PAID_DAYS;
+    const dailyPay = salary / days;
+    return {
+      effectiveSeconds,
+      dailyPay,
+      hourlyPay: dailyPay / (effectiveSeconds / 3600),
+      perSecond: dailyPay / effectiveSeconds,
+    };
+  }
+
+  function getSnapshot(schedule, time, monthlySalary = DEFAULT_SALARY, paidDays = DEFAULT_PAID_DAYS) {
+    const metrics = getMetrics(schedule, monthlySalary, paidDays);
+    const start = parseTime(schedule.start);
+    const end = parseTime(schedule.end);
+    const breakStart = schedule.lunch ? parseTime(schedule.breakStart) : -1;
+    const breakEnd = schedule.lunch ? parseTime(schedule.breakEnd) : -1;
+    const minute = parseTime(time) ?? 0;
+    let phase = 'after';
+    if (minute < start) phase = 'before';
+    else if (schedule.lunch && minute >= breakStart && minute < breakEnd) phase = 'lunch';
+    else if (minute < end) phase = 'work';
+
+    const lunchMinutes = schedule.lunch ? breakEnd - breakStart : 0;
+    let elapsedMinutes = 0;
+    if (minute >= start) {
+      elapsedMinutes = Math.min(minute, end) - start;
+      if (schedule.lunch && minute > breakStart) elapsedMinutes -= Math.min(minute, breakEnd) - breakStart;
+      elapsedMinutes = Math.max(0, Math.min(elapsedMinutes, metrics.effectiveSeconds / 60));
+    }
+
+    const elapsedSeconds = elapsedMinutes * 60;
+    const remainingSeconds = Math.max(0, metrics.effectiveSeconds - elapsedSeconds);
+    return {
+      ...metrics,
+      phase,
+      elapsedSeconds,
+      remainingSeconds,
+      todayEarned: metrics.perSecond * elapsedSeconds,
+      progress: metrics.effectiveSeconds > 0 ? elapsedSeconds / metrics.effectiveSeconds : 0,
+      perSecond: phase === 'work' ? metrics.perSecond : 0,
+    };
+  }
+
+  function buildSegments(schedule) {
+    const start = parseTime(schedule.start);
+    const end = parseTime(schedule.end);
+    const segments = [];
+    if (start > 0) segments.push({ kind: 'before', start: 0, end: start });
+    if (schedule.lunch) {
+      const breakStart = parseTime(schedule.breakStart);
+      const breakEnd = parseTime(schedule.breakEnd);
+      if (breakStart > start) segments.push({ kind: 'work', start, end: breakStart });
+      segments.push({ kind: 'lunch', start: breakStart, end: breakEnd });
+      if (end > breakEnd) segments.push({ kind: 'work', start: breakEnd, end });
+    } else {
+      segments.push({ kind: 'work', start, end });
+    }
+    if (end < 1440) segments.push({ kind: 'after', start: end, end: 1440 });
+    return segments.filter((segment) => segment.end > segment.start);
+  }
+
+  function formatClock(minute) {
+    const safe = Math.max(0, Math.min(1439, Math.round(minute)));
+    return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
+  }
+
+  function formatDuration(seconds) {
+    const totalMinutes = Math.floor(Math.max(0, seconds) / 60);
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    if (hours === 0) return `${minutes} 分钟`;
+    if (minutes === 0) return `${hours} 小时`;
+    return `${hours} 小时 ${minutes} 分`;
+  }
+
+  function formatHours(seconds) {
+    const hours = seconds / 3600;
+    return Number.isInteger(hours) ? String(hours) : hours.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+  }
+
+  function formatCountdown(seconds) {
+    const total = Math.ceil(Math.max(0, seconds));
+    return `${String(Math.floor(total / 3600)).padStart(2, '0')}:${String(Math.floor((total % 3600) / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  function formatMoney(value) {
+    const safe = Number.isFinite(value) ? value : 0;
+    return `¥${new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(safe)}`;
+  }
+
+  globalThis.PayWorktime = Object.freeze({
+    DEFAULT_SCHEDULE,
+    DEFAULT_SALARY,
+    DEFAULT_PAID_DAYS,
+    parseTime,
+    validateSchedule,
+    getMetrics,
+    getSnapshot,
+    buildSegments,
+    formatClock,
+    formatDuration,
+    formatHours,
+    formatCountdown,
+    formatMoney,
+  });
+})();
+</script>
+
+<script>
+(function () {
+  'use strict';
+
+  const core = window.PayWorktime;
+  const storageKey = 'desk-pay-worktime-demo-v1';
+  const salaryInput = document.getElementById('salary');
+  const timeInputs = {
+    startTime: document.getElementById('startTime'),
+    breakStartTime: document.getElementById('breakStartTime'),
+    breakEndTime: document.getElementById('breakEndTime'),
+    endTime: document.getElementById('endTime'),
+  };
+  const lunchToggle = document.getElementById('lunchToggle');
+  const lunchFields = document.getElementById('lunchFields');
+  const validation = document.getElementById('validation');
+  const saveButton = document.getElementById('saveButton');
+  const resetButton = document.getElementById('resetButton');
+  const timeSlider = document.getElementById('timeSlider');
+  const previewTime = document.getElementById('previewTime');
+  const phaseBadge = document.getElementById('phaseBadge');
+  const phaseCopy = document.getElementById('phaseCopy');
+  const timelineSegments = document.getElementById('timelineSegments');
+  const timelineMarker = document.getElementById('timelineMarker');
+  const timeline = document.getElementById('timeline');
+  const eyeButton = document.getElementById('eyeButton');
+  const toast = document.getElementById('toast');
+  const phaseLabels = { before: '未上班', work: '工作中', lunch: '午休', after: '已下班' };
+  const phaseDescriptions = {
+    before: '<strong>尚未开始计薪。</strong><br>到达上班时间后，收入会逐秒增长。',
+    work: '<strong>正在逐秒计薪。</strong><br>费率按当前有效工时实时折算。',
+    lunch: '<strong>午休，收入冻结。</strong><br>已赚金额保留，结束午休后继续。',
+    after: '<strong>今日工时已完成。</strong><br>下班后不再增加今日收入。',
+  };
+
+  let active = { salary: core.DEFAULT_SALARY, schedule: { ...core.DEFAULT_SCHEDULE } };
+  let previewMinute = 13 * 60 + 45;
+  let amountHidden = false;
+  let toastTimer = 0;
+
+  function readStored() {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return null;
+      const value = JSON.parse(raw);
+      if (!value || !value.schedule) return null;
+      if (!core.validateSchedule(value.schedule).ok) return null;
+      const salary = Number(value.salary);
+      if (!Number.isFinite(salary) || salary <= 0 || salary > 1e7) return null;
+      return { salary, schedule: { ...value.schedule, lunch: Boolean(value.schedule.lunch) } };
+    } catch {
+      return null;
+    }
+  }
+
+  function readDraft() {
+    return {
+      salary: salaryInput.value.trim(),
+      schedule: {
+        start: timeInputs.startTime.value.trim(),
+        breakStart: timeInputs.breakStartTime.value.trim(),
+        breakEnd: timeInputs.breakEndTime.value.trim(),
+        end: timeInputs.endTime.value.trim(),
+        lunch: lunchToggle.getAttribute('aria-checked') === 'true',
+      },
+    };
+  }
+
+  function writeInputs(salary, schedule) {
+    salaryInput.value = Number(salary).toFixed(2);
+    timeInputs.startTime.value = schedule.start;
+    timeInputs.breakStartTime.value = schedule.breakStart;
+    timeInputs.breakEndTime.value = schedule.breakEnd;
+    timeInputs.endTime.value = schedule.end;
+    lunchToggle.setAttribute('aria-checked', String(schedule.lunch));
+    lunchFields.classList.toggle('disabled', !schedule.lunch);
+    Object.values(timeInputs).forEach((input) => {
+      const isLunch = input === timeInputs.breakStartTime || input === timeInputs.breakEndTime;
+      input.disabled = isLunch && !schedule.lunch;
+    });
+    document.querySelectorAll('[data-target="breakStartTime"], [data-target="breakEndTime"]').forEach((button) => {
+      button.disabled = !schedule.lunch;
+    });
+  }
+
+  function showToast(message) {
+    window.clearTimeout(toastTimer);
+    toast.textContent = message;
+    toast.classList.add('show');
+    toastTimer = window.setTimeout(() => toast.classList.remove('show'), 2200);
+  }
+
+  function persist() {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(active));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function validateDraft() {
+    const draft = readDraft();
+    const scheduleResult = core.validateSchedule(draft.schedule);
+    const salary = Number(draft.salary);
+    const salaryOk = draft.salary !== '' && Number.isFinite(salary) && salary > 0 && salary <= 1e7;
+    Object.values(timeInputs).forEach((input) => {
+      const isLunch = input === timeInputs.breakStartTime || input === timeInputs.breakEndTime;
+      input.classList.toggle('invalid', !(isLunch && !draft.schedule.lunch) && core.parseTime(input.value.trim()) === null);
+    });
+    salaryInput.classList.toggle('invalid', !salaryOk);
+
+    if (!scheduleResult.ok) return { ok: false, message: scheduleResult.message, salary, salaryOk };
+    if (!salaryOk) return { ok: false, message: '月薪需为 0 到 1000 万之间的数字（元）。', salary, salaryOk };
+    return { ok: true, message: '时间安排有效，预览会随修改实时更新。', salary, salaryOk };
+  }
+
+  function applyDraft() {
+    const result = validateDraft();
+    if (result.ok) active = { salary: result.salary, schedule: readDraft().schedule };
+
+    validation.textContent = result.ok ? result.message : `${result.message} 预览保留上次有效设置。`;
+    validation.className = `validation ${result.ok ? 'ready' : 'error'}`;
+    saveButton.disabled = !result.ok;
+    render();
+  }
+
+  function renderTimeline() {
+    const segments = core.buildSegments(active.schedule);
+    timelineSegments.replaceChildren();
+    segments.forEach((segment) => {
+      const element = document.createElement('div');
+      const length = segment.end - segment.start;
+      element.className = `timeline-segment ${segment.kind}`;
+      element.style.flex = `${length} 1 0`;
+      element.title = `${phaseLabels[segment.kind]} ${core.formatClock(segment.start)}–${segment.end === 1440 ? '24:00' : core.formatClock(segment.end)}`;
+      if (segment.kind === 'work' && length >= 75 || segment.kind === 'lunch' && length >= 45) {
+        const label = document.createElement('span');
+        label.textContent = segment.kind === 'lunch' ? '午休' : '工作';
+        element.appendChild(label);
+      }
+      timelineSegments.appendChild(element);
+    });
+    timelineMarker.style.left = `${previewMinute / 1440 * 100}%`;
+    timeline.setAttribute('aria-label', `工作日收入时间轴，当前预览 ${core.formatClock(previewMinute)}`);
+  }
+
+  function renderCard(snapshot) {
+    const completedDays = 17;
+    const totalEarned = completedDays * snapshot.dailyPay + snapshot.todayEarned;
+    const yearEarned = 10 * active.salary + totalEarned;
+    const label = phaseLabels[snapshot.phase];
+    const amount = amountHidden ? '¥ ••••••••' : core.formatMoney(totalEarned);
+    const today = amountHidden ? '¥ ••••••' : core.formatMoney(snapshot.todayEarned);
+
+    document.getElementById('cardAmount').textContent = amount;
+    document.getElementById('cardAmount').classList.toggle('masked', amountHidden);
+    document.getElementById('cardToday').textContent = today;
+    document.getElementById('cardToday').classList.toggle('masked', amountHidden);
+    document.getElementById('cardYear').textContent = `今年 ${core.formatMoney(yearEarned)}`;
+    document.getElementById('cardMonthPct').textContent = `${(totalEarned / active.salary * 100).toFixed(2)}%`;
+    document.getElementById('cardMonthBar').style.width = `${Math.min(100, totalEarned / active.salary * 100)}%`;
+    document.getElementById('cardTodayPct').textContent = `今日 ${(snapshot.progress * 100).toFixed(2)}%`;
+    document.getElementById('cardTodayBar').style.width = `${snapshot.progress * 100}%`;
+    document.getElementById('cardTodayBar').classList.toggle('lunch', snapshot.phase === 'lunch');
+    document.getElementById('cardWorked').textContent = `已工作 ${core.formatCountdown(snapshot.elapsedSeconds)}`;
+    document.getElementById('cardRemaining').textContent = `剩余 ${core.formatCountdown(snapshot.remainingSeconds)}`;
+    document.getElementById('cardPill').textContent = label;
+    document.getElementById('cardPill').className = `card-pill ${snapshot.phase}`;
+    eyeButton.setAttribute('aria-pressed', String(amountHidden));
+    eyeButton.setAttribute('aria-label', amountHidden ? '显示金额' : '隐藏金额');
+  }
+
+  function render() {
+    const metrics = core.getMetrics(active.schedule, active.salary, core.DEFAULT_PAID_DAYS);
+    const snapshot = core.getSnapshot(active.schedule, core.formatClock(previewMinute), active.salary, core.DEFAULT_PAID_DAYS);
+    const label = phaseLabels[snapshot.phase];
+
+    document.getElementById('metricHours').innerHTML = `${core.formatHours(metrics.effectiveSeconds)}<span class="metric-unit">小时</span>`;
+    document.getElementById('metricHourly').textContent = core.formatMoney(metrics.hourlyPay);
+    document.getElementById('metricSecond').textContent = `¥${metrics.perSecond.toFixed(4)}`;
+    previewTime.textContent = core.formatClock(previewMinute);
+    timeSlider.value = String(previewMinute);
+    phaseBadge.textContent = label;
+    phaseBadge.className = `phase-badge ${snapshot.phase}`;
+    phaseCopy.className = `phase-copy ${snapshot.phase}`;
+    phaseCopy.innerHTML = phaseDescriptions[snapshot.phase];
+    document.querySelector('[data-phase="lunch"]').disabled = !active.schedule.lunch
+      || core.parseTime(active.schedule.breakEnd) <= core.parseTime(active.schedule.breakStart);
+    renderCard(snapshot);
+    renderTimeline();
+  }
+
+  function setPreviewPhase(phase) {
+    const start = core.parseTime(active.schedule.start);
+    const end = core.parseTime(active.schedule.end);
+    if (phase === 'before') previewMinute = Math.max(0, start - 30);
+    if (phase === 'work') {
+      const interval = core.buildSegments(active.schedule).find((segment) => segment.kind === 'work');
+      previewMinute = Math.floor((interval.start + interval.end - 1) / 2);
+    }
+    if (phase === 'lunch' && active.schedule.lunch) {
+      const breakStart = core.parseTime(active.schedule.breakStart);
+      const breakEnd = core.parseTime(active.schedule.breakEnd);
+      previewMinute = Math.floor((breakStart + breakEnd - 1) / 2);
+    }
+    if (phase === 'after') previewMinute = Math.min(1439, end + 30);
+    render();
+  }
+
+  Object.values(timeInputs).forEach((input) => {
+    input.addEventListener('input', applyDraft);
+    input.addEventListener('blur', () => {
+      const minute = core.parseTime(input.value.trim());
+      if (minute !== null) input.value = core.formatClock(minute);
+      applyDraft();
+    });
+  });
+
+  salaryInput.addEventListener('input', applyDraft);
+  salaryInput.addEventListener('blur', () => {
+    const salary = Number(salaryInput.value.trim());
+    if (Number.isFinite(salary) && salary > 0 && salary <= 1e7) salaryInput.value = salary.toFixed(2);
+    applyDraft();
+  });
+
+  document.querySelectorAll('[data-step]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const input = timeInputs[button.dataset.target];
+      const current = core.parseTime(input.value.trim());
+      if (current === null) return;
+      const next = Math.max(0, Math.min(1439, current + Number(button.dataset.step)));
+      input.value = core.formatClock(next);
+      applyDraft();
+    });
+  });
+
+  lunchToggle.addEventListener('click', () => {
+    const enabled = lunchToggle.getAttribute('aria-checked') !== 'true';
+    lunchToggle.setAttribute('aria-checked', String(enabled));
+    lunchFields.classList.toggle('disabled', !enabled);
+    timeInputs.breakStartTime.disabled = !enabled;
+    timeInputs.breakEndTime.disabled = !enabled;
+    document.querySelectorAll('[data-target="breakStartTime"], [data-target="breakEndTime"]').forEach((button) => {
+      button.disabled = !enabled;
+    });
+    applyDraft();
+  });
+
+  saveButton.addEventListener('click', () => {
+    const result = validateDraft();
+    if (!result.ok) return;
+    active = { salary: result.salary, schedule: readDraft().schedule };
+    const saved = persist();
+    render();
+    showToast(saved ? '设置已保存，重新打开仍会保留。' : '保存失败：浏览器未允许本地存储，本次会话仍会使用新设置。');
+  });
+
+  resetButton.addEventListener('click', () => {
+    active = { salary: core.DEFAULT_SALARY, schedule: { ...core.DEFAULT_SCHEDULE } };
+    writeInputs(active.salary, active.schedule);
+    const saved = persist();
+    applyDraft();
+    showToast(saved ? '已恢复默认作息：08:30–17:00，午休 30 分钟。' : '保存失败：浏览器未允许本地存储，本次会话已恢复默认。');
+  });
+
+  timeSlider.addEventListener('input', () => {
+    previewMinute = Number(timeSlider.value);
+    render();
+  });
+
+  document.querySelectorAll('[data-phase]').forEach((button) => {
+    button.addEventListener('click', () => setPreviewPhase(button.dataset.phase));
+  });
+
+  eyeButton.addEventListener('click', () => {
+    amountHidden = !amountHidden;
+    render();
+  });
+
+  const stored = readStored();
+  if (stored) active = stored;
+  writeInputs(active.salary, active.schedule);
+  applyDraft();
+})();
+</script>
+</body>
+</html>

@@ -67,18 +67,74 @@ NSString *DeskModelMaskKey(NSString *key) {
     return [NSString stringWithFormat:@"%@…%@", [key substringToIndex:4], [key substringFromIndex:key.length - 4]];
 }
 
+// —— 模型能力上限（官方文档 + 实测边界，2026-12-01）——
+// LongCat-2.5：上下文 1,048,576；max_tokens 上限 262,144（超了 400 invalid_parameter）；
+//   thinking_budget 固定 65536（传别的被忽略），thinking:{type:enabled|disabled} 控制开关。
+// MiniMax-M3：上下文 1,000,000；max_completion_tokens 上限 524,288（推荐 131,072）。
+// MiniMax-M3.1-Flash：同上限表按官方「其他模型」一档 = 204,800；
+//   强制思考，传 thinking:{type:disabled} 直接 400（实测）。
+//   思考输出要靠 reasoning_split:true 才会拆到 reasoning_content。
+static NSInteger DeskModelMaxOutputForModel(NSString *model) {
+    if ([model isEqualToString:@"MiniMax-M3"]) return 524288;
+    if ([model isEqualToString:@"MiniMax-M3.1-Flash"]) return 204800;
+    if ([model isEqualToString:@"LongCat-2.5"]) return 262144;
+    return 262144;
+}
+
+NSInteger DeskModelProviderMaxOutputTokens(DeskModelProvider p, NSString *model) {
+    return DeskModelMaxOutputForModel(model.length ? model : DeskModelProviderDefaultModel(p));
+}
+
+NSArray<NSNumber *> *DeskModelProviderThinkingLevels(DeskModelProvider p, NSString *model) {
+    // 两家都没有可调的推理深度：LongCat 的 thinking_budget 写死 65536，
+    // MiniMax 不提供推理深度档位。所以只有「最大」一档，如实反映厂商能力。
+    return @[ @(DeskModelThinkingMax) ];
+}
+
+NSString *DeskModelThinkingLevelLabel(DeskModelProvider p, NSString *model, DeskModelThinking level) {
+    if (level == DeskModelThinkingMax) return @"最大（厂商上限）";
+    return @"最大（厂商上限）";
+}
+
+NSInteger DeskModelProviderThinkingBudget(DeskModelProvider p, NSString *model, DeskModelThinking level) {
+    // LongCat 认 thinking_budget（固定 65536，写上去无害且语义明确）；
+    // MiniMax 没这个参数 → 返回 0，调用方就不发。
+    if (p == DeskModelProviderLongCat) return 65536;
+    return 0;
+}
+
+BOOL DeskModelProviderThinkingMandatory(DeskModelProvider p, NSString *model) {
+    // M3.1-Flash 强制思考（实测传 disabled 直接 400）。
+    return [model isEqualToString:@"MiniMax-M3.1-Flash"];
+}
+
+NSArray<NSNumber *> *DeskModelProviderOutputLevels(DeskModelProvider p, NSString *model) {
+    NSInteger max = DeskModelProviderMaxOutputTokens(p, model);
+    // 给几档常用的：上限、128K、64K、16K、8K。去重、保序、只留 ≤ 上限的。
+    NSMutableArray<NSNumber *> *levels = [NSMutableArray array];
+    NSArray<NSNumber *> *candidates = @[ @(max), @(131072), @(65536), @(16384), @(8192) ];
+    for (NSNumber *c in candidates) {
+        if (c.integerValue <= max && ![levels containsObject:c]) [levels addObject:c];
+    }
+    return levels;
+}
+
 @implementation DeskModelRoute
 - (instancetype)initWithProviderID:(NSString *)pid
                       providerName:(NSString *)name
                            baseURL:(NSString *)baseURL
                             apiKey:(NSString *)apiKey
-                             model:(NSString *)model {
+                             model:(NSString *)model
+                          thinking:(DeskModelThinking)thinking
+                   maxOutputTokens:(NSInteger)maxOutputTokens {
     if ((self = [super init])) {
         _providerID = [pid copy];
         _providerName = [name copy];
         _baseURL = [baseURL copy];
         _apiKey = [apiKey copy];
         _model = [model copy];
+        _thinking = thinking;
+        _maxOutputTokens = maxOutputTokens;
     }
     return self;
 }
@@ -89,6 +145,8 @@ NSString *DeskModelMaskKey(NSString *key) {
 @property (nonatomic, copy) NSString *apiKey;
 @property (nonatomic, copy) NSString *model;
 @property (nonatomic, copy) NSString *baseURL;
+@property (nonatomic) DeskModelThinking thinking;
+@property (nonatomic) NSInteger maxOutputTokens;
 @end
 @implementation DeskModelProviderState
 @end
@@ -112,6 +170,9 @@ NSString *DeskModelMaskKey(NSString *key) {
         s.apiKey = @"";
         s.model = DeskModelProviderDefaultModel(p);
         s.baseURL = DeskModelProviderDefaultBaseURL(p);
+        // 默认就是厂商上限：思考拉满 + 最大输出。
+        s.thinking = DeskModelThinkingMax;
+        s.maxOutputTokens = DeskModelProviderMaxOutputTokens(p, s.model);
         _states[p] = s;
     }
     _defaultProvider = DeskModelProviderMiniMax;
@@ -154,6 +215,30 @@ NSString *DeskModelMaskKey(NSString *key) {
         if (model && [DeskModelProviderModels(p) containsObject:model]) s.model = model;
         NSString *url = [d[@"baseURL"] isKindOfClass:[NSString class]] ? d[@"baseURL"] : nil;
         if (url && [DeskModelProviderBaseURLs(p) containsObject:url]) s.baseURL = url;
+        // 思考档位：只认厂商真的提供的档位，认不到就回默认（拉满）。
+        NSNumber *lv = [d[@"thinking"] isKindOfClass:[NSNumber class]] ? d[@"thinking"] : nil;
+        if (lv) {
+            NSArray<NSNumber *> *levels = DeskModelProviderThinkingLevels(p, s.model);
+            if ([levels containsObject:lv]) s.thinking = (DeskModelThinking)lv.integerValue;
+        }
+        // 最大输出：上限跟着模型走。
+        // ① 存档里没有这个字段（旧版本存档）→ 用当前模型的上限；
+        // ② 存档里的值超当前模型上限 → 回落上限；
+        // ③ 存档里的模型跟预设默认不同 → resetToDefaults 里按默认模型算的上限也可能不适用，
+        //    一律以当前模型的上限重新夹一次。
+        NSInteger cap = DeskModelProviderMaxOutputTokens(p, s.model);
+        NSNumber *mo = [d[@"maxOutputTokens"] isKindOfClass:[NSNumber class]] ? d[@"maxOutputTokens"] : nil;
+        if (mo && mo.integerValue > 0 && mo.integerValue <= cap) {
+            s.maxOutputTokens = mo.integerValue;
+        } else {
+            if (mo) {
+                [self note:@"模型配置 %@ 的最大输出 %@ 超出 %@ 上限，已回落到 %ld",
+                 DeskModelProviderName(p), mo, s.model, (long)cap];
+            }
+            // 没有这个字段（旧版本存档）或超上限：按当前模型的上限重算。
+            // 必须重算 —— 存档里的模型可能跟预设默认不同，上限是跟着模型走的。
+            s.maxOutputTokens = cap;
+        }
     }
     return YES;
 }
@@ -162,7 +247,11 @@ NSString *DeskModelMaskKey(NSString *key) {
     NSMutableDictionary *providers = [NSMutableDictionary dictionary];
     for (DeskModelProvider p = 0; p < DeskModelProviderCount(); p++) {
         DeskModelProviderState *s = _states[p];
-        providers[DeskModelProviderID(p)] = @{ @"apiKey": s.apiKey, @"model": s.model, @"baseURL": s.baseURL };
+        providers[DeskModelProviderID(p)] = @{ @"apiKey": s.apiKey,
+                                               @"model": s.model,
+                                               @"baseURL": s.baseURL,
+                                               @"thinking": @(s.thinking),
+                                               @"maxOutputTokens": @(s.maxOutputTokens) };
     }
     NSDictionary *store = @{ @"version": @1,
                              @"defaultProvider": DeskModelProviderID(_defaultProvider),
@@ -226,6 +315,9 @@ NSString *DeskModelMaskKey(NSString *key) {
     _states[p].apiKey = @"";
     _states[p].model = DeskModelProviderDefaultModel(p);
     _states[p].baseURL = DeskModelProviderDefaultBaseURL(p);
+    // 思考强度与最大输出也回厂商上限（换模型了，旧上限可能不再成立）。
+    _states[p].thinking = DeskModelThinkingMax;
+    _states[p].maxOutputTokens = DeskModelProviderMaxOutputTokens(p, _states[p].model);
     return [self save];
 }
 
@@ -236,6 +328,9 @@ NSString *DeskModelMaskKey(NSString *key) {
 - (BOOL)setModel:(NSString *)model forProvider:(DeskModelProvider)p {
     if (!DeskModelProviderValid(p) || ![DeskModelProviderModels(p) containsObject:model]) return NO;
     _states[p].model = model;
+    // 上限跟着模型走：换模型后把最大输出拉回新模型的上限（旧的档位可能超限）。
+    NSInteger cap = DeskModelProviderMaxOutputTokens(p, model);
+    if (_states[p].maxOutputTokens > cap) _states[p].maxOutputTokens = cap;
     return [self save];
 }
 
@@ -249,12 +344,38 @@ NSString *DeskModelMaskKey(NSString *key) {
     return [self save];
 }
 
+// —— 思考强度 / 最大输出 ——
+- (DeskModelThinking)thinkingForProvider:(DeskModelProvider)p {
+    return DeskModelProviderValid(p) ? _states[p].thinking : DeskModelThinkingMax;
+}
+
+- (BOOL)setThinking:(DeskModelThinking)level forProvider:(DeskModelProvider)p {
+    if (!DeskModelProviderValid(p)) return NO;
+    NSArray<NSNumber *> *levels = DeskModelProviderThinkingLevels(p, _states[p].model);
+    if (![levels containsObject:@(level)]) return NO;
+    _states[p].thinking = level;
+    return [self save];
+}
+
+- (NSInteger)maxOutputTokensForProvider:(DeskModelProvider)p {
+    return DeskModelProviderValid(p) ? _states[p].maxOutputTokens : 0;
+}
+
+- (BOOL)setMaxOutputTokens:(NSInteger)tokens forProvider:(DeskModelProvider)p {
+    if (!DeskModelProviderValid(p)) return NO;
+    NSArray<NSNumber *> *levels = DeskModelProviderOutputLevels(p, _states[p].model);
+    if (![levels containsObject:@(tokens)]) return NO;
+    _states[p].maxOutputTokens = tokens;
+    return [self save];
+}
+
 - (DeskModelRoute *)routeForProvider:(DeskModelProvider)p {
     if (![self hasKeyForProvider:p]) return nil;
     DeskModelProviderState *s = _states[p];
     return [[DeskModelRoute alloc] initWithProviderID:DeskModelProviderID(p)
                                          providerName:DeskModelProviderName(p)
-                                              baseURL:s.baseURL apiKey:s.apiKey model:s.model];
+                                              baseURL:s.baseURL apiKey:s.apiKey model:s.model
+                                           thinking:s.thinking maxOutputTokens:s.maxOutputTokens];
 }
 
 - (DeskModelRoute *)activeRoute {

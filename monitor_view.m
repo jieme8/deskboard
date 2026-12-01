@@ -8,13 +8,14 @@
 #import <sys/proc_info.h>
 
 const CGFloat kMonitorViewWidth = 560.0;
-const CGFloat kMonitorViewHeight = 374.0;   // 330 + 2×22：每张卡面内置一条总量临界条
+const CGFloat kMonitorViewHeight = 398.0;   // 374 + 24：网络卡新增连接 / IPv4 状态条
 const CGFloat kMonitorViewCompactWidth = 272.0;
 const CGFloat kMonitorViewCompactHeight = 142.0;
-// 竖排：四榜 1×4，每榜 2 名，288×534。
+// 竖排：四榜 1×4，每榜 2 名；网络卡额外加高 36pt，288×570。
 const CGFloat kMonitorViewVerticalWidth = 288.0;
-const CGFloat kMonitorViewVerticalHeight = 534.0;
-const CGFloat kMonitorViewVerticalGPUHeight = 663.0;
+const CGFloat kMonitorViewVerticalHeight = 570.0;
+const CGFloat kMonitorViewVerticalGPUHeight = 699.0;
+static const CGFloat kVerticalNetworkExtraHeight = 36.0;
 const CGFloat kMonitorViewVerticalCompactWidth = 272.0;
 const CGFloat kMonitorViewVerticalCompactHeight = 268.0;
 const NSInteger kMonitorRowsPerQuadrant = 4;
@@ -40,6 +41,14 @@ static const CGFloat kCompactPad = 12.0, kCompactGap = 8.0;
 static const CGFloat kCompactTilePadX = 10.0;
 static const CGFloat kCompactBarH = 2.0;
 static const CGFloat kCompactBarBottom = 5.0;
+
+// 告警呼吸灯：某张卡的总临界条进了黄区/红区，它榜头的灯就开始呼吸。
+// 1.6s 一轮，缓入缓出（相位 0 最暗、0.5 最亮）；一轮切成 32 档 → 约 20fps 刷新，
+// 整卡重画只在档位跳了的时候做，平时桌面和没告警时一样安静。
+static const double kAlertPeriod = 1.6;
+static const NSInteger kAlertSteps = 32;
+static const CGFloat kAlertLampSize = 7.0;        // 完整卡的灯
+static const CGFloat kAlertLampCompact = 3.5;      // 简略格的灯（骑在徽章左缘，不吃内宽）
 
 static NSSize MonCardSize(BOOL compact, BOOL vertical, BOOL gpu) {
     if (vertical) {
@@ -100,6 +109,14 @@ static NSString *MonBytesText(double bytes) {
     return [NSString stringWithFormat:@"%.0fB", bytes];
 }
 
+static NSString *MonUsageText(double bytes, BOOL compact) {
+    if (bytes < 0) return @"—";
+    if (bytes >= 1e9) return [NSString stringWithFormat:compact ? @"%.1fG" : @"%.1fGB", bytes / 1e9];
+    if (bytes >= 1e6) return [NSString stringWithFormat:compact ? @"%.0fM" : @"%.0fMB", bytes / 1e6];
+    if (bytes >= 1e3) return [NSString stringWithFormat:compact ? @"%.0fK" : @"%.0fKB", bytes / 1e3];
+    return [NSString stringWithFormat:@"%.0fB", bytes];
+}
+
 #define MC(r, g, b, a) [NSColor colorWithSRGBRed:(r) / 255.0 green:(g) / 255.0 blue:(b) / 255.0 alpha:(a)]
 
 // 悬停浮层自带一块固定深底（MC(4,18,36,.86)），底色不随系统外观翻，
@@ -132,7 +149,7 @@ static NSString *MonMetricLabel(NSInteger m) {
 
 #pragma mark - 总量临界条配置（纯函数，校验直接断言）
 
-static DeskMetricThreshold DeskThresholdForMetric(NSInteger m, DeskTotalConfig c) {
+DeskMetricThreshold DeskMetricThresholdForMetric(NSInteger m, DeskTotalConfig c) {
     switch (m) {
         case DeskMonitorMetricCPU: return c.cpu;
         case DeskMonitorMetricMemory: return c.mem;
@@ -157,21 +174,30 @@ NSString *DeskTotalConfigString(DeskTotalConfig c) {
             c.energy.high, c.energy.crit, c.net.high, c.net.crit,
             c.refPower, c.refBandwidth];
 }
+// 存档里的一对阈值必须自洽：0 < 过高 < 很高 ≤ 100。
+// 存档一旦坏掉（全 0、或过高≥很高），不能照单全收——否则 pct>=0 恒成立，
+// 所有卡永远判「很高」，而菜单的「恢复默认」又够不着它（只改当前编辑项）。
+// 不合法的项退回默认，好过整块卡在红区。
+static BOOL DeskThresholdValid(double high, double crit) {
+    return high > 0.0 && crit > high && crit <= 100.0;
+}
 DeskTotalConfig DeskTotalConfigFromString(NSString *s) {
     DeskTotalConfig c = DeskTotalConfigDefault();
     if (s.length == 0) return c;
     double v[10];
     if (sscanf(s.UTF8String, "%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf",
                &v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6],&v[7],&v[8],&v[9]) != 10) return c;
-    c.cpu.high=v[0]; c.cpu.crit=v[1]; c.mem.high=v[2]; c.mem.crit=v[3];
-    c.energy.high=v[4]; c.energy.crit=v[5]; c.net.high=v[6]; c.net.crit=v[7];
+    if (DeskThresholdValid(v[0], v[1])) { c.cpu.high = v[0]; c.cpu.crit = v[1]; }
+    if (DeskThresholdValid(v[2], v[3])) { c.mem.high = v[2]; c.mem.crit = v[3]; }
+    if (DeskThresholdValid(v[4], v[5])) { c.energy.high = v[4]; c.energy.crit = v[5]; }
+    if (DeskThresholdValid(v[6], v[7])) { c.net.high = v[6]; c.net.crit = v[7]; }
     if (v[8] > 0) c.refPower = v[8];
     if (v[9] > 0) c.refBandwidth = v[9];
     return c;
 }
 DeskTotalState DeskTotalStateForFraction(NSInteger m, double fraction, DeskTotalConfig c) {
     if (fraction < 0) return DeskTotalUnknown;
-    DeskMetricThreshold t = DeskThresholdForMetric(m, c);
+    DeskMetricThreshold t = DeskMetricThresholdForMetric(m, c);
     double pct = fraction * 100.0;
     if (pct >= t.crit) return DeskTotalVeryHigh;
     if (pct >= t.high) return DeskTotalHigh;
@@ -241,6 +267,12 @@ static CGFloat MonWidth(NSString *s, NSFont *f) {
     return [s sizeWithAttributes:@{NSFontAttributeName: f}].width;
 }
 
+// 把当前图形上下文上的阴影收掉（NSShadow 是实例方法，清空要走一个新实例 set 上去）
+static void MonClearShadow(void) {
+    NSShadow *none = [[NSShadow alloc] init];
+    [none set];
+}
+
 // 指数缓动：沿用测稳的曲线（不为了复用去改已经测稳的文件）
 static double MonEaseStep(double now, double target, double dt, double rate) {
     return now + (target - now) * MIN(1.0, dt * rate);
@@ -271,6 +303,11 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     double _cellAvg[5][4];          // 12h 平均：同样只在换拍时算一次，绘制路径只读
     double _cellTotal[5][4];        // 网络行专用：该进程 12h 累计字节
     double _cellCov[5][4];          // 这一格里窗口内真正记录到的秒数（数据完不完整靠它）
+    // 告警呼吸：_alertPhase 是周期位置 0~1，_alertStep 是已经画过的档位，_alertDirty 表示该重画了
+    double _alertPhase;
+    NSInteger _alertStep;
+    BOOL _alertDirty;
+    BOOL _alertWasActive;   // 上一帧有没有卡在告警（用来判断"刚开始"，好把帧表叫回来）
     double _topShare;               // 能耗榜前四名占全部进程能耗的比例（0~1），换拍算一次
     double _energyTotal;            // 全部进程能耗分之和 = 上面那个比例的分母，和 _topShare 同一次循环算出来
     // 调角模式：变形时整张组件先画成正的、烘成位图，再按四角投影
@@ -295,6 +332,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         _showTotals = YES;
         _showGPU = YES;
         _totalGPU = -1;
+        _cpuTemp = -1;
         _gpuCores = 0;
         _gpuMemInUse = -1;
         _gpuMemAlloc = -1;
@@ -386,6 +424,23 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 }
 
 #pragma mark - 数据
+
+- (void)updateSystemStats:(DeskStats *)stats {
+    _totalCPU = stats.cpu;
+    _cpuTemp = stats.cpuTemp;
+    _totalMemUsed = stats.memUsed;
+    _totalMemPhys = stats.memTotal;
+    _totalNetRecv = stats.netRecv;
+    _totalNetSend = stats.netSend;
+    _netInterface = stats.netInterface;
+    _netAddress = stats.netAddress;
+    _netIsWiFi = stats.netIsWiFi;
+    _totalGPU = stats.gpu;
+    _gpuName = stats.gpuName;
+    _gpuCores = stats.gpuCores;
+    _gpuMemInUse = stats.gpuMemInUse;
+    _gpuMemAlloc = stats.gpuMemAlloc;
+}
 
 - (void)updateRows:(NSArray<DeskProc *> *)rows {
     _all = rows ?: @[];
@@ -578,8 +633,10 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         NSInteger count = [self gpuVisible] ? 5 : 4;
         NSInteger pos = [self boardPositionForMetric:m];
         CGFloat w = card.width - 2 * padX;
-        CGFloat h = (card.height - padTop - padBottom - (count - 1) * gapY) / (CGFloat)count;
-        return NSMakeRect(padX, padTop + pos * (h + gapY), w, h);
+        CGFloat extra = _compact ? 0.0 : kVerticalNetworkExtraHeight;
+        CGFloat baseH = (card.height - padTop - padBottom - (count - 1) * gapY - extra) / (CGFloat)count;
+        CGFloat h = baseH + (m == DeskMonitorMetricNetwork ? extra : 0.0);
+        return NSMakeRect(padX, padTop + pos * (baseH + gapY), w, h);
     }
     int col = (int)m % 2, row = (int)m / 2;
     CGFloat w = (card.width - 2 * padX - gapX) / 2.0;
@@ -601,6 +658,14 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     NSRect q = [self quadRectForMetric:m];
     NSSize card = [self cardSize];
     q = NSOffsetRect(q, NSMinX(b) - (card.width - NSWidth(b)) / 2.0, 0);
+    if (m == DeskMonitorMetricNetwork) {
+        CGFloat top = NSMinY(q) + (_vertical ? 92.0 : 90.0);
+        CGFloat rowH = _vertical ? 24.0 : 18.0;
+        CGFloat area = NSMaxY(q) - top - kQuadPadY;
+        CGFloat slot = area / (CGFloat)rows;
+        CGFloat y = top + r * slot + (slot - rowH) * 0.5;
+        return NSMakeRect(NSMinX(q) + kQuadPadX, y, NSWidth(q) - 2 * kQuadPadX, rowH);
+    }
     CGFloat top = NSMinY(q) + kQuadPadY + kQuadHeaderH + 4.0;
     CGFloat area = NSHeight(q) - 2 * kQuadPadY - kQuadHeaderH - 4.0;
     CGFloat slot = area / (CGFloat)rows;
@@ -610,7 +675,8 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 
 // 条子只铺“进程 + 现在”两列，右侧 12h 列不画条。
 + (NSRect)barRectInRow:(NSRect)row {
-    return NSMakeRect(NSMinX(row), NSMaxY(row) - kBarH - 2.0,
+    CGFloat bottom = NSHeight(row) <= 20.5 ? 0.5 : 2.0;
+    return NSMakeRect(NSMinX(row), NSMaxY(row) - bottom - kBarH,
                       NSWidth(row) - kHistW - kColGap, kBarH);
 }
 
@@ -618,6 +684,54 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     return NSMakeRect(NSMinX(tile) + kCompactTilePadX,
                       NSMaxY(tile) - kCompactBarBottom - kCompactBarH,
                       NSWidth(tile) - 2 * kCompactTilePadX, kCompactBarH);
+}
+
+- (NSRect)energyCurrentBarRectInTile:(NSRect)tile {
+    if (![self showsEnergyAverageBar]) return [DeskMonitorView barRectInTile:tile];
+    return NSMakeRect(NSMinX(tile) + kCompactTilePadX,
+                      NSMaxY(tile) - 16.0,
+                      NSWidth(tile) - 2 * kCompactTilePadX, kCompactBarH);
+}
+
+- (NSRect)energyAverageBarRectInTile:(NSRect)tile {
+    return NSMakeRect(NSMinX(tile) + kCompactTilePadX,
+                      NSMaxY(tile) - 10.0,
+                      NSWidth(tile) - 2 * kCompactTilePadX, kCompactBarH);
+}
+
+- (BOOL)showsEnergyAverageBar {
+    return _compact && _showTotals;
+}
+
+- (double)energyAverageBarFraction {
+    if (![self showsEnergyAverageBar] || _energyAverageCovered24h <= 0
+        || _energyAverage24h < 0 || _totalConfig.refPower <= 0) return -1;
+    return MAX(0.0, MIN(1.0, _energyAverage24h / _totalConfig.refPower));
+}
+
+- (void)drawEnergyAverageBarIn:(NSRect)bar {
+    NSBezierPath *track = [NSBezierPath bezierPathWithRoundedRect:bar
+                                                          xRadius:kCompactBarH / 2 yRadius:kCompactBarH / 2];
+    [[DeskCyan() colorWithAlphaComponent:0.14] setFill];
+    [track fill];
+
+    DeskMetricThreshold th = [self thresholdForMetric:DeskMonitorMetricEnergy];
+    CGFloat highX = NSWidth(bar) * th.high / 100.0;
+    CGFloat critX = NSWidth(bar) * th.crit / 100.0;
+    NSRect highZone = NSMakeRect(NSMinX(bar) + highX, NSMinY(bar), critX - highX, NSHeight(bar));
+    NSRect critZone = NSMakeRect(NSMinX(bar) + critX, NSMinY(bar), NSMaxX(bar) - critX, NSHeight(bar));
+    [[_pal.high colorWithAlphaComponent:0.10] setFill];
+    NSRectFill(highZone);
+    [[_pal.crit colorWithAlphaComponent:0.13] setFill];
+    NSRectFill(critZone);
+
+    double frac = [self energyAverageBarFraction];
+    if (frac < 0 || frac <= 0) return;
+    NSRect fill = NSMakeRect(NSMinX(bar), NSMinY(bar), NSWidth(bar) * frac, NSHeight(bar));
+    NSBezierPath *knob = [NSBezierPath bezierPathWithRoundedRect:fill
+                                                          xRadius:kCompactBarH / 2 yRadius:kCompactBarH / 2];
+    [[MonMetricColor(DeskMonitorMetricEnergy) colorWithAlphaComponent:0.52] setFill];
+    [knob fill];
 }
 
 - (DeskPalette)paletteSnapshot {
@@ -662,6 +776,87 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     [self setNeedsDisplay:YES];
 }
 
+#pragma mark - 告警呼吸灯
+
+// 这张卡现在是不是在告警：它自己的总临界条进了黄区/红区。
+// 跟着「显示临界条」开关一起生死：总量条关掉时，灯、描边、图标、黄区光都不出现，
+// 不留半截发光让人以为出事了。
+- (BOOL)metricAlerting:(NSInteger)m {
+    if (!_showTotals) return NO;
+    if (m == DeskMonitorMetricGPU && ![self gpuVisible]) return NO;
+    DeskTotalState st = [self totalStateForMetric:m];
+    return st == DeskTotalHigh || st == DeskTotalVeryHigh;
+}
+
+- (BOOL)alertActive {
+    for (int m = 0; m <= DeskMonitorMetricNetwork; m++)
+        if ([self metricAlerting:m]) return YES;
+    return [self metricAlerting:DeskMonitorMetricGPU];
+}
+
+// 呼吸强度：0 最暗、1 最亮。没有告警时恒为 0 —— 桌面平时和没告警时一样安静。
+- (double)alertBreath {
+    if (![self alertActive]) return 0.0;
+    return 0.5 - 0.5 * cos(2.0 * M_PI * _alertPhase);
+}
+
+// 扩散环进度：峰值（相位 0.5）之后才开始扩，1 时收干净。
+- (double)alertPingProgress {
+    if (![self alertActive]) return 0.0;
+    double p = (_alertPhase - 0.5) / 0.5;
+    return p < 0 ? 0.0 : (p > 1 ? 1.0 : p);
+}
+
+- (void)setAlertPhase:(double)phase {
+    _alertPhase = phase - floor(phase);
+    _alertStep = (NSInteger)(_alertPhase * kAlertSteps);
+    _alertDirty = YES;
+}
+
+// 徽章（过高 / 很高 / 正常）的位置。跟 drawStateBadge 的调用处同一套几何 ——
+// 点它 = 想看这指标的解读，所以这个矩形同时也是可点区域。
+- (NSRect)stateBadgeRectForMetric:(NSInteger)m compact:(BOOL)compact {
+    if (!_showTotals) return NSZeroRect;
+    CGFloat badgeW = [self stateBadgeWidth:m compact:compact];
+    if (badgeW <= 0) return NSZeroRect;
+    if (compact) {
+        NSRect tile = [self tileRectAtMetric:m in:self.bounds];
+        CGFloat right = NSMaxX(tile) - kCompactTilePadX;
+        return NSMakeRect(right - badgeW, NSMinY(tile) + 4.0, badgeW, 10.0);
+    }
+    NSRect q = [self quadRectForMetric:m];
+    CGFloat right = NSMaxX(q) - kQuadPadX;
+    return NSMakeRect(right - badgeW, NSMinY(q) + kQuadPadY - 1.0, badgeW, 12.0);
+}
+
+// 点到的告警指标：徽章或呼吸灯落在点上、而且那一榜**正在告警**才算命中。
+- (NSInteger)alertMetricAtPoint:(NSPoint)p {
+    NSInteger count = [self gpuVisible] ? 5 : 4;
+    for (NSInteger m = 0; m < count; m++) {
+        if (![self metricAlerting:m]) continue;
+        NSRect badge = [self stateBadgeRectForMetric:m compact:self.compact];
+        NSRect lamp = [self alertLampRectForMetric:m compact:self.compact];
+        if (NSPointInRect(p, badge) || NSPointInRect(p, lamp)) return m;
+    }
+    return -1;
+}
+
+// 灯的位置：完整卡在徽章左侧 4pt；简略格骑在徽章左缘（不吃内宽）。
+- (NSRect)alertLampRectForMetric:(NSInteger)m compact:(BOOL)compact {
+    CGFloat badgeW = _showTotals ? [self stateBadgeWidth:m compact:compact] : 0.0;
+    CGFloat size = compact ? kAlertLampCompact : kAlertLampSize;
+    if (compact) {
+        NSRect tile = [self tileRectAtMetric:m in:self.bounds];
+        CGFloat right = badgeW > 0 ? (NSMaxX(tile) - kCompactTilePadX - badgeW + 0.5)
+                                   : (NSMaxX(tile) - kCompactTilePadX - size);
+        return NSMakeRect(right - size, NSMinY(tile) + 4.0 + (10.0 - size) * 0.5, size, size);
+    }
+    NSRect q = [self quadRectForMetric:m];
+    CGFloat right = badgeW > 0 ? (NSMaxX(q) - kQuadPadX - badgeW - 4.0)
+                               : (NSMaxX(q) - kQuadPadX - size);
+    return NSMakeRect(right - size, NSMinY(q) + kQuadPadY - 1.0 + (12.0 - size) * 0.5, size, size);
+}
+
 #pragma mark - 动画
 
 - (void)tick:(double)dt {
@@ -675,12 +870,33 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
             moving = YES;
         }
     }
-    // 只在条子真的还在长的时候标脏。悬停本身不产生动画，状态切换那一下已经画过了
-    if (moving) [self setNeedsDisplay:YES];
+    // 告警呼吸：只有真有卡在黄/红区才推进相位；档位跳了才标脏（≈20fps，而不是 60fps 重画整卡）
+    if ([self alertActive]) {
+        _alertPhase += dt / kAlertPeriod;
+        if (_alertPhase >= 1.0) _alertPhase -= floor(_alertPhase);
+        NSInteger step = (NSInteger)(_alertPhase * kAlertSteps);
+        if (step != _alertStep) { _alertStep = step; _alertDirty = YES; }
+    } else if (_alertStep != 0) {
+        _alertStep = 0; _alertPhase = 0; _alertDirty = YES;   // 告警解除：灯收干净
+    }
+    // 只在条子真的还在长、或者呼吸灯跳档的时候标脏。悬停本身不产生动画，状态切换那一下已经画过了
+    if (moving || _alertDirty) [self setNeedsDisplay:YES];
 }
 
 - (BOOL)needsRedraw {
     if (self.isWarped) return NO;
+    if ([self alertActive]) return YES;   // 呼吸期间帧表要留着跑
+    for (int m = 0; m < 5; m++)
+        for (int r = 0; r < kMonitorRowsPerQuadrant; r++)
+            if (!MonEaseDone(_cellFrac[m][r], _cellTarget[m][r], 0.004)) return YES;
+    return NO;
+}
+
+// 这一帧是否真的有新像素。呼吸灯只在相位跳档时需要重画（≈20fps），
+// 剩下的 tick 不该把整卡拖成 60fps 空转。
+- (BOOL)needsDisplayNow {
+    if (self.isWarped) return NO;
+    if (_alertDirty) return YES;
     for (int m = 0; m < 5; m++)
         for (int r = 0; r < kMonitorRowsPerQuadrant; r++)
             if (!MonEaseDone(_cellFrac[m][r], _cellTarget[m][r], 0.004)) return YES;
@@ -736,10 +952,9 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         if (_editing) [self drawHandles];
         return;
     }
-    // 和 panel_view.m 完全对齐：PaletteFor 只给 HUD 设 glow，Plate / Feather / Bare 三档
-    // 的 glow 都是 nil —— 也就是说卡片面板的"无底浮字"文字上其实一点阴影都没有。
+    // PaletteFor 只给 HUD 设 glow，Plate / Feather / Bare 三档的 glow 都是 nil。
     // 上一版我给 Bare 留了 blur 7 的软外发光（理由是壁纸亮处对比度只有 1.27:1），
-    // 但用户要的就是"和卡片一样"，所以这里跟着去掉；真要在亮壁纸上看得清，
+    // 但无底浮字要的是干净字缘，所以这里去掉；真要在亮壁纸上看得清，
     // 该走的是 Feather 那档的羽化暗底（背景层），不是往字上叠影子。
     BOOL textShadow = (_style == DeskStyleHUD || _style == DeskStyleBare
                        || _style == DeskStyleMacGlass);
@@ -772,6 +987,17 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     }
     if (_style != DeskStyleHUD && _style != DeskStyleMacGlass)
         DeskDrawReticle(b, 6.0, 13.0, DeskCyan(), 0.45, 1.2);
+
+    // 告警刚开始的那一刻把帧表叫回来：呼吸要一直跑下去。
+    // 没有告警时这里不请求帧，桌面和平时一样安静。
+    BOOL alertNow = [self alertActive];
+    if (alertNow && !_alertWasActive) {
+        _alertWasActive = YES;
+        if (self.onNeedFrames) self.onNeedFrames();
+    } else if (!alertNow) {
+        _alertWasActive = NO;
+    }
+    _alertDirty = NO;
 }
 
 // 简略模式的一格：指标名 + 榜头总量 / 第 1 名 + 现在值 / 份额条。
@@ -790,8 +1016,15 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
             [bg fill];
         }
         bg.lineWidth = 1.0;
-        [[DeskCyan() colorWithAlphaComponent:(hot ? 0.32 : 0.15)] setStroke];
-        [bg stroke];
+        if ([self metricAlerting:m]) {   // 告警时格子的描边也呼吸，和完整卡同一套
+            double ab = [self alertBreath];
+            NSColor *ac = ([self totalStateForMetric:m] == DeskTotalVeryHigh) ? _pal.crit : _pal.high;
+            [[ac colorWithAlphaComponent:0.28 + 0.67 * ab] setStroke];
+            [bg stroke];
+        } else {
+            [[DeskCyan() colorWithAlphaComponent:(hot ? 0.32 : 0.15)] setStroke];
+            [bg stroke];
+        }
     } else {
         // HUD 原来整格透底，白壁纸上 8.5~10.5pt 的字直接漂没了；
         // 按签到槽补一块墨底（2026-11-09，用户拿白壁纸截图报"看不清"）。
@@ -808,7 +1041,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     CGFloat avail = right - left;
 
     // 榜头：指标名 + 总量。字符串和完整模式同一套，只按格宽收字号。
-    NSString *label = MonMetricLabel(m);
+    NSString *label = [self headerLabelForMetric:m compact:YES];
     NSString *agg = [self aggregateFor:m];
     NSFont *lf = MonSemibold(9.0);
     NSFont *af = MonNum(9.5, NSFontWeightSemibold);
@@ -824,6 +1057,11 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     MonStrCompact(agg, NSMakePoint(aggRight - MonWidth(agg, af), NSMinY(tile) + 4.0), af,
                   MonMetricColor(m), shadow);
     [self drawStateBadge:m atRight:right y:NSMinY(tile) + 4.0 compact:YES shadow:shadow];
+    if (badgeW > 0) [self drawAlertLamp:m in:[self alertLampRectForMetric:m compact:YES] compact:YES];
+    if (m == DeskMonitorMetricNetwork) {
+        [self drawNetworkUsageInCard:tile compact:YES shadow:shadow];
+        return;
+    }
 
     // 第 1 名：进程名 + 现在值。值先缩到 8.5pt，再考虑截进程名。
     DeskProc *p = [self procAtMetric:m row:0];
@@ -846,10 +1084,14 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     }
 
     // 卡面内置临界条：开总量时画分区 + 刻线 + 分段变色的总量条；关掉退回原来的进程份额条。
-    NSRect bar = [DeskMonitorView barRectInTile:tile];
-    if (_showTotals) {
-        [self drawTotalBar:m in:bar showScale:NO textShadow:shadow];
+    // 能耗简略卡多一条 24h 平均条，当前条上移 6pt，两条共用同一参考功率。
+    if (m == DeskMonitorMetricEnergy && [self showsEnergyAverageBar]) {
+        [self drawTotalBar:m in:[self energyCurrentBarRectInTile:tile] showScale:NO textShadow:shadow];
+        [self drawEnergyAverageBarIn:[self energyAverageBarRectInTile:tile]];
+    } else if (_showTotals) {
+        [self drawTotalBar:m in:[DeskMonitorView barRectInTile:tile] showScale:NO textShadow:shadow];
     } else {
+        NSRect bar = [DeskMonitorView barRectInTile:tile];
         NSBezierPath *track = [NSBezierPath bezierPathWithRoundedRect:bar
                                                               xRadius:kCompactBarH / 2 yRadius:kCompactBarH / 2];
         [[DeskCyan() colorWithAlphaComponent:0.14] setFill];
@@ -887,7 +1129,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 
 #pragma mark - 总量临界条（卡面内置）
 
-- (DeskMetricThreshold)thresholdForMetric:(NSInteger)m { return DeskThresholdForMetric(m, _totalConfig); }
+- (DeskMetricThreshold)thresholdForMetric:(NSInteger)m { return DeskMetricThresholdForMetric(m, _totalConfig); }
 
 - (double)totalValueForMetric:(NSInteger)m {
     switch (m) {
@@ -924,6 +1166,59 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     NSFont *bf = MonSemibold(compact ? 7.0 : 8.0);
     return MonWidth(txt, bf) + (compact ? 6.0 : 10.0);
 }
+// 告警灯：灯座 + 灯芯 + 内晕 + 外晕 + 扩散环，和设计稿同一套做法。
+// 正常 / 未知是静态暗灯（没有光晕、没有动画）；黄区 / 红区才呼吸。
+- (void)drawAlertLamp:(NSInteger)m in:(NSRect)r compact:(BOOL)compact {
+    if (NSIsEmptyRect(r)) return;
+    DeskTotalState st = [self totalStateForMetric:m];
+    CGFloat s = NSWidth(r);
+    double k = s / kAlertLampSize;      // 简略格的灯按比例缩小光晕
+    if (st != DeskTotalHigh && st != DeskTotalVeryHigh) {
+        NSColor *dim = (st == DeskTotalUnknown) ? _pal.unknown : _pal.accent;
+        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:1.8 * k yRadius:1.8 * k];
+        [[dim colorWithAlphaComponent:0.30] setFill]; [p fill];
+        [[dim colorWithAlphaComponent:0.35] setStroke]; p.lineWidth = 0.8; [p stroke];
+        return;
+    }
+    NSColor *col = (st == DeskTotalVeryHigh) ? _pal.crit : _pal.high;
+    double b = [self alertBreath];
+    double ping = [self alertPingProgress];
+    NSBezierPath *core = [NSBezierPath bezierPathWithRoundedRect:r xRadius:1.8 * k yRadius:1.8 * k];
+    // 柔光晕：从中心往外的渐变光。手画同心圆叠加——NSGradient 的径向模式
+    // 在这个部署目标下不可用；描边环看着是「方框」，实心矩形看着是「方糖」，
+    // 只有从中心往外淡的圆才像光。
+    {
+        CGFloat R = (s * 1.05 + 6.0 * b) * k;
+        int rings = 18;
+        for (int i = rings; i >= 1; i--) {
+            double f = (double)i / (double)rings;     // 1 = 最外圈
+            CGFloat rr = R * f;
+            double a = (0.020 + 0.030 * b) * (1.0 - f * 0.85);
+            [[col colorWithAlphaComponent:a] setFill];
+            NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:
+                                  NSMakeRect(NSMidX(r) - rr, NSMidY(r) - rr, 2 * rr, 2 * rr)];
+            [ring fill];
+        }
+    }
+    // 灯芯：颜色 + 顶部白高光（做出球面感），芯本身随呼吸由暗到亮
+    [[col colorWithAlphaComponent:0.34 + 0.66 * b] setFill];
+    [core fill];
+    // 顶部高光（视图是翻转的，y 往下走，所以顶部在 NSMinY）
+    [[NSColor colorWithWhite:1 alpha:0.50 + 0.32 * b] setFill];
+    NSRectFill(NSMakeRect(NSMinX(r) + 1.2 * k, NSMinY(r) + 0.9 * k, NSWidth(r) - 2.4 * k, 0.9 * k));
+    // 灯座暗边
+    [[NSColor colorWithWhite:0 alpha:0.62] setStroke];
+    core.lineWidth = 1.2 * k; [core stroke];
+    // 扩散环：峰值之后从灯心扩一圈，然后收干净
+    if (ping > 0.02) {
+        CGFloat kk = 1.0 + 2.6 * ping;
+        NSRect pr = NSMakeRect(NSMidX(r) - s * kk / 2, NSMidY(r) - s * kk / 2, s * kk, s * kk);
+        [[col colorWithAlphaComponent:0.70 * (1.0 - ping)] setStroke];
+        NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:pr xRadius:2.4 * k yRadius:2.4 * k];
+        ring.lineWidth = 1.1 * k; [ring stroke];
+    }
+}
+
 - (void)drawStateBadge:(NSInteger)m atRight:(CGFloat)right y:(CGFloat)y compact:(BOOL)compact shadow:(BOOL)shadow {
     if (!_showTotals) return;
     DeskTotalState st = [self totalStateForMetric:m];
@@ -935,13 +1230,34 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     NSRect r = NSMakeRect(right - pw, y, pw, ph);
     NSColor *col = st == DeskTotalHigh ? _pal.high : st == DeskTotalVeryHigh ? _pal.crit
                  : st == DeskTotalUnknown ? _pal.unknown : _pal.accent;
+    BOOL alerting = (st == DeskTotalHigh || st == DeskTotalVeryHigh);
+    double b = alerting ? [self alertBreath] : 0.0;
     NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:r xRadius:3 yRadius:3];
-    [[col colorWithAlphaComponent:0.14] setFill]; [bg fill];
-    bg.lineWidth = 0.5; [[col colorWithAlphaComponent:0.5] setStroke]; [bg stroke];
+    // 峰值反色：底色从 14% 长到 94%，字从状态色转深墨（压在琥珀实底上才读得出）
+    [[col colorWithAlphaComponent:(alerting ? 0.14 + 0.80 * b : 0.14)] setFill]; [bg fill];
+    if (alerting && b > 0.02) {   // 峰值外光
+        NSShadow *sh = [[NSShadow alloc] init];
+        sh.shadowColor = [col colorWithAlphaComponent:0.45 * b];
+        sh.shadowBlurRadius = 12.0 * b;
+        sh.shadowOffset = NSMakeSize(0, 0);
+        [sh set];
+        [bg fill];
+        MonClearShadow();
+    }
+    bg.lineWidth = 0.5;
+    [[col colorWithAlphaComponent:(alerting ? 0.40 + 0.55 * b : 0.5)] setStroke]; [bg stroke];
     CGFloat ty = NSMinY(r) + (ph - bf.pointSize) * 0.5 - 1.0;
     NSPoint at = NSMakePoint(NSMinX(r) + (pw - tw) * 0.5, ty);
-    if (compact) MonStrCompact(txt, at, bf, col, shadow);
-    else MonStr(txt, at, bf, col, shadow);
+    NSColor *ink = col;
+    if (alerting) {
+        CGFloat rr = 0, gg = 0, bb = 0, aa = 0;
+        [col getRed:&rr green:&gg blue:&bb alpha:&aa];
+        ink = [NSColor colorWithSRGBRed:(rr + (0.169 - rr) * b)
+                                  green:(gg + (0.106 - gg) * b)
+                                   blue:(bb + (0.016 - bb) * b) alpha:1.0];
+    }
+    if (compact) MonStrCompact(txt, at, bf, ink, shadow);
+    else MonStr(txt, at, bf, ink, shadow);
 }
 // 分区底色 + 过高/很高刻线 + 分段变色填充。未知（哨兵）只留轨道与刻线，不印假 0。
 - (void)drawTotalBar:(NSInteger)m in:(NSRect)bar showScale:(BOOL)showScale textShadow:(BOOL)shadow {
@@ -967,6 +1283,22 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         if (fx > critX) { [_pal.crit setFill]; NSRectFill(NSMakeRect(critX, NSMinY(bar), fx - critX, h)); }
     }
     [NSGraphicsContext restoreGraphicsState];
+    // 黄区自己也要发一点光：提示"你进了黄区"。必须画在 clip 之外 ——
+    // 条只有 6pt 高，光晕贴着条画会被条高裁掉，等于没画。
+    if ([self metricAlerting:m] && frac > 0 && st != DeskTotalUnknown) {
+        double b = [self alertBreath];
+        CGFloat fx = NSMinX(bar) + NSWidth(bar) * MIN(1.0, frac);
+        CGFloat zx = MIN(highX, fx);
+        NSColor *zc = (st == DeskTotalVeryHigh) ? _pal.crit : _pal.high;
+        NSShadow *sh = [[NSShadow alloc] init];
+        sh.shadowColor = [zc colorWithAlphaComponent:0.30 + 0.28 * b];
+        sh.shadowBlurRadius = 14.0;
+        sh.shadowOffset = NSMakeSize(0, 0);
+        [sh set];
+        [[zc colorWithAlphaComponent:0.06 + 0.10 * b] setFill];
+        NSRectFill(NSMakeRect(zx, NSMinY(bar), NSMaxX(bar) - zx, h));
+        MonClearShadow();
+    }
     CGFloat tickH = h + 5.0;
     [_pal.high setFill]; NSRectFill(NSMakeRect(highX - 0.75, NSMidY(bar) - tickH / 2, 1.5, tickH));
     [_pal.crit setFill]; NSRectFill(NSMakeRect(critX - 0.75, NSMidY(bar) - tickH / 2, 1.5, tickH));
@@ -992,8 +1324,22 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         [[DeskInk() colorWithAlphaComponent:DeskCardFillAlpha(self.style, 0, 0)] setFill];
         [bg fill];
         bg.lineWidth = 1.0;
-        [[DeskCyan() colorWithAlphaComponent:(hot ? 0.32 : 0.15)] setStroke];
-        [bg stroke];
+        if ([self metricAlerting:m]) {
+            // 告警时整块卡片的描边跟着呼吸：一眼知道是哪张卡出的问题
+            double ab = [self alertBreath];
+            NSColor *ac = ([self totalStateForMetric:m] == DeskTotalVeryHigh) ? _pal.crit : _pal.high;
+            NSShadow *sh = [[NSShadow alloc] init];
+            sh.shadowColor = [ac colorWithAlphaComponent:0.34 * ab];
+            sh.shadowBlurRadius = 14.0;
+            sh.shadowOffset = NSMakeSize(0, 0);
+            [sh set];
+            [[ac colorWithAlphaComponent:0.28 + 0.67 * ab] setStroke];
+            [bg stroke];
+            MonClearShadow();
+        } else {
+            [[DeskCyan() colorWithAlphaComponent:(hot ? 0.32 : 0.15)] setStroke];
+            [bg stroke];
+        }
     } else {
         DeskDrawInkPlate(q, 9.0, 0.56, 0.14);
         if (hot) {
@@ -1001,29 +1347,61 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
             [[DeskCyan() colorWithAlphaComponent:0.06] setFill];
             [bg fill];
         }
+        if ([self metricAlerting:m]) {   // 玻璃档同样要在告警时亮出描边
+            double ab = [self alertBreath];
+            NSColor *ac = ([self totalStateForMetric:m] == DeskTotalVeryHigh) ? _pal.crit : _pal.high;
+            NSShadow *sh = [[NSShadow alloc] init];
+            sh.shadowColor = [ac colorWithAlphaComponent:0.34 * ab];
+            sh.shadowBlurRadius = 14.0;
+            sh.shadowOffset = NSMakeSize(0, 0);
+            [sh set];
+            [[ac colorWithAlphaComponent:0.28 + 0.67 * ab] setStroke];
+            NSBezierPath *bg2 = [NSBezierPath bezierPathWithRoundedRect:q xRadius:9.0 yRadius:9.0];
+            bg2.lineWidth = 1.0;
+            [bg2 stroke];
+            MonClearShadow();
+        }
     }
     [self drawMetricIcon:m in:NSMakeRect(NSMinX(q) + kQuadPadX, NSMinY(q) + kQuadPadY + 2, 11, 11)];
-
-    NSFont *lf = MonSemibold(11.0);
-    MonStr(MonMetricLabel(m), NSMakePoint(NSMinX(q) + kQuadPadX + 16, NSMinY(q) + kQuadPadY),
-           lf, DeskPaper(), shadow);
-    if (m == DeskMonitorMetricGPU && _gpuName.length > 0) {
-        NSString *sub = _gpuCores > 0
-            ? [NSString stringWithFormat:@"%@ · %ld 核", _gpuName, (long)_gpuCores]
-            : _gpuName;
-        CGFloat lw = MonWidth(MonMetricLabel(m), lf);
-        MonStr(sub, NSMakePoint(NSMinX(q) + kQuadPadX + 16 + lw + 6, NSMinY(q) + kQuadPadY + 1),
-               MonReg(8.5), [DeskMuted() colorWithAlphaComponent:0.86], shadow);
-    }
 
     NSString *agg = [self aggregateFor:m];
     NSFont *af = MonNum(10.0, NSFontWeightMedium);
     CGFloat badgeW = _showTotals ? [self stateBadgeWidth:m compact:NO] : 0.0;
-    CGFloat aggRight = NSMaxX(q) - kQuadPadX - (badgeW > 0 ? badgeW + 6.0 : 0.0);
-    MonStr(agg, NSMakePoint(aggRight - MonWidth(agg, af), NSMinY(q) + kQuadPadY - 1),
-           af, MonMetricColor(m), shadow);
+    // 灯在徽章左侧 4pt，榜头读数要给它让出位置；一直让着，告警出现时版式不跳
+    CGFloat aggRight = NSMaxX(q) - kQuadPadX - (badgeW > 0 ? badgeW + 15.0 : 0.0);
+    CGFloat aggX = aggRight - MonWidth(agg, af);
+
+    NSFont *lf = MonSemibold(11.0);
+    NSString *label = [self headerLabelForMetric:m compact:NO];
+    CGFloat labelX = NSMinX(q) + kQuadPadX + 16;
+    MonStr(label, NSMakePoint(labelX, NSMinY(q) + kQuadPadY), lf, DeskPaper(), shadow);
+    if (m == DeskMonitorMetricGPU && _gpuName.length > 0) {
+        NSString *sub = _gpuCores > 0
+            ? [NSString stringWithFormat:@"%@ · %ld 核", _gpuName, (long)_gpuCores]
+            : _gpuName;
+        CGFloat lw = MonWidth(label, lf);
+        MonStr(sub, NSMakePoint(labelX + lw + 6, NSMinY(q) + kQuadPadY + 1),
+               MonReg(8.5), [DeskMuted() colorWithAlphaComponent:0.86], shadow);
+    }
+    if (m == DeskMonitorMetricCPU) {
+        NSString *temp = [self temperatureTextForMetric:m];
+        CGFloat tempX = labelX + MonWidth(label, lf) + 6.0;
+        CGFloat tempLimit = aggX - 6.0;
+        NSFont *tf = MonNum(10.0, NSFontWeightMedium);
+        while (tf.pointSize > 8.5 && tempX + MonWidth(temp, tf) > tempLimit)
+            tf = MonNum(tf.pointSize - 0.5, NSFontWeightMedium);
+        MonStr(temp, NSMakePoint(tempX, NSMinY(q) + kQuadPadY + 1), tf,
+               [MonMetricColor(m) colorWithAlphaComponent:0.92], shadow);
+    }
+    MonStr(agg, NSMakePoint(aggX, NSMinY(q) + kQuadPadY - 1), af, MonMetricColor(m), shadow);
     [self drawStateBadge:m atRight:NSMaxX(q) - kQuadPadX y:NSMinY(q) + kQuadPadY - 1 compact:NO shadow:shadow];
-    if (_showTotals) [self drawTotalBar:m in:[self totalBarRectInQuad:q] showScale:YES textShadow:shadow];
+    if (badgeW > 0) [self drawAlertLamp:m in:[self alertLampRectForMetric:m compact:NO] compact:NO];
+    if (_showTotals) [self drawTotalBar:m in:[self totalBarRectInQuad:q]
+                         showScale:(m != DeskMonitorMetricNetwork) textShadow:shadow];
+    if (m == DeskMonitorMetricNetwork) {
+        [self drawNetworkStatusInCard:q shadow:shadow];
+        [self drawNetworkUsageInCard:q compact:NO shadow:shadow];
+    }
 
     // 列名：进程 / 现在 / 12h。网络第三列是累计，其它三榜是平均。
     NSRect r0 = [self rowRectAtMetric:m row:0 in:b];
@@ -1031,21 +1409,161 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
     CGFloat nowRight = histRight - kHistW - kColGap;
     NSFont *cf = MonNum(8.5, NSFontWeightMedium);
     NSFont *hcf = MonNum(10.5, NSFontWeightMedium);
-    CGFloat colY = NSMinY(q) + kQuadPadY + 38.0;
+    CGFloat colY = NSMinY(q) + kQuadPadY + (m == DeskMonitorMetricNetwork ? (_vertical ? 46.0 : 68.0) : 38.0);
     NSColor *colColor = [DeskPaper() colorWithAlphaComponent:0.90];
-    MonStr(@"进程", NSMakePoint(NSMinX(r0), colY), cf, colColor, shadow);
-    MonStr(@"现在", NSMakePoint(nowRight - MonWidth(@"现在", cf), colY), cf, colColor, shadow);
-    NSString *hl = (m == DeskMonitorMetricNetwork) ? @"12h 累计" : @"12h 均";
-    MonStr(hl, NSMakePoint(histRight - 5.0 - MonWidth(hl, hcf), colY + 0.5),
-           hcf, [DeskPaper() colorWithAlphaComponent:0.98], shadow);
+    if (!(m == DeskMonitorMetricNetwork && _vertical)) {
+        MonStr(@"进程", NSMakePoint(NSMinX(r0), colY), cf, colColor, shadow);
+        MonStr(@"现在", NSMakePoint(nowRight - MonWidth(@"现在", cf), colY), cf, colColor, shadow);
+        NSString *hl = (m == DeskMonitorMetricNetwork) ? @"12h 累计" : @"12h 均";
+        MonStr(hl, NSMakePoint(histRight - 5.0 - MonWidth(hl, hcf), colY + 0.5),
+               hcf, [DeskPaper() colorWithAlphaComponent:0.98], shadow);
+    }
 
     for (int r = 0; r < [self rowsForMetric:m]; r++) {
         [self drawRow:m row:r in:b textShadow:shadow];
     }
 }
 
+- (NSString *)networkConnectionText {
+    if (_netInterface.length == 0) return @"未连接";
+    return [NSString stringWithFormat:@"%@ · %@", _netIsWiFi ? @"Wi-Fi" : @"有线", _netInterface];
+}
+
+- (NSString *)networkIPv4Text {
+    return _netAddress.length > 0 ? _netAddress : @"—";
+}
+
+- (NSRect)networkStatusRectInCard:(NSRect)card {
+    if (_compact || NSIsEmptyRect(card)) return NSZeroRect;
+    return NSMakeRect(NSMinX(card) + kQuadPadX, NSMinY(card) + (_vertical ? 36.0 : 34.0),
+                      NSWidth(card) - 2 * kQuadPadX, 18.0);
+}
+
+- (NSString *)networkUsageTextAtColumn:(NSInteger)column {
+    if (column == 0) return _netUsage.coveredToday > 0 ? MonUsageText(_netUsage.today, _compact) : @"—";
+    if (column == 1) return _netUsage.covered7d > 0 ? MonUsageText(_netUsage.total7d, _compact) : @"—";
+    if (column == 2) return _netUsage.covered30d > 0 ? MonUsageText(_netUsage.total30d, _compact) : @"—";
+    return @"—";
+}
+
+- (NSRect)networkUsageRectInCard:(NSRect)card column:(NSInteger)column compact:(BOOL)compact {
+    if (column < 0 || column > 2 || NSIsEmptyRect(card)) return NSZeroRect;
+    CGFloat pad = compact ? 9.0 : kQuadPadX;
+    BOOL horizontalFull = !compact && !_vertical;
+    CGFloat top = compact ? 20.0 : (horizontalFull ? 56.0 : (_vertical ? 58.0 : 34.0));
+    CGFloat height = compact ? 22.0 : (horizontalFull ? 16.0 : (_vertical ? 28.0 : 18.0));
+    CGFloat width = (NSWidth(card) - 2 * pad) / 3.0;
+    return NSMakeRect(NSMinX(card) + pad + column * width, NSMinY(card) + top, width, height);
+}
+
+- (void)drawNetworkStatusInCard:(NSRect)card shadow:(BOOL)shadow {
+    NSRect strip = [self networkStatusRectInCard:card];
+    if (NSIsEmptyRect(strip)) return;
+    BOOL vertical = _vertical;
+    NSBezierPath *plate = [NSBezierPath bezierPathWithRoundedRect:strip xRadius:(vertical ? 4.0 : 5.0) yRadius:(vertical ? 4.0 : 5.0)];
+    [[MonMetricColor(DeskMonitorMetricNetwork) colorWithAlphaComponent:0.08] setFill];
+    [plate fill];
+    plate.lineWidth = 0.5;
+    [[MonMetricColor(DeskMonitorMetricNetwork) colorWithAlphaComponent:0.22] setStroke];
+    [plate stroke];
+
+    CGFloat cellW = NSWidth(strip) / 2.0;
+    for (NSInteger i = 0; i < 2; i++) {
+        CGFloat x = NSMinX(strip) + i * cellW;
+        BOOL online = i == 0 ? _netInterface.length > 0 : _netAddress.length > 0;
+        NSString *label = i == 0 ? @"网络" : @"IPv4";
+        NSString *value = i == 0 ? [self networkConnectionText] : [self networkIPv4Text];
+        NSColor *stateColor = online ? MC(166, 235, 210, 1.0) : MC(255, 138, 138, 1.0);
+        NSColor *valueColor = online ? DeskPaper() : MC(255, 179, 179, 1.0);
+
+        if (i == 1) {
+            CGFloat inset = vertical ? 2.0 : 3.0;
+            [[MonMetricColor(DeskMonitorMetricNetwork) colorWithAlphaComponent:0.18] setFill];
+            NSRectFill(NSMakeRect(x, NSMinY(strip) + inset, 0.5, NSHeight(strip) - 2 * inset));
+        }
+
+        NSRect led = NSMakeRect(x + 3.0, NSMidY(strip) - 1.5, 3.0, 3.0);
+        if (online) {
+            [[stateColor colorWithAlphaComponent:0.95] setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:led] fill];
+        } else {
+            NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(led, 0.5, 0.5)];
+            [stateColor setStroke];
+            ring.lineWidth = 1.0;
+            [ring stroke];
+        }
+
+        NSFont *labelFont = MonReg(8.5);
+        CGFloat labelX = x + 9.0;
+        CGFloat labelY = NSMinY(strip) + 5.0;
+        MonStr(label, NSMakePoint(labelX, labelY), labelFont,
+               [DeskMuted() colorWithAlphaComponent:0.95], shadow);
+
+        NSFont *vf = MonNum(10.5, NSFontWeightSemibold);
+        CGFloat rightPad = 5.0;
+        CGFloat valueAvail = cellW - rightPad - (9.0 + MonWidth(label, labelFont) + 2.0);
+        while (vf.pointSize > 9.0 && MonWidth(value, vf) > valueAvail)
+            vf = MonNum(vf.pointSize - 0.5, NSFontWeightSemibold);
+        NSPoint valueAt = NSMakePoint(x + cellW - rightPad - MonWidth(value, vf),
+                                      NSMinY(strip) + 3.5);
+        MonStr(value, valueAt, vf, valueColor, shadow);
+    }
+}
+
+- (void)drawNetworkUsageInCard:(NSRect)card compact:(BOOL)compact shadow:(BOOL)shadow {
+    NSRect first = [self networkUsageRectInCard:card column:0 compact:compact];
+    NSRect last = [self networkUsageRectInCard:card column:2 compact:compact];
+    if (NSIsEmptyRect(first) || NSIsEmptyRect(last)) return;
+    NSRect bg = NSMakeRect(NSMinX(first), NSMinY(first), NSMaxX(last) - NSMinX(first), NSHeight(first));
+    NSBezierPath *plate = [NSBezierPath bezierPathWithRoundedRect:bg xRadius:compact ? 4.0 : 5.0 yRadius:compact ? 4.0 : 5.0];
+    [[MonMetricColor(DeskMonitorMetricNetwork) colorWithAlphaComponent:0.07] setFill];
+    [plate fill];
+    plate.lineWidth = 0.5;
+    [[MonMetricColor(DeskMonitorMetricNetwork) colorWithAlphaComponent:0.18] setStroke];
+    [plate stroke];
+    NSArray *labels = compact ? @[@"今日", @"7日", @"30日"] : @[@"今日", @"7日总量", @"30日总量"];
+    for (NSInteger column = 0; column < 3; column++) {
+        NSRect cell = [self networkUsageRectInCard:card column:column compact:compact];
+        NSString *label = labels[column];
+        NSString *value = [self networkUsageTextAtColumn:column];
+        if (compact) {
+            NSFont *lf = MonNum(5.5, NSFontWeightMedium);
+            NSFont *vf = MonNum(6.8, NSFontWeightSemibold);
+            MonStrCompact(label, NSMakePoint(NSMidX(cell) - MonWidth(label, lf) / 2, NSMinY(cell) + 3), lf,
+                          [DeskMuted() colorWithAlphaComponent:0.92], shadow);
+            MonStrCompact(value, NSMakePoint(NSMidX(cell) - MonWidth(value, vf) / 2, NSMinY(cell) + 11), vf,
+                          DeskPaper(), shadow);
+        } else if (_vertical) {
+            NSFont *lf = MonNum(7.0, NSFontWeightMedium);
+            NSFont *vf = MonNum(10.5, NSFontWeightSemibold);
+            MonStr(label, NSMakePoint(NSMidX(cell) - MonWidth(label, lf) / 2, NSMinY(cell) + 3), lf,
+                   [DeskMuted() colorWithAlphaComponent:0.95], shadow);
+            MonStr(value, NSMakePoint(NSMidX(cell) - MonWidth(value, vf) / 2, NSMinY(cell) + 11), vf,
+                   DeskPaper(), shadow);
+        } else {
+            NSFont *lf = MonNum(6.5, NSFontWeightMedium);
+            NSFont *vf = MonNum(9.5, NSFontWeightSemibold);
+            CGFloat labelW = MonWidth(label, lf);
+            CGFloat x = NSMinX(cell) + 5.0;
+            MonStr(label, NSMakePoint(x, NSMinY(cell) + 5), lf,
+                  [DeskMuted() colorWithAlphaComponent:0.92], shadow);
+            MonStr(value, NSMakePoint(x + labelW + 3.0, NSMinY(cell) + 3), vf, DeskPaper(), shadow);
+        }
+    }
+}
+
 - (NSString *)aggregateTextForMetric:(NSInteger)m { return [self aggregateFor:m]; }
-- (NSString *)metricLabelForVerify:(NSInteger)m { return MonMetricLabel(m); }
+- (NSString *)headerLabelForMetric:(NSInteger)m compact:(BOOL)compact {
+    if (m == DeskMonitorMetricCPU && compact)
+        return [NSString stringWithFormat:@"CPU %@", [self temperatureTextForMetric:m]];
+    return MonMetricLabel(m);
+}
+- (NSString *)metricLabelForVerify:(NSInteger)m { return [self headerLabelForMetric:m compact:_compact]; }
+- (NSString *)temperatureTextForMetric:(NSInteger)m {
+    if (m != DeskMonitorMetricCPU) return nil;
+    if (!(_cpuTemp >= 0.0)) return @"—";
+    return [NSString stringWithFormat:@"%.0f°C", _cpuTemp];
+}
 - (double)energyShareTotal { return _energyTotal; }
 
 - (NSString *)aggregateFor:(NSInteger)m {
@@ -1055,6 +1573,8 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
             // 之前印"全部核加起来"（12 核满载 1200%），榜头比每行大好几倍，
             // 人第一反应是"这数不对"；现在榜头和每行都是占整机的百分比，
             // 同一把尺、满值 100%，"总 ≥ 任意一行"照样成立。
+            if (_compact) return _totalCPU < 0 ? @"—" : [NSString stringWithFormat:@"%.0f%%",
+                MAX(0.0, MIN(100.0, _totalCPU))];
             return [NSString stringWithFormat:@"整机 %.0f%%", MAX(0.0, MIN(100.0, _totalCPU))];
         case DeskMonitorMetricMemory: {
             if (_totalMemPhys <= 0) return @"—";
@@ -1078,6 +1598,7 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
             // 榜头原来是"共 N 条连接"，榜内是连接数 —— 用户说只看到条数、看不到流量消耗。
             // 现在榜头是整机收发速率，榜内是每进程收发速率；连接数退到悬停气泡。
             if (_totalNetRecv < 0 || _totalNetSend < 0) return @"—";
+            if (_compact) return [NSString stringWithFormat:@"%@/s", MonRateText(_totalNetRecv + _totalNetSend)];
             return [NSString stringWithFormat:@"系统 ↓%@ ↑%@",
                     MonRateText(_totalNetRecv), MonRateText(_totalNetSend)];
     }
@@ -1233,6 +1754,16 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 // 四个指标图标全用线条画，不引外部图形：芯片 / 两条内存 / 闪电 / 上下行
 - (void)drawMetricIcon:(NSInteger)m in:(NSRect)r {
     NSColor *c = MonMetricColor(m);
+    // 告警时图标跟着亮一下，和灯同相位
+    if ([self metricAlerting:m]) {
+        double ab = [self alertBreath];
+        NSColor *ac = ([self totalStateForMetric:m] == DeskTotalVeryHigh) ? _pal.crit : _pal.high;
+        NSShadow *sh = [[NSShadow alloc] init];
+        sh.shadowColor = [ac colorWithAlphaComponent:0.25 + 0.50 * ab];
+        sh.shadowBlurRadius = 6.0;
+        sh.shadowOffset = NSMakeSize(0, 0);
+        [sh set];
+    }
     [c set];
     NSBezierPath *p = [NSBezierPath bezierPath];
     p.lineWidth = 1.3;
@@ -1378,8 +1909,18 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 // 缓动值直接钉到目标。监视器是"只画不采"，所以搬的就是这几个口。
 - (void)takeSnapshotFrom:(DeskMonitorView *)src {
     _style = src->_style;
-    _totalCPU = src->_totalCPU; _totalMemUsed = src->_totalMemUsed; _totalMemPhys = src->_totalMemPhys;
+    _totalCPU = src->_totalCPU; _cpuTemp = src->_cpuTemp;
+    _totalMemUsed = src->_totalMemUsed; _totalMemPhys = src->_totalMemPhys;
     _totalEnergy = src->_totalEnergy;
+    _totalNetRecv = src->_totalNetRecv; _totalNetSend = src->_totalNetSend;
+    _netInterface = src->_netInterface;
+    _netAddress = src->_netAddress;
+    _netIsWiFi = src->_netIsWiFi;
+    _netUsage = src->_netUsage;
+    _energyAverage24h = src->_energyAverage24h;
+    _energyAverageCovered24h = src->_energyAverageCovered24h;
+    _totalConfig = src->_totalConfig;
+    _showTotals = src->_showTotals;
     _totalGPU = src->_totalGPU;
     _gpuName = src->_gpuName; _gpuCores = src->_gpuCores;
     _gpuMemInUse = src->_gpuMemInUse; _gpuMemAlloc = src->_gpuMemAlloc;
@@ -1492,8 +2033,8 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 
 // 调角时整条鼠标轨迹只用来拖角。命中测试按未变形的矩形算，所以变形态下悬停是关掉的
 // （用户已确认这个取舍）—— 恢复成正的，悬停和双击看原生活动监视器都回来。
-// 返回值 = 这一帧归不归调角。没命中角点也没命中复位按钮就交回窗口拖动，和卡片面板
-// panel_view.m:334 是同一套写法。原来这里在 _editing 下无条件
+// 返回值 = 这一帧归不归调角。没命中角点也没命中复位按钮就交回窗口拖动。
+// 原来这里在 _editing 下无条件
 // return，一进调角模式整块组件就拖不动 —— 这是个真 bug，但**不是用户报"拖不动"的已证原因**：
 // 日志里从来没有一条活动监视器的调角开关，他没进过这个模式。别把它写成"已找到根因"。
 - (BOOL)trackCornerDrag:(NSEvent *)event {
@@ -1625,10 +2166,8 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
 - (void)dragWindowToMouse:(NSPoint)mouseNow {
     NSWindow *w = self.window;
     if (!w) return;
-    // 原来这里用 `setFrame:display:animate:NO` —— 三块组件里只有它用这个带 animate 的版本：
-    // 卡片用 `setFrameOrigin:`（panel_view.m:360），另一路用 `setFrame:display:`，
-    // 两种写法真鼠标下都拖得动（逐帧 trace 与光标对得上）。
-    // animate: 那一版走的是"帧变更事务"路径：一次变更还在飞行中时，后续调用会被合并/忽略，
+    // 原来这里用 `setFrame:display:animate:NO`，拖动时连续调用会走"帧变更事务"路径：
+    // 一次变更还在飞行中时，后续调用会被合并/忽略，
     // 而拖动正是每秒几十次的连续调用 —— 单次调用我的断言照样过，只有真鼠标的连续流才暴露它。
     // 这是代码里剩下的最后一处不对称，所以先对齐到能用的先例上。
     // **别把它写成"已证根因"**：负向对照量过，把这一行换回 `setFrame:display:animate:NO`，
@@ -1643,6 +2182,18 @@ static BOOL MonEaseDone(double x, double target, double eps) { return fabs(x - t
         if (self.onQuadEdit) self.onQuadEdit(_quadOffsets);      // 松手才落盘，拖的过程中不写
         if (self.onGeometryChange) self.onGeometryChange();
         return;
+    }
+    // 点告警徽章 = 想看这指标的解读（弹层是点出来的，不是报警自己冒出来的）。
+    // _dragTraceTick == 0 表示这一下没拖过 —— 是点击，不是拖动。
+    if (_dragTraceTick == 0) {
+        NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+        NSInteger m = [self alertMetricAtPoint:p];
+        if (m >= 0) {
+            _dragging = NO;
+            if (self.onLog) self.onLog([NSString stringWithFormat:@"点告警徽章 %ld", (long)m]);
+            if (self.onAlertTap) self.onAlertTap(m);
+            return;
+        }
     }
     if (!_dragging) return;
     _dragging = NO;

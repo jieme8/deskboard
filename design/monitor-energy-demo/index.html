@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeskBoard · 能耗小卡 · 24h 平均条</title>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,Monaco,monospace;
+  --cyan:#70D8FF;--paper:#E2F6FF;--energy:#FFB26B;--high:#FFB020;--crit:#FF5A5A;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{
+  font-family:var(--font);color:#DCEEF9;
+  background:
+    radial-gradient(120% 80% at 18% 0%,rgba(38,86,130,.46),rgba(6,16,30,0) 55%),
+    radial-gradient(90% 70% at 88% 10%,rgba(74,58,128,.24),rgba(6,16,30,0) 60%),
+    linear-gradient(165deg,#081726 0%,#050d18 52%,#03080f 100%);
+  -webkit-font-smoothing:antialiased;
+}
+button,input{font:inherit}
+.page{position:relative;z-index:1;padding-bottom:38px}
+.topbar{
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:13px 28px;
+  background:rgba(5,13,24,.82);border-bottom:.5px solid rgba(112,216,255,.14);
+  backdrop-filter:blur(18px) saturate(1.1);-webkit-backdrop-filter:blur(18px) saturate(1.1);
+}
+.brand{display:flex;align-items:center;gap:9px;font:600 13px/1.2 var(--font);color:#EDF9FF}
+.brand-dot{width:6px;height:6px;border-radius:1.6px;background:var(--energy);box-shadow:0 0 10px 3px rgba(255,178,107,.42)}
+.brand small{font:500 11px/1 var(--mono);color:#7FA6BC;letter-spacing:.08em}
+.top-note{margin-left:auto;font:11px/1.5 var(--font);color:#8FB0C4}
+main{max-width:1280px;margin:0 auto;padding:0 28px}
+.hero{padding:34px 0 0}
+.kicker{font:600 10px/1 var(--mono);letter-spacing:.18em;color:#6E9AB4}
+h1{margin:10px 0 8px;font:600 29px/1.2 var(--font);letter-spacing:-.02em;color:#F3FBFF}
+h1 em{font-style:normal;color:#FFD08A}
+.lede{margin:0;max-width:820px;font:13.5px/1.7 var(--font);color:#9FBDCE}
+.lede b{color:#E7F7FF;font-weight:600}
+.prototype-badge{display:inline-block;margin-top:9px;padding:4px 9px;border-radius:5px;background:rgba(255,178,107,.08);border:.5px solid rgba(255,178,107,.30);color:#FFD9AE;font:10.5px/1.5 var(--mono)}
+.controls{
+  display:flex;align-items:center;flex-wrap:wrap;gap:12px 18px;margin-top:20px;padding:12px 14px;
+  border:.5px solid rgba(112,216,255,.15);border-radius:12px;background:rgba(7,18,32,.48);
+}
+.control-label{font:600 9px/1 var(--mono);letter-spacing:.12em;color:#7FA6BC}
+.range-wrap{display:flex;align-items:center;gap:10px;flex:1;min-width:260px}
+input[type=range]{width:100%;accent-color:var(--energy);cursor:pointer}
+.range-value{min-width:92px;font:600 11px/1 var(--mono);color:#FFD2A1;text-align:right;font-variant-numeric:tabular-nums}
+.legend{display:flex;align-items:center;gap:16px;flex-wrap:wrap;font:10.5px/1.4 var(--font);color:#9FBDCE}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{display:inline-block;width:18px;height:2px;border-radius:1px;background:var(--energy)}
+.legend .avg i{opacity:.52}
+.wallpaper-stage{
+  position:relative;overflow:hidden;margin-top:18px;border-radius:18px;
+  background:url("bg.jpg") center/cover no-repeat;border:.5px solid rgba(112,216,255,.14);
+  box-shadow:inset 0 0 90px rgba(1,7,15,.30),0 22px 60px rgba(0,0,0,.38);isolation:isolate;
+}
+.wallpaper-stage::after{
+  content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:linear-gradient(90deg,rgba(3,8,18,.14),rgba(3,8,18,0) 40%,rgba(3,8,18,0) 65%,rgba(3,8,18,.16)),radial-gradient(120% 100% at 50% 110%,rgba(3,8,18,.26),rgba(3,8,18,0) 60%);
+}
+.stage-inner{position:relative;z-index:2;min-height:430px;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:76px;padding:54px 28px 62px}
+.stage-chip{
+  position:absolute;left:16px;top:14px;z-index:9;display:inline-flex;align-items:center;gap:7px;padding:5px 9px;border-radius:20px;
+  background:rgba(4,12,24,.54);border:.5px solid rgba(255,178,107,.26);font:600 8.5px/1 var(--mono);letter-spacing:.13em;color:#FFE3B0;
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+}
+.stage-chip i{width:5px;height:5px;border-radius:1.4px;background:var(--energy);box-shadow:0 0 7px rgba(255,178,107,.82)}
+.slot{position:relative;flex:none}
+.slot-caption{position:absolute;left:0;right:0;bottom:-31px;text-align:center;font:10px/1.4 var(--mono);color:#D7EDF9;text-shadow:0 1px 5px rgba(0,0,0,.86);white-space:nowrap}
+.slot-caption b{color:#F2FBFF;font-weight:600}
+.slot-caption span{margin-left:7px;color:#A9C6D8}
+.zoom-frame{position:relative;width:480px;height:220px}
+.zoom-frame .tile{position:absolute;left:0;top:0;transform:scale(4);transform-origin:top left}
+
+/* ---------- 120 × 55 能耗小卡 ---------- */
+.tile{
+  position:relative;width:120px;height:55px;border-radius:8px;overflow:hidden;
+  background:linear-gradient(180deg,rgba(34,27,38,.60),rgba(20,22,34,.54));
+  border:.5px solid rgba(255,178,107,.24);
+  box-shadow:inset 0 0 16px rgba(255,178,107,.035),0 8px 20px rgba(0,0,0,.28);
+  backdrop-filter:blur(14px) saturate(1.08);-webkit-backdrop-filter:blur(14px) saturate(1.08);
+}
+.tile-head{position:absolute;left:10px;right:10px;top:5px;height:12px;display:flex;align-items:center;gap:4px;white-space:nowrap}
+.energy-icon{width:9px;height:10px;background:var(--energy);clip-path:polygon(56% 0,100% 0,51% 47%,82% 47,13% 100%,36% 53%,0 53%)}
+.tile-title{font:600 9px/1 var(--font);color:#E2F6FF}
+.tile-aggregate{margin-left:auto;font:600 8px/1 var(--mono);color:var(--energy);white-space:nowrap;font-variant-numeric:tabular-nums}
+.badge{height:11px;padding:0 4px;border-radius:3px;display:inline-flex;align-items:center;flex:none;font:600 7px/1 var(--mono);color:#8FE0FF;background:rgba(112,216,255,.14);border:.5px solid rgba(112,216,255,.50)}
+.tile-process{position:absolute;left:10px;right:10px;top:22px;height:12px;display:flex;align-items:center;gap:4px;white-space:nowrap}
+.tile-name{min-width:0;overflow:hidden;text-overflow:ellipsis;font:400 10.5px/1 var(--font);color:rgba(226,246,255,.92)}
+.tile-value{margin-left:auto;font:500 10.5px/1 var(--mono);color:#E2F6FF;font-variant-numeric:tabular-nums}
+.energy-bar{position:absolute;left:10px;right:10px;height:2px;border-radius:1px;background:rgba(112,216,255,.14);overflow:hidden}
+.energy-bar.current{top:39px}
+.energy-bar.average{top:45px}
+.zone-high{position:absolute;top:0;bottom:0;left:60%;width:25%;background:rgba(255,176,32,.13)}
+.zone-crit{position:absolute;top:0;bottom:0;left:85%;right:0;background:rgba(255,90,90,.16)}
+.bar-fill{position:absolute;left:0;top:0;bottom:0;border-radius:1px;background:var(--energy)}
+.average .bar-fill{opacity:.52}
+.average .zone-high,.average .zone-crit{opacity:.62}
+.measure{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-top:12px;font:10.5px/1.6 var(--mono);color:#8FB0C4}
+.measure b{color:#DCEEF9;font-weight:600}
+.measure .ok{color:#A6EBD2}
+.notes{display:flex;gap:16px;flex-wrap:wrap;margin-top:28px}
+.note{flex:1 1 260px;padding:16px 18px;border-radius:12px;background:rgba(7,18,32,.52);border:.5px solid rgba(112,216,255,.15)}
+.note h2{margin:0 0 7px;font:600 12.5px/1.4 var(--font);color:#E9F8FF}
+.note p{margin:0;font:11.5px/1.7 var(--font);color:#93B3C6}
+.note b{color:#DCEFF9;font-weight:600}
+.footer{margin-top:28px;padding-top:14px;border-top:.5px solid rgba(112,216,255,.12);font:10.5px/1.7 var(--font);color:#6F91A6}
+.footer b{color:#A9C9DA;font-weight:600}
+@media(max-width:720px){
+  main{padding:0 16px}.topbar{padding:12px 16px}.top-note{display:none}h1{font-size:25px}
+  .wallpaper-stage{overflow-x:auto}.stage-inner{min-width:max-content;gap:54px;padding:56px 24px 66px}
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="topbar">
+    <div class="brand"><span class="brand-dot"></span>DeskBoard <small>/ MONITOR · ENERGY</small></div>
+    <div class="top-note">能耗简略小卡 · 双进度条</div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="kicker">COMPACT ENERGY TILE · 24H AVERAGE</div>
+      <h1>现在的能耗条下面，<em>再加一条 24h 平均</em></h1>
+      <p class="lede">
+        只改能耗小卡：上条保持现在的能耗，下条用最新 24 小时平均能耗；两条共用同一参考尺度，平均条透明度低一档。
+        <span class="prototype-badge">HTML 原型 · 未改主程序</span>
+      </p>
+
+      <div class="controls">
+        <label class="control-label" for="average-range">24h 平均能耗</label>
+        <div class="range-wrap">
+          <input id="average-range" type="range" min="0" max="100" value="42" aria-label="调整24小时平均能耗进度">
+          <output class="range-value" id="average-value" for="average-range">42% · 12.6W</output>
+        </div>
+        <div class="legend" aria-label="进度条图例">
+          <span><i></i>当前 55% · 16.5W</span>
+          <span class="avg"><i></i>24h 平均</span>
+        </div>
+      </div>
+
+      <div class="wallpaper-stage">
+        <div class="stage-chip"><i></i>上条 = 当前能耗　下条 = 最新 24h 平均</div>
+        <div class="stage-inner">
+          <div class="slot" id="actual-slot"></div>
+          <div class="slot">
+            <div class="zoom-frame" id="zoom-slot"></div>
+            <div class="slot-caption"><b>4× 放大</b><span>看双条间距</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="measure">
+        <span id="measure-text"><b>实测：</b>正在测量…</span>
+        <span class="ok">小卡尺寸不变 · 120 × 55</span>
+      </div>
+    </section>
+
+    <section class="notes" aria-label="说明">
+      <article class="note">
+        <h2>只加一条，不加文字</h2>
+        <p>卡内不新增标签和数字；下条就是最新 24 小时平均能耗，悬停或图例说明含义。</p>
+      </article>
+      <article class="note">
+        <h2>同一把尺</h2>
+        <p>当前条和平均条都按 <b>30W 参考功率</b>计算；平均 42% 就是 12.6W。</p>
+      </article>
+      <article class="note">
+        <h2>接入时只差历史窗口</h2>
+        <p>现有历史是 12 小时；正式接入 24h 平均时需要把历史窗口延长到 24 小时。</p>
+      </article>
+    </section>
+
+    <footer class="footer"><b>DeskBoard · 能耗小卡 HTML demo</b> · 2026-11-26 · 仅展示双进度条布局</footer>
+  </main>
+</div>
+
+<script>
+function tileHTML(){
+  return '<div class="tile" title="上条：当前能耗 55%；下条：最新24小时平均能耗">' +
+    '<div class="tile-head">' +
+      '<span class="energy-icon" aria-hidden="true"></span>' +
+      '<span class="tile-title">能耗</span>' +
+      '<span class="tile-aggregate">前4名 55%</span>' +
+      '<span class="badge">正常</span>' +
+    '</div>' +
+    '<div class="tile-process"><span class="tile-name">Qoder</span><span class="tile-value">18%</span></div>' +
+    '<div class="energy-bar current" aria-label="当前能耗 55%">' +
+      '<span class="zone-high"></span><span class="zone-crit"></span><span class="bar-fill" style="width:55%"></span>' +
+    '</div>' +
+    '<div class="energy-bar average" aria-label="最新24小时平均能耗 42%">' +
+      '<span class="zone-high"></span><span class="zone-crit"></span><span class="bar-fill js-average-fill" style="width:42%"></span>' +
+    '</div>' +
+  '</div>';
+}
+document.getElementById('actual-slot').innerHTML = tileHTML() + '<div class="slot-caption"><b>实际尺寸</b><span>120 × 55</span></div>';
+document.getElementById('zoom-slot').innerHTML = tileHTML();
+
+const range = document.getElementById('average-range');
+const output = document.getElementById('average-value');
+function updateAverage(){
+  const value = Number(range.value);
+  const watts = (value * 0.30).toFixed(1);
+  output.value = value + '% · ' + watts + 'W';
+  output.textContent = value + '% · ' + watts + 'W';
+  document.querySelectorAll('.js-average-fill').forEach(fill => {
+    fill.style.width = value + '%';
+    fill.parentElement.setAttribute('aria-label','最新24小时平均能耗 ' + value + '%');
+  });
+  document.querySelectorAll('.tile').forEach(tile => {
+    tile.title = '上条：当前能耗 55%；下条：最新24小时平均能耗 ' + value + '%（' + watts + 'W）';
+  });
+}
+range.addEventListener('input',updateAverage);
+updateAverage();
+
+function measure(){
+  const tile = document.querySelector('#actual-slot .tile').getBoundingClientRect();
+  document.getElementById('measure-text').innerHTML = '<b>实测：</b>' + Math.round(tile.width) + ' × ' + Math.round(tile.height) + ' / 120 × 55 · ' + Math.round(tile.width / 120 * 100) + '%';
+}
+window.addEventListener('resize',measure);
+measure();
+</script>
+</body>
+</html>

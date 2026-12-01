@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeskBoard · 个人基线 / 散热助手 · 交互 Demo</title>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,Monaco,monospace;
+  --paper:#EAF8FF;
+  --muted:#8FB2C4;
+  --cyan:#70D8FF;
+  --cpu:#5BB8FF;
+  --mem:#86E0BF;
+  --energy:#FFB26B;
+  --net:#B4A4FF;
+  --ai:#C9B8FF;
+  --ai-line:rgba(201,184,255,.48);
+  --amber:#FFB020;
+  --red:#FF6B6B;
+  --green:#86E0BF;
+  --glass:rgba(5,18,34,.72);
+  --glass-deep:rgba(3,12,25,.9);
+  --hair:rgba(112,216,255,.16);
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:#030a13}
+body{font-family:var(--font);color:var(--paper);overflow-x:hidden}
+button,select{font:inherit}
+button{color:inherit}
+::selection{background:rgba(201,184,255,.3)}
+.wallpaper{position:fixed;inset:0;background:url('bg.jpg') center/cover no-repeat;filter:saturate(.92) brightness(.74);transform:scale(1.02)}
+.wallpaper::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(2,8,18,.52),rgba(2,8,18,.06) 42%,rgba(2,8,18,.24)),linear-gradient(180deg,rgba(2,8,18,.18),rgba(2,8,18,.38))}
+.grain{position:fixed;inset:0;pointer-events:none;opacity:.16;background-image:radial-gradient(rgba(255,255,255,.22) .5px,transparent .7px);background-size:4px 4px;mix-blend-mode:soft-light}
+.demo{position:relative;min-height:100vh;padding-bottom:42px}
+.topbar{position:sticky;top:0;z-index:80;display:flex;align-items:center;gap:18px;padding:13px 24px;border-bottom:.5px solid rgba(201,184,255,.14);background:rgba(3,12,25,.7);backdrop-filter:blur(22px) saturate(1.15);-webkit-backdrop-filter:blur(22px) saturate(1.15)}
+.brand{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:650;letter-spacing:.02em;white-space:nowrap}
+.brand-mark{width:7px;height:7px;border-radius:2px;background:var(--ai);box-shadow:0 0 12px rgba(201,184,255,.8)}
+.brand small{font:600 9px/1 var(--mono);color:#9C8DBD;letter-spacing:.16em}
+.top-title{font-size:11px;color:#9FB8C8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top-status{margin-left:auto;display:flex;align-items:center;gap:8px;font:600 9px/1 var(--mono);color:#B8CCD8;letter-spacing:.08em;white-space:nowrap}
+.live-dot{width:5px;height:5px;border-radius:50%;background:var(--green);box-shadow:0 0 8px rgba(134,224,191,.7)}
+.prototype-tag{padding:5px 8px;border:.5px solid rgba(112,216,255,.2);border-radius:20px;background:rgba(112,216,255,.06);color:#B9D5E4}
+.stage{position:relative;min-height:calc(100vh - 55px);overflow:hidden}
+.stage::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(70% 60% at 72% 68%,rgba(3,9,20,.04),rgba(3,9,20,.34))}
+.scene-label{position:absolute;left:26px;top:24px;display:flex;align-items:center;gap:8px;font:600 9px/1 var(--mono);letter-spacing:.15em;color:#C3D8E4;text-shadow:0 1px 5px #000}
+.scene-label i{width:5px;height:5px;border-radius:1px;background:var(--cyan);box-shadow:0 0 7px rgba(112,216,255,.7)}
+.story-card{position:absolute;left:26px;top:64px;width:318px;padding:18px 18px 16px;border-radius:16px;background:linear-gradient(180deg,rgba(8,22,40,.82),rgba(4,15,30,.72));border:.5px solid rgba(201,184,255,.2);box-shadow:0 22px 55px rgba(0,0,0,.34),inset 0 1px rgba(255,255,255,.04);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);animation:rise .55s ease-out both}
+.story-kicker{display:flex;align-items:center;justify-content:space-between;font:600 8.5px/1 var(--mono);letter-spacing:.15em;color:#9C8DBD}
+.story-kicker span:last-child{color:#7F9BAD;letter-spacing:.06em}
+.story-title{margin:12px 0 7px;font-size:21px;line-height:1.28;font-weight:640;letter-spacing:-.025em}
+.story-copy{margin:0;min-height:44px;font-size:11.5px;line-height:1.75;color:#A8C1D0}
+.story-metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:15px}
+.story-metric{padding:10px 11px;border:.5px solid rgba(112,216,255,.12);border-radius:10px;background:rgba(112,216,255,.045)}
+.story-metric label{display:block;font-size:8.5px;color:#7898AB;margin-bottom:5px}
+.story-metric b{font:600 18px/1 var(--mono);color:#E9F7FF;letter-spacing:-.04em}
+.story-metric b em{font-size:9px;font-style:normal;color:#8FAAB9;letter-spacing:0;margin-left:3px}
+.story-foot{display:flex;align-items:center;gap:7px;margin-top:13px;padding-top:11px;border-top:.5px solid rgba(112,216,255,.1);font-size:9px;color:#7F9BAD}
+.story-foot i{width:5px;height:5px;border-radius:50%;background:var(--ai);box-shadow:0 0 6px rgba(201,184,255,.6)}
+.control-deck{position:absolute;left:26px;bottom:26px;width:318px;padding:15px;border-radius:16px;background:linear-gradient(180deg,rgba(7,20,37,.9),rgba(3,13,27,.88));border:.5px solid rgba(112,216,255,.17);box-shadow:0 22px 60px rgba(0,0,0,.4),inset 0 1px rgba(255,255,255,.04);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);animation:rise .65s .08s ease-out both}
+.deck-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:11px}
+.deck-head b{font-size:11px;font-weight:650;letter-spacing:.03em}
+.deck-head span{font:600 8px/1 var(--mono);color:#7898AB;letter-spacing:.1em}
+.scenario-list{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.scenario-btn{position:relative;display:flex;align-items:center;gap:8px;min-height:36px;padding:7px 9px;border:.5px solid rgba(112,216,255,.14);border-radius:9px;background:rgba(112,216,255,.035);text-align:left;cursor:pointer;transition:.18s ease}
+.scenario-btn:hover{background:rgba(112,216,255,.09);border-color:rgba(112,216,255,.3)}
+.scenario-btn.active{background:rgba(201,184,255,.12);border-color:rgba(201,184,255,.46);box-shadow:inset 0 0 18px rgba(201,184,255,.05)}
+.scenario-btn kbd{display:grid;place-items:center;width:17px;height:17px;flex:none;border:.5px solid rgba(255,255,255,.12);border-radius:4px;background:rgba(0,0,0,.18);font:600 8px/1 var(--mono);color:#8FAAB9}
+.scenario-btn.active kbd{color:#E9E0FF;border-color:rgba(201,184,255,.35)}
+.scenario-btn span{font-size:10px;font-weight:560;color:#C8DDE8}
+.scenario-btn:last-child{grid-column:1 / -1}
+.deck-section{margin-top:12px;padding-top:11px;border-top:.5px solid rgba(112,216,255,.1)}
+.deck-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:27px;font-size:10px;color:#A8C1D0}
+.switch{position:relative;display:inline-flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
+.switch input{position:absolute;opacity:0;pointer-events:none}
+.sw-track{position:relative;width:28px;height:16px;border-radius:10px;background:rgba(127,155,173,.2);border:.5px solid rgba(127,155,173,.28);transition:.2s}
+.sw-track::after{content:"";position:absolute;left:2px;top:2px;width:11px;height:11px;border-radius:50%;background:#7F9BAD;transition:.2s}
+.switch input:checked + .sw-track{background:rgba(201,184,255,.34);border-color:rgba(201,184,255,.58)}
+.switch input:checked + .sw-track::after{left:14px;background:#EFE9FF;box-shadow:0 0 7px rgba(201,184,255,.65)}
+.switch input:focus-visible + .sw-track{outline:2px solid var(--cyan);outline-offset:2px}
+.style-segment{display:flex;gap:4px;padding:3px;border:.5px solid rgba(112,216,255,.12);border-radius:8px;background:rgba(0,0,0,.16)}
+.style-segment button{flex:1;padding:5px 7px;border:0;border-radius:5px;background:transparent;color:#7F9BAD;font-size:9px;cursor:pointer}
+.style-segment button.active{background:rgba(112,216,255,.12);color:#DDF2FC}
+.deck-actions{display:flex;gap:7px;margin-top:12px}
+.deck-btn{flex:1;padding:8px 9px;border:.5px solid rgba(112,216,255,.18);border-radius:8px;background:rgba(112,216,255,.055);font-size:9.5px;color:#C8DDE8;cursor:pointer;transition:.18s}
+.deck-btn:hover{background:rgba(112,216,255,.12);border-color:rgba(112,216,255,.34)}
+.deck-btn.primary{background:rgba(201,184,255,.12);border-color:rgba(201,184,255,.34);color:#E9E0FF}
+.deck-note{margin-top:10px;font:500 8px/1.55 var(--mono);color:#6F8DA0;text-align:center}
+.flow-strip{position:absolute;left:50%;bottom:28px;transform:translateX(-50%);display:flex;align-items:center;gap:7px;padding:8px 12px;border:.5px solid rgba(112,216,255,.13);border-radius:20px;background:rgba(3,13,27,.58);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);font:600 8px/1 var(--mono);color:#8FAAB9;white-space:nowrap}
+.flow-strip i{width:12px;height:1px;background:rgba(112,216,255,.24)}
+.flow-strip b{color:#C9B8FF;font-weight:600}
+.status-wrap{position:absolute;right:28px;top:28px;z-index:5;animation:rise .6s .12s ease-out both}
+.monitor-wrap{position:absolute;right:28px;bottom:28px;z-index:4;animation:rise .65s .18s ease-out both}
+.widget{position:relative;border-radius:14px;isolation:isolate}
+.widget.plate{background:linear-gradient(180deg,rgba(4,16,34,.7),rgba(5,22,46,.46) 52%,rgba(4,16,34,.58));border:.5px solid rgba(112,216,255,.2);box-shadow:0 18px 48px rgba(0,0,0,.46),inset 0 0 24px rgba(2,10,22,.34)}
+.widget.hud{background:rgba(4,14,28,.64);border:.5px solid rgba(112,216,255,.12);box-shadow:0 14px 38px rgba(0,0,0,.34)}
+.reticle{position:absolute;inset:0;pointer-events:none;z-index:8}
+.reticle i{position:absolute;width:13px;height:13px;border:0 solid rgba(112,216,255,.42)}
+.reticle i:nth-child(1){left:6px;top:6px;border-left-width:1px;border-top-width:1px}
+.reticle i:nth-child(2){right:6px;top:6px;border-right-width:1px;border-top-width:1px}
+.reticle i:nth-child(3){left:6px;bottom:6px;border-left-width:1px;border-bottom-width:1px}
+.reticle i:nth-child(4){right:6px;bottom:6px;border-right-width:1px;border-bottom-width:1px}
+.status-card{width:272px;height:142px;padding:10px 11px 0}
+.status-row{position:relative;display:flex;align-items:center;gap:7px;height:22px;padding:0 2px;border-bottom:.5px solid rgba(112,216,255,.07)}
+.status-row:last-of-type{border-bottom:0}
+.status-led{width:4px;height:4px;border-radius:1px;background:var(--cyan);box-shadow:0 0 6px rgba(112,216,255,.6);flex:none}
+.status-led.warn{background:var(--amber);box-shadow:0 0 7px rgba(255,176,32,.7)}
+.status-led.crit{background:var(--red);box-shadow:0 0 8px rgba(255,107,107,.8)}
+.status-label{font-size:10px;color:#B7D1DE;white-space:nowrap}
+.status-value{margin-left:auto;display:flex;align-items:baseline;gap:5px;font:600 11px/1 var(--mono);color:#EAF8FF;white-space:nowrap}
+.status-value small{font-size:7.5px;font-weight:500;color:#89A7B8}
+.temp-pair{display:flex;align-items:center;gap:8px}
+.temp-pair span{display:flex;align-items:baseline;gap:3px}
+.temp-pair em{font-style:normal;font-size:7px;color:#89A7B8}
+.status-pill{padding:2px 5px;border-radius:3px;font-size:7px;font-weight:650;letter-spacing:.04em;color:#BDE6F7;background:rgba(112,216,255,.09);border:.5px solid rgba(112,216,255,.25)}
+.status-pill.warn{color:#FFD08A;background:rgba(255,176,32,.1);border-color:rgba(255,176,32,.38)}
+.status-pill.crit{color:#FFB2B2;background:rgba(255,107,107,.11);border-color:rgba(255,107,107,.4)}
+.status-foot{position:absolute;left:13px;right:13px;bottom:6px;display:flex;align-items:center;gap:6px;padding-top:5px;border-top:.5px solid rgba(112,216,255,.11);font:500 8px/1 var(--mono);color:#8FAAB9}
+.status-foot b{color:#DDF2FC;font-weight:600}
+.status-foot .clock{margin-left:auto;display:flex;align-items:flex-end;gap:2px;height:6px}
+.status-foot .clock i{display:block;width:2px;height:5px;background:rgba(112,216,255,.22)}
+.status-foot .clock i.on{background:rgba(112,216,255,.8)}
+.insight-dot{position:relative;display:inline-block;width:4px;height:4px;flex:none;border-radius:1px;background:var(--ai);box-shadow:0 0 7px rgba(201,184,255,.85);cursor:pointer;vertical-align:1px;transition:.18s}
+.insight-dot:hover{transform:scale(1.35)}
+.insight-dot::after{content:attr(data-tooltip);position:absolute;right:-7px;top:calc(100% + 8px);z-index:30;width:max-content;max-width:190px;padding:6px 8px;border:.5px solid rgba(201,184,255,.28);border-radius:6px;background:rgba(5,12,26,.96);color:#DCD3F2;font-size:8.5px;line-height:1.4;white-space:nowrap;opacity:0;transform:translateY(-3px);pointer-events:none;transition:.16s}
+.insight-dot:hover::after{opacity:1;transform:translateY(0)}
+.insight-dot.hidden{display:none}
+.insight-dot.alerting{animation:aiPulse 1.8s ease-in-out infinite}
+.monitor{width:560px;height:374px;padding:14px 16px}
+.quads{display:grid;grid-template-columns:1fr 1fr;gap:10px;height:100%}
+.quad{position:relative;min-width:0;padding:8px 10px;border:.5px solid rgba(112,216,255,.16);border-radius:9px;background:rgba(8,26,46,.5);overflow:hidden}
+.widget.hud .quad{background:rgba(4,14,28,.5);border-color:rgba(112,216,255,.1)}
+.quad-head{display:flex;align-items:center;gap:6px;height:14px}
+.metric-icon{width:9px;height:9px;border:1px solid var(--mc);border-radius:2px;opacity:.9;position:relative}
+.metric-icon::after{content:"";position:absolute;inset:2px;background:var(--mc);opacity:.55}
+.metric-label{font-size:10.5px;font-weight:650;color:#E2F6FF;white-space:nowrap}
+.metric-agg{margin-left:auto;font:600 9.5px/1 var(--mono);color:var(--mc);white-space:nowrap;letter-spacing:-.02em}
+.metric-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 5px;border-radius:3px;font-size:7px;font-weight:650;letter-spacing:.04em;color:#BDE6F7;background:rgba(112,216,255,.08);border:.5px solid rgba(112,216,255,.22);white-space:nowrap}
+.metric-badge.warn{color:#FFD08A;background:rgba(255,176,32,.12);border-color:rgba(255,176,32,.42)}
+.metric-badge.crit{color:#FFB2B2;background:rgba(255,107,107,.13);border-color:rgba(255,107,107,.46);animation:badgeBreath 1.6s ease-in-out infinite}
+.total-bar{position:relative;height:6px;margin:7px 0 3px;border-radius:3px;background:rgba(112,216,255,.12)}
+.zone{position:absolute;top:0;bottom:0}
+.zone.high{right:0;width:30%;background:rgba(255,176,32,.1);border-radius:0 3px 3px 0}
+.zone.crit{right:0;width:10%;background:rgba(255,107,107,.14);border-radius:0 3px 3px 0}
+.fill{position:absolute;left:0;top:0;bottom:0;width:40%;border-radius:3px;background:var(--mc);transition:width .55s cubic-bezier(.22,.9,.3,1)}
+.fill.warn{background:linear-gradient(90deg,var(--mc) 0 70%,var(--amber) 70% 100%)}
+.fill.crit{background:linear-gradient(90deg,var(--mc) 0 70%,var(--amber) 70% 90%,var(--red) 90% 100%)}
+.tick{position:absolute;top:-2px;bottom:-2px;width:1px;background:var(--amber);opacity:.8}
+.tick.crit{background:var(--red)}
+.bar-scale{position:relative;height:9px;font:500 7px/1 var(--mono);color:#7F9BAD}
+.bar-scale span{position:absolute;top:1px;transform:translateX(-50%)}
+.bar-scale span:last-child{color:#FF9E9E}
+.columns{display:grid;grid-template-columns:1fr 54px 58px;gap:6px;margin:3px 0 2px;font:500 7.5px/1 var(--mono);color:#7898AB}
+.columns span:nth-child(2),.columns span:nth-child(3){text-align:right}
+.proc-row{display:grid;grid-template-columns:1fr 54px 58px;gap:6px;align-items:center;height:22px;border-radius:4px;padding:0 2px;font-size:9px}
+.proc-row:hover{background:rgba(112,216,255,.08)}
+.proc-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#B7D1DE}
+.proc-now,.proc-hist{text-align:right;font:600 9px/1 var(--mono);color:#DDF2FC;white-space:nowrap}
+.proc-hist{font-size:11px;color:#EAF8FF}
+.proc-row.top .proc-name{color:#EAF8FF}
+.notification-stack{position:fixed;z-index:120;top:76px;left:50%;transform:translateX(-50%);width:min(390px,calc(100vw - 32px));pointer-events:none}
+.notification{display:flex;gap:11px;padding:13px 14px;border:.5px solid rgba(255,255,255,.14);border-radius:15px;background:rgba(20,28,40,.88);box-shadow:0 20px 55px rgba(0,0,0,.46),inset 0 1px rgba(255,255,255,.06);backdrop-filter:blur(24px) saturate(1.15);-webkit-backdrop-filter:blur(24px) saturate(1.15);pointer-events:auto;animation:notificationIn .35s cubic-bezier(.2,.9,.25,1) both}
+.notification.leaving{animation:notificationOut .25s ease-in both}
+.app-icon{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:9px;background:linear-gradient(145deg,#19374e,#0c1c30);border:.5px solid rgba(112,216,255,.26);box-shadow:inset 0 1px rgba(255,255,255,.08);font:700 9px/1 var(--mono);color:#C9B8FF;letter-spacing:-.03em}
+.notification-content{min-width:0;flex:1}
+.notification-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.notification-app{font-size:8.5px;color:#9FB2C0;white-space:nowrap}
+.notification-time{font-size:8px;color:#758B9B;white-space:nowrap}
+.notification-title{margin-top:3px;font-size:12px;font-weight:650;line-height:1.35;color:#F2F7FB}
+.notification-body{margin-top:3px;font-size:10px;line-height:1.55;color:#B8C6D0}
+.notification-actions{display:flex;gap:7px;margin-top:10px}
+.notification-actions button{flex:1;padding:6px 8px;border:.5px solid rgba(255,255,255,.12);border-radius:7px;background:rgba(255,255,255,.055);font-size:9px;color:#D7E2EA;cursor:pointer}
+.notification-actions button.primary{background:rgba(201,184,255,.16);border-color:rgba(201,184,255,.3);color:#ECE5FF}
+.notification-close{position:absolute;right:8px;top:8px;width:18px;height:18px;border:0;background:transparent;color:#6F8595;font-size:13px;line-height:1;cursor:pointer}
+.insight-popover{position:fixed;z-index:130;width:330px;max-width:calc(100vw - 32px);padding:16px;border:.5px solid rgba(201,184,255,.32);border-radius:16px;background:linear-gradient(180deg,rgba(11,17,36,.97),rgba(4,11,25,.97));box-shadow:0 28px 80px rgba(0,0,0,.58),inset 0 1px rgba(255,255,255,.05),0 0 0 1px rgba(201,184,255,.04);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);opacity:0;transform:translateY(8px) scale(.985);pointer-events:none;transition:.2s cubic-bezier(.2,.85,.25,1)}
+.insight-popover.show{opacity:1;transform:translateY(0) scale(1);pointer-events:auto}
+.popover-head{display:flex;align-items:center;gap:7px}
+.ai-mark{display:grid;place-items:center;width:20px;height:20px;border-radius:6px;background:rgba(201,184,255,.13);border:.5px solid rgba(201,184,255,.32);font:700 7px/1 var(--mono);color:#E4DBFF}
+.popover-title{font-size:11px;font-weight:650;color:#EAF8FF}
+.popover-confidence{margin-left:auto;padding:3px 6px;border-radius:4px;background:rgba(134,224,191,.09);border:.5px solid rgba(134,224,191,.25);font-size:7.5px;color:#A6EBD2}
+.popover-close{width:20px;height:20px;margin-left:2px;border:0;background:transparent;color:#718A9C;font-size:15px;line-height:1;cursor:pointer}
+.popover-hero{margin-top:13px;font-size:16px;line-height:1.45;font-weight:620;letter-spacing:-.015em;color:#F2EDFF}
+.popover-sub{margin-top:5px;font-size:9px;line-height:1.55;color:#8FA7B9}
+.evidence-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:13px}
+.evidence{padding:9px 10px;border:.5px solid rgba(112,216,255,.11);border-radius:9px;background:rgba(112,216,255,.035)}
+.evidence label{display:block;font-size:8px;color:#718A9C;margin-bottom:5px}
+.evidence b{font:600 14px/1 var(--mono);color:#EAF8FF;letter-spacing:-.03em}
+.evidence b small{font-size:8px;font-weight:500;color:#8FA7B9;letter-spacing:0}
+.contributor{display:flex;align-items:center;gap:8px;margin-top:11px;padding:9px 10px;border-left:2px solid var(--ai-line);background:rgba(201,184,255,.045);border-radius:0 7px 7px 0}
+.contributor-icon{width:7px;height:7px;border-radius:2px;background:var(--ai);box-shadow:0 0 8px rgba(201,184,255,.65)}
+.contributor-text{min-width:0}
+.contributor-text label{display:block;font-size:7.5px;color:#7F91A6;margin-bottom:3px}
+.contributor-text b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:600;color:#DDD5F1}
+.ai-block{margin-top:12px;padding-top:11px;border-top:.5px solid rgba(201,184,255,.12)}
+.ai-block-head{display:flex;align-items:center;gap:6px;font:600 7.5px/1 var(--mono);letter-spacing:.12em;color:#A796D0}
+.ai-block-head span:last-child{margin-left:auto;font-size:7px;color:#6F8194;letter-spacing:0}
+.ai-copy{margin-top:7px;min-height:34px;font-size:10px;line-height:1.7;color:#C6BED9}
+.ai-copy.loading{display:flex;align-items:center;gap:7px;color:#8F82AA}
+.loading-dot{width:5px;height:5px;border-radius:50%;background:var(--ai);animation:aiPulse 1s ease-in-out infinite}
+.suggestions{margin-top:10px;display:flex;flex-wrap:wrap;gap:6px}
+.suggestion{padding:6px 8px;border:.5px solid rgba(112,216,255,.14);border-radius:7px;background:rgba(112,216,255,.045);font-size:8.5px;color:#B7CBD7}
+.popover-actions{display:flex;gap:7px;margin-top:13px}
+.popover-actions button{flex:1;padding:8px;border:.5px solid rgba(112,216,255,.17);border-radius:8px;background:rgba(112,216,255,.055);font-size:9px;color:#C8DDE8;cursor:pointer}
+.popover-actions button.primary{background:rgba(201,184,255,.14);border-color:rgba(201,184,255,.32);color:#ECE5FF}
+.popover-actions button.muted{flex:0 0 auto;color:#7F95A6;background:transparent;border-color:transparent}
+.toast{position:fixed;z-index:150;left:50%;bottom:28px;transform:translate(-50%,12px);padding:8px 12px;border:.5px solid rgba(112,216,255,.2);border-radius:9px;background:rgba(5,16,31,.94);box-shadow:0 12px 35px rgba(0,0,0,.35);font-size:9.5px;color:#C8DDE8;opacity:0;pointer-events:none;transition:.22s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+@keyframes notificationIn{from{opacity:0;transform:translateY(-14px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes notificationOut{to{opacity:0;transform:translateY(-10px) scale(.98)}}
+@keyframes badgeBreath{50%{border-color:rgba(255,107,107,.92);box-shadow:0 0 11px rgba(255,107,107,.24)}}
+@keyframes aiPulse{50%{opacity:.45;box-shadow:0 0 3px rgba(201,184,255,.35)}}
+@media(max-width:1180px){
+  .story-card,.control-deck{left:18px;width:292px}
+  .status-wrap,.monitor-wrap{right:18px}
+  .monitor{transform:scale(.9);transform-origin:right bottom}
+  .flow-strip{display:none}
+}
+@media(max-width:920px){
+  body{overflow:auto}
+  .stage{min-height:1180px}
+  .story-card{top:58px;left:16px;width:calc(100% - 32px);max-width:360px}
+  .control-deck{left:16px;top:355px;bottom:auto;width:calc(100% - 32px);max-width:360px}
+  .status-wrap{right:16px;top:700px}
+  .monitor-wrap{right:16px;top:860px;bottom:auto}
+  .monitor{transform:none}
+  .notification-stack{top:70px}
+}
+@media(max-width:620px){
+  .topbar{padding:11px 14px;gap:10px}
+  .top-title,.prototype-tag{display:none}
+  .stage{min-height:1260px}
+  .monitor{transform:scale(.62);transform-origin:top right}
+  .monitor-wrap{top:920px;right:8px;width:560px;height:374px}
+  .status-wrap{top:770px;right:12px}
+  .control-deck{top:370px}
+  .story-card{max-width:none}
+  .insight-popover{left:16px!important;right:16px;top:auto!important;bottom:16px;width:auto}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+<div class="wallpaper"></div>
+<div class="grain"></div>
+<div class="demo">
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark"></span>DeskBoard <small>/ INSIGHT LAB</small></div>
+    <div class="top-title">个人基线异常 · 散热与能耗助手</div>
+    <div class="top-status"><span class="live-dot"></span><span>主动通知已启用</span><span class="prototype-tag">交互原型 · 模拟数据</span></div>
+  </header>
+
+  <main class="stage" id="stage">
+    <div class="scene-label"><i></i><span>SIMULATED DESKTOP / 01</span></div>
+
+    <section class="story-card" aria-live="polite">
+      <div class="story-kicker"><span id="storyKicker">BASELINE / NORMAL</span><span id="storyCoverage">14 天基线</span></div>
+      <h1 class="story-title" id="storyTitle">一切正常，桌面保持安静</h1>
+      <p class="story-copy" id="storyCopy">当前指标在绝对阈值和个人基线内。没有紫色提示点，也不会发送通知或调用模型。</p>
+      <div class="story-metrics">
+        <div class="story-metric"><label id="storyMetricLabelA">CPU / 同时段中位数</label><b id="storyMetricA">1.0<em>×</em></b></div>
+        <div class="story-metric"><label id="storyMetricLabelB">当前置信度</label><b id="storyMetricB">高</b></div>
+      </div>
+      <div class="story-foot"><i></i><span id="storyFoot">本地判断完成 · AI 未调用</span></div>
+    </section>
+
+    <aside class="control-deck" aria-label="场景控制">
+      <div class="deck-head"><b>场景控制</b><span>按 1–5 快速切换</span></div>
+      <div class="scenario-list">
+        <button class="scenario-btn active" data-scenario="normal"><kbd>1</kbd><span>正常状态</span></button>
+        <button class="scenario-btn" data-scenario="learning"><kbd>2</kbd><span>基线学习中</span></button>
+        <button class="scenario-btn" data-scenario="baseline"><kbd>3</kbd><span>个人基线异常</span></button>
+        <button class="scenario-btn" data-scenario="thermal"><kbd>4</kbd><span>CPU 过热</span></button>
+        <button class="scenario-btn" data-scenario="memory"><kbd>5</kbd><span>内存压力</span></button>
+      </div>
+      <div class="deck-section">
+        <div class="deck-row"><span>主动通知</span><label class="switch"><input id="notifyToggle" type="checkbox" checked><span class="sw-track"></span></label></div>
+        <div class="deck-row"><span>提示声音</span><label class="switch"><input id="soundToggle" type="checkbox"><span class="sw-track"></span></label></div>
+        <div class="deck-row"><span>AI 解读</span><label class="switch"><input id="aiToggle" type="checkbox" checked><span class="sw-track"></span></label></div>
+        <div class="deck-row"><span>组件外观</span><div class="style-segment"><button class="active" data-style="plate">实底卡</button><button data-style="hud">HUD</button></div></div>
+      </div>
+      <div class="deck-actions">
+        <button class="deck-btn primary" id="replayBtn">重播当前通知</button>
+        <button class="deck-btn" id="diagnoseBtn">查看诊断</button>
+      </div>
+      <div class="deck-note" id="deckNote">本地模拟 · 不会发送网络请求 · Esc 关闭浮层</div>
+    </aside>
+
+    <div class="status-wrap">
+      <section class="widget plate status-card" id="statusCard" aria-label="系统状态卡">
+        <div class="reticle"><i></i><i></i><i></i><i></i></div>
+        <div class="status-row">
+          <span class="status-led" id="tempLed"></span><span class="status-label">温度</span>
+          <div class="status-value temp-pair"><span><em>CPU</em><b id="cpuTemp">54.3°</b></span><span><em>SSD</em><b id="ssdTemp">41.0°</b></span></div>
+          <span class="status-pill" id="tempPill">正常</span><span class="insight-dot hidden" id="tempInsight" data-tooltip="散热诊断" role="button" tabindex="0" aria-label="打开散热诊断"></span>
+        </div>
+        <div class="status-row">
+          <span class="status-led" id="diskLed"></span><span class="status-label">磁盘</span>
+          <div class="status-value"><b id="diskFree">164G</b><small id="diskMeta">68% 已用 · 512G</small></div>
+          <span class="status-pill" id="diskPill">正常</span>
+        </div>
+        <div class="status-row">
+          <span class="status-led"></span><span class="status-label">网络</span>
+          <div class="status-value"><b id="netRate">↓ 1.2M</b><small>↑ 340K</small></div>
+          <span class="status-pill">在线</span>
+        </div>
+        <div class="status-row">
+          <span class="status-led"></span><span class="status-label">IPv4</span>
+          <div class="status-value"><b>192.168.1.24</b></div>
+          <span class="status-pill">在线</span>
+        </div>
+        <div class="status-foot"><span>电池</span><b id="batteryText">72% · 交流电</b><span class="clock"><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i></span></div>
+      </section>
+    </div>
+
+    <div class="monitor-wrap">
+      <section class="widget plate monitor" id="monitor" aria-label="活动监视器">
+        <div class="reticle"><i></i><i></i><i></i><i></i></div>
+        <div class="quads">
+          <article class="quad" data-metric="cpu" style="--mc:var(--cpu)">
+            <div class="quad-head"><span class="metric-icon"></span><span class="metric-label">CPU 10s</span><span class="metric-agg" id="cpuAgg">整机 42%</span><span class="metric-badge" id="cpuBadge">正常</span><span class="insight-dot hidden" data-insight="cpu" data-tooltip="比个人基线异常" role="button" tabindex="0" aria-label="打开 CPU 诊断"></span></div>
+            <div class="total-bar"><span class="zone high"></span><span class="zone crit"></span><span class="fill" id="cpuFill"></span><span class="tick" style="left:70%"></span><span class="tick crit" style="left:90%"></span></div>
+            <div class="bar-scale"><span style="left:70%;color:#FFC24B">70</span><span style="left:90%">90</span></div>
+            <div class="columns"><span>进程</span><span>现在</span><span>12h</span></div>
+            <div class="proc-row top"><span class="proc-name" id="cpuProc1">Google Chrome</span><span class="proc-now" id="cpuNow1">12.4%</span><span class="proc-hist">9.1%</span></div>
+            <div class="proc-row"><span class="proc-name" id="cpuProc2">com.apple.WebKit.GPU</span><span class="proc-now" id="cpuNow2">7.4%</span><span class="proc-hist">2.1%</span></div>
+            <div class="proc-row"><span class="proc-name">node</span><span class="proc-now">5.8%</span><span class="proc-hist">4.2%</span></div>
+            <div class="proc-row"><span class="proc-name">WindowServer</span><span class="proc-now">4.1%</span><span class="proc-hist">3.8%</span></div>
+          </article>
+
+          <article class="quad" data-metric="mem" style="--mc:var(--mem)">
+            <div class="quad-head"><span class="metric-icon"></span><span class="metric-label">内存 GiB</span><span class="metric-agg" id="memAgg">15.2 / 24</span><span class="metric-badge" id="memBadge">正常</span><span class="insight-dot hidden" data-insight="mem" data-tooltip="内存压力诊断" role="button" tabindex="0" aria-label="打开内存诊断"></span></div>
+            <div class="total-bar"><span class="zone high"></span><span class="zone crit"></span><span class="fill" id="memFill"></span><span class="tick" style="left:75%"></span><span class="tick crit" style="left:90%"></span></div>
+            <div class="bar-scale"><span style="left:75%;color:#FFC24B">75</span><span style="left:90%">90</span></div>
+            <div class="columns"><span>进程</span><span>现在</span><span>12h</span></div>
+            <div class="proc-row top"><span class="proc-name">Google Chrome</span><span class="proc-now" id="memNow1">4.6G</span><span class="proc-hist">4.2G</span></div>
+            <div class="proc-row"><span class="proc-name">Trae Helper</span><span class="proc-now" id="memNow2">3.2G</span><span class="proc-hist">2.4G</span></div>
+            <div class="proc-row"><span class="proc-name">node</span><span class="proc-now">1.2G</span><span class="proc-hist">1.1G</span></div>
+            <div class="proc-row"><span class="proc-name">WindowServer</span><span class="proc-now">1.1G</span><span class="proc-hist">1.0G</span></div>
+          </article>
+
+          <article class="quad" data-metric="energy" style="--mc:var(--energy)">
+            <div class="quad-head"><span class="metric-icon"></span><span class="metric-label">能耗</span><span class="metric-agg" id="energyAgg">前4名占全部 61%</span><span class="metric-badge" id="energyBadge">正常</span><span class="insight-dot hidden" data-insight="energy" data-tooltip="能耗诊断" role="button" tabindex="0" aria-label="打开能耗诊断"></span></div>
+            <div class="total-bar"><span class="zone high"></span><span class="zone crit"></span><span class="fill" id="energyFill"></span><span class="tick" style="left:60%"></span><span class="tick crit" style="left:85%"></span></div>
+            <div class="bar-scale"><span style="left:60%;color:#FFC24B">60</span><span style="left:85%">85</span></div>
+            <div class="columns"><span>进程</span><span>现在</span><span>12h</span></div>
+            <div class="proc-row top"><span class="proc-name">Trae Helper</span><span class="proc-now">34%</span><span class="proc-hist">31%</span></div>
+            <div class="proc-row"><span class="proc-name">Google Chrome</span><span class="proc-now">12%</span><span class="proc-hist">10%</span></div>
+            <div class="proc-row"><span class="proc-name">WebKit.GPU</span><span class="proc-now">9%</span><span class="proc-hist">7%</span></div>
+            <div class="proc-row"><span class="proc-name">WindowServer</span><span class="proc-now">6%</span><span class="proc-hist">6%</span></div>
+          </article>
+
+          <article class="quad" data-metric="net" style="--mc:var(--net)">
+            <div class="quad-head"><span class="metric-icon"></span><span class="metric-label">网络</span><span class="metric-agg" id="netAgg">↓1.2M ↑340K</span><span class="metric-badge" id="netBadge">正常</span></div>
+            <div class="total-bar"><span class="zone high"></span><span class="zone crit"></span><span class="fill" id="netFill"></span><span class="tick" style="left:60%"></span><span class="tick crit" style="left:85%"></span></div>
+            <div class="bar-scale"><span style="left:60%;color:#FFC24B">60</span><span style="left:90%">85</span></div>
+            <div class="columns"><span>进程</span><span>现在</span><span>12h</span></div>
+            <div class="proc-row top"><span class="proc-name">Dropbox</span><span class="proc-now">↓1.2M ↑12K</span><span class="proc-hist">4.8G</span></div>
+            <div class="proc-row"><span class="proc-name">Google Chrome</span><span class="proc-now">↓17K ↑262K</span><span class="proc-hist">1.2G</span></div>
+            <div class="proc-row"><span class="proc-name">node</span><span class="proc-now">↓31K ↑4K</span><span class="proc-hist">820M</span></div>
+            <div class="proc-row"><span class="proc-name">MiniMax Code</span><span class="proc-now">↓2K ↑1K</span><span class="proc-hist">310M</span></div>
+          </article>
+        </div>
+      </section>
+    </div>
+
+    <div class="flow-strip"><span>采样</span><i></i><span>个人基线</span><i></i><span>本地诊断</span><i></i><b>主动通知</b><i></i><span>按需 AI 解读</span></div>
+  </main>
+</div>
+
+<div class="notification-stack" id="notificationStack" aria-live="assertive"></div>
+
+<section class="insight-popover" id="insightPopover" role="dialog" aria-modal="false" aria-labelledby="popoverTitle" aria-hidden="true" inert>
+  <div class="popover-head"><span class="ai-mark">AI</span><span class="popover-title" id="popoverTitle">CPU 偏离个人基线</span><span class="popover-confidence" id="popoverConfidence">证据充分</span><button class="popover-close" id="popoverClose" aria-label="关闭诊断">×</button></div>
+  <div class="popover-hero" id="popoverHero">CPU 明显高于你最近两周的同时段水平</div>
+  <div class="popover-sub" id="popoverSub">绝对值仍在黄色阈值内，但个人基线判定为异常。</div>
+  <div class="evidence-grid">
+    <div class="evidence"><label id="evidenceLabelA">当前 / 基线中位数</label><b id="evidenceA">64% <small>/ 18%</small></b></div>
+    <div class="evidence"><label id="evidenceLabelB">异常分数 / 持续</label><b id="evidenceB">4.8 <small>/ 62 秒</small></b></div>
+    <div class="evidence"><label id="evidenceLabelC">12 小时平均</label><b id="evidenceC">24%</b></div>
+    <div class="evidence"><label id="evidenceLabelD">绝对阈值</label><b id="evidenceD">70% <small>过高</small></b></div>
+  </div>
+  <div class="contributor"><span class="contributor-icon"></span><div class="contributor-text"><label>主要贡献进程</label><b id="contributorName">Google Chrome · 占整机 38%</b></div></div>
+  <div class="ai-block">
+    <div class="ai-block-head"><span>AI 解读</span><span id="aiState">本地证据 → 模型</span></div>
+    <div class="ai-copy" id="aiCopy"><span class="loading-dot"></span>正在组织诊断说明…</div>
+  </div>
+  <div class="suggestions" id="suggestions"><span class="suggestion">打开活动监视器</span><span class="suggestion">查看 CPU 占用进程</span><span class="suggestion">稍后继续观察</span></div>
+  <div class="popover-actions"><button class="primary" id="openMonitorBtn">打开活动监视器</button><button class="muted" id="ignoreBtn">忽略此指标</button></div>
+</section>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const $ = (s, root=document) => root.querySelector(s);
+const $$ = (s, root=document) => [...root.querySelectorAll(s)];
+
+const scenarios = {
+  normal: {
+    kicker:'BASELINE / NORMAL', coverage:'14 天基线', title:'一切正常，桌面保持安静',
+    copy:'当前指标在绝对阈值和个人基线内。没有紫色提示点，也不会发送通知或调用模型。',
+    metricALabel:'CPU / 同时段中位数', metricA:'1.0<em>×</em>', metricBLabel:'当前置信度', metricB:'高',
+    foot:'本地判断完成 · AI 未调用', notify:false,
+    cpu:42, cpuAgg:'整机 42%', cpuProc1:'Google Chrome', cpuNow1:'12.4%', cpuNow2:'7.4%',
+    mem:63, memAgg:'15.2 / 24', memNow1:'4.6G', memNow2:'3.2G',
+    energy:34, energyAgg:'前4名占全部 61%', net:12, netAgg:'↓1.2M ↑340K',
+    cpuTemp:54.3, ssdTemp:41.0, tempState:'ok', insight:null
+  },
+  learning: {
+    kicker:'BASELINE / LEARNING', coverage:'已记录 2.3 天', title:'还在学习你的使用习惯',
+    copy:'历史不足 7 天，暂不判断“是否反常”。卡片继续显示绝对阈值，但不会发送个人基线通知。',
+    metricALabel:'基线覆盖', metricA:'2.3<em>天</em>', metricBLabel:'达到可信阈值', metricB:'7<em>天</em>',
+    foot:'采集中 · 暂不调用 AI', notify:false,
+    cpu:58, cpuAgg:'整机 58%', cpuProc1:'Google Chrome', cpuNow1:'21.8%', cpuNow2:'9.2%',
+    mem:68, memAgg:'16.3 / 24', memNow1:'4.9G', memNow2:'3.4G',
+    energy:42, energyAgg:'前4名占全部 66%', net:18, netAgg:'↓2.4M ↑510K',
+    cpuTemp:61.8, ssdTemp:43.2, tempState:'ok', insight:'learning'
+  },
+  baseline: {
+    kicker:'BASELINE / ANOMALY', coverage:'14 天基线', title:'绝对值不高，但对你来说很反常',
+    copy:'CPU 仍在黄色阈值内，却比最近两周同时段中位数高 2.6 倍。持续 62 秒后发送一条通知。',
+    metricALabel:'当前 / 基线中位数', metricA:'2.6<em>×</em>', metricBLabel:'稳健异常分数', metricB:'4.8',
+    foot:'本地触发通知 · 点击后才调用 AI', notify:true,
+    cpu:64, cpuAgg:'整机 64%', cpuProc1:'Google Chrome', cpuNow1:'38.0%', cpuNow2:'6.2%',
+    mem:66, memAgg:'15.8 / 24', memNow1:'5.2G', memNow2:'3.1G',
+    energy:48, energyAgg:'前4名占全部 71%', net:22, netAgg:'↓3.1M ↑620K',
+    cpuTemp:67.4, ssdTemp:42.8, tempState:'ok', insight:'cpu',
+    popover:{
+      title:'CPU 偏离个人基线', confidence:'证据充分', hero:'CPU 明显高于你最近两周的同时段水平',
+      sub:'绝对值仍在黄色阈值内，但个人基线判定为异常。',
+      labels:['当前 / 基线中位数','异常分数 / 持续','12 小时平均','绝对阈值'],
+      values:['64% <small>/ 18%</small>','4.8 <small>/ 62 秒</small>','24%','70% <small>过高</small>'],
+      contributor:'Google Chrome · 占整机 38%',
+      ai:'CPU 的主要增量来自浏览器进程。它当前占整机约四成，且高于历史同时段水平；可以先查看具体标签页，再决定是否干预。',
+      suggestions:['打开活动监视器','查看浏览器标签页','稍后继续观察']
+    },
+    notification:{title:'CPU 偏离个人基线', body:'持续 62 秒，比同时段中位数高 2.6 倍。'}
+  },
+  thermal: {
+    kicker:'THERMAL / HIGH', coverage:'14 天基线', title:'CPU 与温度同时进入红区',
+    copy:'CPU 温度连续 40 秒过高，主要负载集中在 Trae 辅助进程。通知由本地规则立即发出，不等 AI。',
+    metricALabel:'CPU 温度', metricA:'91.2<em>°C</em>', metricBLabel:'主要进程 CPU 占比', metricB:'78<em>%</em>',
+    foot:'本地散热诊断 · 通知已发送', notify:true,
+    cpu:96, cpuAgg:'整机 96%', cpuProc1:'Trae Helper', cpuNow1:'78.0%', cpuNow2:'7.4%',
+    mem:72, memAgg:'17.3 / 24', memNow1:'3.8G', memNow2:'3.2G',
+    energy:88, energyAgg:'前4名占全部 89%', net:16, netAgg:'↓1.8M ↑440K',
+    cpuTemp:91.2, ssdTemp:58.6, tempState:'crit', insight:'cpu,temp',
+    popover:{
+      title:'CPU 温度持续过高', confidence:'证据充分', hero:'Trae 的辅助进程是当前主要热源',
+      sub:'CPU 与温度同时越档，单进程贡献突出，归因证据较强。',
+      labels:['CPU 温度 / 持续','整机 CPU','主要进程占比','系统热状态'],
+      values:['91.2°C <small>/ 40 秒</small>','96%','78%','严重'],
+      contributor:'Trae Helper · 78.0% CPU · 2.41W',
+      ai:'当前高温与编译辅助进程的高负载同时出现，证据更支持计算压力，而不是散热系统本身故障。建议先等待任务结束，再观察温度是否回落。',
+      suggestions:['等待当前任务完成','打开活动监视器','接上电源并降低亮度']
+    },
+    notification:{title:'CPU 温度持续过高', body:'91.2°C · 已持续 40 秒。打开查看诊断与建议。'}
+  },
+  memory: {
+    kicker:'MEMORY / PRESSURE', coverage:'14 天基线', title:'内存水位升高，swap 开始增长',
+    copy:'内存已进入红区，但 CPU 和温度不高。诊断更关注内存压力与后台进程，不强行归因于散热。',
+    metricALabel:'内存使用率', metricA:'92<em>%</em>', metricBLabel:'Swap 已用', metricB:'6.4<em>GB</em>',
+    foot:'本地诊断 · 可主动提醒', notify:true,
+    cpu:36, cpuAgg:'整机 36%', cpuProc1:'Google Chrome', cpuNow1:'8.4%', cpuNow2:'5.1%',
+    mem:92, memAgg:'22.1 / 24', memNow1:'6.4G', memNow2:'3.2G',
+    energy:29, energyAgg:'前4名占全部 54%', net:11, netAgg:'↓900K ↑210K',
+    cpuTemp:56.2, ssdTemp:42.1, tempState:'ok', insight:'mem',
+    popover:{
+      title:'内存压力持续升高', confidence:'中等', hero:'内存与 swap 同时升高，但温度并不高',
+      sub:'更像内存压力，而不是散热问题。当前没有单一进程占据绝对主导。',
+      labels:['内存使用率','Swap 已用 / 总量','12 小时平均','CPU 温度'],
+      values:['92%','6.4G <small>/ 8.0G</small>','63%','56.2°C'],
+      contributor:'Google Chrome · 6.4G · Trae Helper · 3.2G',
+      ai:'浏览器与开发工具同时占用较多内存，swap 也在增长。可以先关闭暂时不用的标签页或重启单一应用，不建议直接结束系统进程。',
+      suggestions:['关闭闲置标签页','重启单一应用','打开活动监视器']
+    },
+    notification:{title:'内存压力持续升高', body:'内存 92%，swap 已用 6.4G。打开查看处理建议。'}
+  }
+};
+
+let currentScenario = 'normal';
+let currentMetric = 'cpu';
+let ignored = new Set();
+let notificationTimer = null;
+let aiTimer = null;
+let toastTimer = null;
+let audioContext = null;
+
+function setBadge(id, state, text){
+  const el = $(id);
+  el.className = 'metric-badge' + (state === 'ok' ? '' : ' ' + state);
+  el.textContent = text;
+}
+function setLed(id, state){
+  const el = $(id);
+  el.className = 'status-led' + (state === 'ok' ? '' : ' ' + state);
+}
+function setPill(id, state, text){
+  const el = $(id);
+  el.className = 'status-pill' + (state === 'ok' ? '' : ' ' + state);
+  el.textContent = text;
+}
+function stateFor(metric, value){
+  const th = {cpu:[70,90],mem:[75,90],energy:[60,85],net:[60,85]}[metric];
+  if(value >= th[1]) return 'crit';
+  if(value >= th[0]) return 'warn';
+  return 'ok';
+}
+function stateText(state){ return state === 'crit' ? '很高' : state === 'warn' ? '过高' : '正常'; }
+
+function renderScenario(name){
+  const s = scenarios[name];
+  currentScenario = name;
+  $$('.scenario-btn').forEach(b => b.classList.toggle('active', b.dataset.scenario === name));
+  $('#storyKicker').textContent = s.kicker;
+  $('#storyCoverage').textContent = s.coverage;
+  $('#storyTitle').textContent = s.title;
+  $('#storyCopy').textContent = s.copy;
+  $('#storyMetricLabelA').textContent = s.metricALabel;
+  $('#storyMetricA').innerHTML = s.metricA;
+  $('#storyMetricLabelB').textContent = s.metricBLabel;
+  $('#storyMetricB').innerHTML = s.metricB;
+  $('#storyFoot').textContent = s.foot;
+
+  $('#cpuAgg').textContent = s.cpuAgg;
+  $('#cpuFill').style.width = Math.min(s.cpu,100) + '%';
+  $('#cpuFill').className = 'fill' + (stateFor('cpu',s.cpu) === 'ok' ? '' : ' ' + stateFor('cpu',s.cpu));
+  setBadge('#cpuBadge',stateFor('cpu',s.cpu),stateText(stateFor('cpu',s.cpu)));
+  $('#cpuProc1').textContent = s.cpuProc1;
+  $('#cpuNow1').textContent = s.cpuNow1;
+  $('#cpuNow2').textContent = s.cpuNow2;
+
+  $('#memAgg').textContent = s.memAgg;
+  $('#memFill').style.width = Math.min(s.mem,100) + '%';
+  $('#memFill').className = 'fill' + (stateFor('mem',s.mem) === 'ok' ? '' : ' ' + stateFor('mem',s.mem));
+  setBadge('#memBadge',stateFor('mem',s.mem),stateText(stateFor('mem',s.mem)));
+  $('#memNow1').textContent = s.memNow1;
+  $('#memNow2').textContent = s.memNow2;
+
+  $('#energyAgg').textContent = s.energyAgg;
+  $('#energyFill').style.width = Math.min(s.energy,100) + '%';
+  $('#energyFill').className = 'fill' + (stateFor('energy',s.energy) === 'ok' ? '' : ' ' + stateFor('energy',s.energy));
+  setBadge('#energyBadge',stateFor('energy',s.energy),stateText(stateFor('energy',s.energy)));
+
+  $('#netAgg').textContent = s.netAgg;
+  $('#netFill').style.width = Math.min(s.net,100) + '%';
+  $('#netFill').className = 'fill' + (stateFor('net',s.net) === 'ok' ? '' : ' ' + stateFor('net',s.net));
+  setBadge('#netBadge',stateFor('net',s.net),stateText(stateFor('net',s.net)));
+
+  $('#cpuTemp').textContent = s.cpuTemp.toFixed(1) + '°';
+  $('#ssdTemp').textContent = s.ssdTemp.toFixed(1) + '°';
+  const tempState = s.cpuTemp > 85 ? 'crit' : s.cpuTemp >= 70 ? 'warn' : 'ok';
+  setLed('#tempLed',tempState);
+  setPill('#tempPill',tempState,stateText(tempState));
+
+  const insightMetrics = s.insight ? s.insight.split(',') : [];
+  $$('.insight-dot[data-insight]').forEach(dot => {
+    const metric = dot.dataset.insight;
+    const visible = insightMetrics.includes(metric) && !ignored.has(metric) && s.insight !== 'learning';
+    dot.classList.toggle('hidden', !visible);
+    dot.classList.toggle('alerting', visible && s.notify);
+  });
+  const tempVisible = insightMetrics.includes('temp') && !ignored.has('temp');
+  $('#tempInsight').classList.toggle('hidden', !tempVisible);
+  $('#tempInsight').classList.toggle('alerting', tempVisible && s.notify);
+
+  closePopover();
+  hideNotification();
+  clearTimeout(notificationTimer);
+  if(s.notify && $('#notifyToggle').checked){
+    notificationTimer = setTimeout(showNotification, 850);
+  }
+  updateDeckNote();
+}
+
+function updateDeckNote(){
+  const notes = [];
+  if(ignored.size) notes.push(`已忽略 ${ignored.size} 个指标`);
+  if(!$('#notifyToggle').checked) notes.push('通知已关闭');
+  if(!$('#aiToggle').checked) notes.push('AI 已关闭');
+  $('#deckNote').textContent = notes.length ? notes.join(' · ') + ' · Esc 关闭浮层' : '本地模拟 · 不会发送网络请求 · Esc 关闭浮层';
+}
+
+function showNotification(){
+  const s = scenarios[currentScenario];
+  if(!s.notify || !$('#notifyToggle').checked || !s.notification) return;
+  const stack = $('#notificationStack');
+  stack.innerHTML = `
+    <div class="notification" role="alert">
+      <button class="notification-close" aria-label="关闭通知">×</button>
+      <div class="app-icon">DB</div>
+      <div class="notification-content">
+        <div class="notification-top"><span class="notification-app">DeskBoard · 系统洞察</span><span class="notification-time">现在</span></div>
+        <div class="notification-title">${s.notification.title}</div>
+        <div class="notification-body">${s.notification.body}</div>
+        <div class="notification-actions"><button data-action="snooze">1 小时后提醒</button><button class="primary" data-action="open">查看诊断</button></div>
+      </div>
+    </div>`;
+  $$('.notification-close',stack).forEach(b => b.onclick = e => { e.stopPropagation(); hideNotification(); });
+  $$('.notification-actions button',stack).forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    if(b.dataset.action === 'snooze'){
+      hideNotification();
+      showToast('已设置 1 小时后提醒');
+      $('#deckNote').textContent = '当前指标已静默 1 小时 · 可点击重播通知';
+    } else {
+      hideNotification();
+      openDiagnostic();
+    }
+  });
+  if($('#soundToggle').checked) playTone();
+}
+
+function hideNotification(){
+  const stack = $('#notificationStack');
+  const n = $('.notification',stack);
+  if(!n) return;
+  n.classList.add('leaving');
+  setTimeout(() => { if($('.notification',stack) === n) stack.innerHTML = ''; }, 260);
+}
+
+function playTone(){
+  try{
+    audioContext = audioContext || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioContext.createOscillator();
+    const g = audioContext.createGain();
+    o.type = 'sine'; o.frequency.value = 660;
+    g.gain.setValueAtTime(0.0001,audioContext.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.08,audioContext.currentTime + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,audioContext.currentTime + 0.18);
+    o.connect(g); g.connect(audioContext.destination);
+    o.start(); o.stop(audioContext.currentTime + 0.2);
+  }catch(e){}
+}
+
+function openDiagnostic(metric){
+  const s = scenarios[currentScenario];
+  if(!s.popover){
+    showToast(s.insight === 'learning' ? '基线还在学习中，暂不生成异常诊断' : '当前没有需要诊断的异常');
+    return;
+  }
+  currentMetric = metric || (s.insight && s.insight.includes('temp') ? 'temp' : s.insight && s.insight.includes('mem') ? 'mem' : 'cpu');
+  const p = s.popover;
+  $('#popoverTitle').textContent = p.title;
+  $('#popoverConfidence').textContent = p.confidence;
+  $('#popoverHero').textContent = p.hero;
+  $('#popoverSub').textContent = p.sub;
+  ['A','B','C','D'].forEach((key,i) => {
+    $('#evidenceLabel' + key).textContent = p.labels[i];
+    $('#evidence' + key).innerHTML = p.values[i];
+  });
+  $('#contributorName').textContent = p.contributor;
+  $('#suggestions').innerHTML = p.suggestions.map(x => `<span class="suggestion">${x}</span>`).join('');
+  $('#ignoreBtn').textContent = ignored.has(currentMetric) ? '恢复此指标' : '忽略此指标';
+  $('#insightPopover').removeAttribute('aria-hidden');
+  $('#insightPopover').removeAttribute('inert');
+  $('#insightPopover').classList.add('show');
+  positionPopover();
+  runAI();
+}
+
+function positionPopover(){
+  const pop = $('#insightPopover');
+  if(window.innerWidth <= 620) return;
+  const target = currentMetric === 'temp' ? $('#tempInsight') : $(`.insight-dot[data-insight="${currentMetric}"]`);
+  let left, top;
+  if(target && !target.classList.contains('hidden')){
+    const r = target.getBoundingClientRect();
+    left = Math.min(window.innerWidth - 346, Math.max(16, r.left - 338));
+    top = Math.min(window.innerHeight - pop.offsetHeight - 20, Math.max(76, r.top - 30));
+  } else {
+    left = window.innerWidth - 360;
+    top = 210;
+  }
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+}
+
+function runAI(){
+  clearTimeout(aiTimer);
+  const copy = $('#aiCopy');
+  const state = $('#aiState');
+  if(!$('#aiToggle').checked){
+    copy.classList.remove('loading');
+    copy.textContent = 'AI 解读已关闭。当前显示的是本地规则诊断，证据与建议不受影响。';
+    state.textContent = '仅本地诊断';
+    return;
+  }
+  copy.classList.add('loading');
+  copy.innerHTML = '<span class="loading-dot"></span>正在组织诊断说明…';
+  state.textContent = '本地证据 → 模型';
+  aiTimer = setTimeout(() => {
+    copy.classList.remove('loading');
+    copy.textContent = scenarios[currentScenario].popover.ai;
+    state.textContent = '已完成 · 数字由本地渲染';
+  }, 1050);
+}
+
+function closePopover(){
+  $('#insightPopover').classList.remove('show');
+  $('#insightPopover').setAttribute('aria-hidden','true');
+  $('#insightPopover').setAttribute('inert','');
+  clearTimeout(aiTimer);
+}
+function showToast(text){
+  clearTimeout(toastTimer);
+  $('#toast').textContent = text;
+  $('#toast').classList.add('show');
+  toastTimer = setTimeout(() => $('#toast').classList.remove('show'), 2300);
+}
+
+$$('.scenario-btn').forEach(b => b.addEventListener('click', () => renderScenario(b.dataset.scenario)));
+$$('.insight-dot').forEach(dot => {
+  dot.addEventListener('click', e => { e.stopPropagation(); openDiagnostic(dot.id === 'tempInsight' ? 'temp' : dot.dataset.insight); });
+  dot.addEventListener('keydown', e => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); openDiagnostic(dot.id === 'tempInsight' ? 'temp' : dot.dataset.insight); } });
+});
+$('#notifyToggle').addEventListener('change', () => { updateDeckNote(); if(!$('#notifyToggle').checked) hideNotification(); else if(scenarios[currentScenario].notify) showNotification(); });
+$('#soundToggle').addEventListener('change', updateDeckNote);
+$('#aiToggle').addEventListener('change', () => { updateDeckNote(); if($('#insightPopover').classList.contains('show')) runAI(); });
+$$('.style-segment button').forEach(b => b.addEventListener('click', () => {
+  $$('.style-segment button').forEach(x => x.classList.toggle('active', x === b));
+  $$('.widget').forEach(w => { w.classList.remove('plate','hud'); w.classList.add(b.dataset.style); });
+}));
+$('#replayBtn').addEventListener('click', () => { hideNotification(); clearTimeout(notificationTimer); notificationTimer = setTimeout(showNotification, 250); });
+$('#diagnoseBtn').addEventListener('click', () => openDiagnostic());
+$('#popoverClose').addEventListener('click', closePopover);
+$('#openMonitorBtn').addEventListener('click', () => showToast('原型演示：这里会打开原生活动监视器'));
+$('#ignoreBtn').addEventListener('click', () => {
+  if(ignored.has(currentMetric)) ignored.delete(currentMetric); else ignored.add(currentMetric);
+  renderScenario(currentScenario);
+  showToast(ignored.has(currentMetric) ? '已忽略此指标，可重新切换场景恢复' : '已恢复此指标');
+});
+document.addEventListener('keydown', e => {
+  if(e.key === 'Escape'){ closePopover(); hideNotification(); }
+  const map = {'1':'normal','2':'learning','3':'baseline','4':'thermal','5':'memory'};
+  if(map[e.key] && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) renderScenario(map[e.key]);
+});
+window.addEventListener('resize', () => { if($('#insightPopover').classList.contains('show')) positionPopover(); });
+document.addEventListener('click', e => {
+  if(!e.target.closest('#insightPopover') && !e.target.closest('.insight-dot') && !e.target.closest('#diagnoseBtn')) closePopover();
+});
+
+renderScenario('normal');
+</script>
+</body>
+</html>

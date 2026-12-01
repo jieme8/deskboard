@@ -1,7 +1,7 @@
-// 过去 12 小时的历史桶：把每 10 秒一拍的读数按分钟攒下来，落盘，再按窗口求平均。
+// 分钟历史桶：每 10 秒一拍，按分钟攒下来落盘；现有指标按 12h 查询，桶保留 24h 供能耗平均使用。
 // 为什么要自己攒 —— macOS 没有任何公开 API 能给"过去 12 小时"的任意指标：
 // getloadavg 只到 15 分钟，host_cpu_load_info 和网卡计数都是"自开机累计"，
-// 而这台机器已经开机 138 小时，since-boot 不等于 12h。
+// 开机几天时 since-boot 不等于 12h。
 #import <Foundation/Foundation.h>
 
 @class DeskProc;
@@ -15,8 +15,10 @@ typedef NS_ENUM(NSInteger, DeskHistMetric) {
     DeskHistMetricCount
 };
 
-// 窗口长度。改这个值等于改产品口径，界面上"12 小时"那几个字要跟着动。
+// 查询窗口。改这个值等于改产品口径，界面上"12 小时"那几个字要跟着动。
 extern const double kDeskHistoryWindow;
+// 桶的保留窗口；比查询窗口长，给 24h 能耗平均留数据，不改变现有 12h 列的口径。
+extern const double kDeskHistoryRetention;
 
 @interface DeskHistory : NSObject
 
@@ -26,8 +28,8 @@ extern const double kDeskHistoryWindow;
 // 因为"冷启动没数据"是正常状态，界面靠 covered 自己标出来。
 - (BOOL)load;
 
-// 推进一拍。dt 是这一拍代表多少秒（用真实时间差，不用写死的 5，定时器会漂）。
-// rows 是当前这一拍读到的进程；totals 是四个榜头的系统总量，顺序同 DeskHistMetric。
+// 推进一拍。dt 是这一拍代表多少秒（用真实时间差，不用写死的 10，定时器会漂）。
+// rows 是当前这一拍读到的进程；totals 是五个榜头的系统总量，顺序同 DeskHistMetric。
 - (void)noteSampleAt:(NSTimeInterval)now seconds:(double)dt
                 rows:(NSArray<DeskProc *> *)rows
               totals:(const double *)totals;

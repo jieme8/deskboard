@@ -28,6 +28,12 @@ typedef NS_ENUM(NSInteger, DeskWorkbuddyPhase) {
 @property (nonatomic, assign) double balance;        // <0 未知
 @property (nonatomic, assign) double quotaTotal;
 @property (nonatomic, assign) double quotaUsed;
+// 最近 72h 到期积分：只统计非循环包（DeductionEndTime 抵扣截止）。
+// 循环包（CycleEndTime）是周期重置、剩余额度未必清零，只写提示不计入金额。
+@property (nonatomic, assign) double expiring3dAmount;             // 0 = 无到期，<0 未知
+@property (nonatomic, assign) NSTimeInterval expiring3dNearestAt;  // 最近一笔抵扣截止，0 = 未知
+@property (nonatomic, copy) NSString *expiring3dDetail;            // 逐包明细，空串 = 无
+@property (nonatomic, copy) NSString *expiring3dCycleResetText;    // 周期重置提示，空串 = 无
 @property (nonatomic, assign) BOOL hasStatus;
 @property (nonatomic, assign) BOOL checkedIn;
 @property (nonatomic, assign) BOOL activityEnabled;  // 接口可用（有签到活动）
@@ -46,6 +52,9 @@ BOOL DeskWorkbuddyApplyStatus(DeskWorkbuddySnapshot *s, NSDictionary *json,
                               NSError *_Nullable *_Nullable err);
 BOOL DeskWorkbuddyApplyResource(DeskWorkbuddySnapshot *s, NSDictionary *json,
                                 NSError *_Nullable *_Nullable err);
+// 滚动 72 小时窗口：now < expiry <= now + 72h（闭区间右端，过期不算）。
+FOUNDATION_EXPORT const NSTimeInterval DeskWorkbuddyExpiringWindow;
+BOOL DeskWorkbuddyInExpiringWindow(NSTimeInterval expiry, NSTimeInterval now);
 DeskCreditsClaimResult *DeskWorkbuddyClaimResultFromResponse(NSDictionary *json);
 BOOL DeskWorkbuddyShouldAutoClaim(DeskWorkbuddySnapshot *s, NSTimeInterval now);
 NSString *DeskWorkbuddyPlanLine(DeskWorkbuddySnapshot *s);

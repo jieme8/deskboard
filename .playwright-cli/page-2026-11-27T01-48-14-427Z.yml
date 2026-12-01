@@ -1,0 +1,177 @@
+- generic [ref=e1]:
+  - generic [ref=e4]:
+    - generic [ref=e5]:
+      - text: DESKBOARD
+      - generic [ref=e7]: DISK DETAIL / POPUP
+    - generic [ref=e8]: 设计稿 · 点击磁盘卡打开 · 单击外部或 Esc 关闭
+    - generic [aria-hidden] [ref=e9]:
+      - generic [ref=e10]:
+        - generic [ref=e11]:
+          - generic [ref=e12]: Trae
+          - generic [ref=e14]: 打开
+        - generic [ref=e15]: 订阅制 · 剩余 14 天
+        - generic [ref=e16]: 3,483积分
+        - generic [ref=e17]:
+          - generic [ref=e18]: 今日已签 +100
+          - generic [ref=e19]: 签到
+        - generic [ref=e20]:
+          - text: 90天最高
+          - generic [ref=e21]: 3,600
+      - generic [ref=e22]:
+        - generic [ref=e23]:
+          - generic [ref=e24]: WorkBuddy
+          - generic [ref=e26]: 打开
+        - generic [ref=e27]: 免费额度 · 每 5 小时刷新
+        - generic [ref=e28]: 1,250积分
+        - generic [ref=e29]:
+          - generic [ref=e30]: 今日待签
+          - generic [ref=e31]: 签到
+        - generic [ref=e32]:
+          - text: 连签
+          - generic [ref=e33]: 6 天
+      - generic [ref=e34]:
+        - generic [ref=e35]:
+          - generic [ref=e36]: Qoder
+          - generic [ref=e38]: 打开
+        - generic [ref=e39]: PT 额度 · 今日 10:00 刷新
+        - generic [ref=e40]: 8,420Credits
+        - generic [ref=e41]:
+          - generic [ref=e42]: 本窗口已领 +500
+          - generic [ref=e43]: 签到
+        - generic [ref=e44]:
+          - text: 90天最高
+          - generic [ref=e45]: 9,000
+      - generic [ref=e46]:
+        - generic [ref=e47]:
+          - generic [ref=e48]: MiniMax
+          - generic [ref=e50]: 打开
+        - generic [ref=e51]: 独立 OAuth · 14 天最高
+        - generic [ref=e52]: 22,395积分
+        - generic [ref=e53]:
+          - generic [ref=e54]: 待签 +400
+          - generic [ref=e55]: 签到
+        - generic [ref=e56]:
+          - text: 上次
+          - generic [ref=e57]: 11/26
+      - generic [ref=e58]:
+        - generic [ref=e59]:
+          - generic [ref=e60]: LongCat
+          - generic [ref=e62]: 打开
+        - generic [ref=e63]: API 平台 · 2 个资源包
+        - generic [ref=e64]: 5,081,631TOKEN
+        - generic [ref=e65]:
+          - generic [ref=e66]: 当前包 81,631
+          - generic [ref=e67]: 刷新
+        - generic [ref=e68]:
+          - text: 最近到期
+          - generic [ref=e69]: 12-03
+    - button "打开磁盘占用详情" [active] [ref=e70] [cursor=pointer]:
+      - generic [ref=e71]:
+        - generic [ref=e74]:
+          - generic [ref=e75]: Macintosh HD
+          - generic [ref=e76]: 已用 222.5 GB · 共 460.4 GB
+        - generic [ref=e77]:
+          - text: 48%
+          - emphasis [ref=e78]: 占用
+      - generic [ref=e85]:
+        - generic [ref=e86]:
+          - text: 可清理
+          - generic [ref=e88]: 18.7 GB
+        - generic [ref=e89]:
+          - text: 需确认
+          - generic [ref=e91]: 107.1 GB
+        - generic [ref=e92]:
+          - text: 勿动
+          - generic [ref=e94]: 59.1 GB
+      - generic [ref=e95]:
+        - generic [ref=e96]:
+          - generic [ref=e97]: 手机模拟器库
+          - generic [ref=e98]: 18.8 GB
+        - generic [ref=e99]:
+          - generic [ref=e100]: 临时文件
+          - generic [ref=e101]: 117 MB
+        - generic [ref=e102]:
+          - generic [ref=e103]: 运行日志
+          - generic [ref=e104]: 24 MB
+      - generic [ref=e105]:
+        - generic [ref=e106]: 上次扫描 今天 10:44
+        - generic [ref=e108]: 查看明细 ↗
+    - dialog "磁盘占用" [ref=e110]:
+      - banner [ref=e111]:
+        - generic [ref=e114]:
+          - heading "磁盘占用" [level=1] [ref=e115]
+          - paragraph [ref=e116]: Macintosh HD · 今天 10:44 扫描
+        - button "关闭" [ref=e117] [cursor=pointer]
+      - generic [ref=e121]:
+        - generic [ref=e122]:
+          - generic [ref=e123]: 剩余空间
+          - generic [ref=e124]: 237.9GB
+        - generic [ref=e125]:
+          - text: 已用 222.5 GB / 460.4 GB
+          - generic [ref=e126]: 48% 已用
+      - generic [ref=e129]:
+        - generic [ref=e130]:
+          - generic [ref=e131]: 可清理
+          - generic [ref=e133]: 18.7GB
+        - generic [ref=e134]:
+          - generic [ref=e135]: 需确认
+          - generic [ref=e137]: 107.1GB
+        - generic [ref=e138]:
+          - generic [ref=e139]: 勿动
+          - generic [ref=e141]: 59.1GB
+      - navigation "明细类型" [ref=e142]:
+        - button "现在占用" [ref=e143] [cursor=pointer]
+        - button "最近增长" [ref=e144] [cursor=pointer]
+      - generic [ref=e374]:
+        - generic [ref=e375]:
+          - generic [ref=e376]: 比上次扫描多出
+          - generic [ref=e377]: +15.2GB
+          - paragraph [ref=e378]: 主要来自下载文件夹：新下了 3 个安装包和一个 4.1 GB 的镜像文件。
+        - generic [ref=e380]:
+          - text: 增长来源
+          - generic [ref=e381]: 昨天 13:42 → 今天 10:44
+        - generic [ref=e383]:
+          - article [ref=e384]:
+            - button "下载文件夹 +12.4 GB 需确认 ~/Downloads" [ref=e385] [cursor=pointer]:
+              - generic [ref=e386]:
+                - generic [ref=e387]: 下载文件夹
+                - generic [ref=e388]: +12.4 GB
+              - generic [ref=e391]:
+                - generic [ref=e392]: 需确认
+                - generic [ref=e393]: ~/Downloads
+          - article [ref=e394]:
+            - button "影片文件夹 +2.1 GB 需确认 ~/Movies" [ref=e395] [cursor=pointer]:
+              - generic [ref=e396]:
+                - generic [ref=e397]: 影片文件夹
+                - generic [ref=e398]: +2.1 GB
+              - generic [ref=e401]:
+                - generic [ref=e402]: 需确认
+                - generic [ref=e403]: ~/Movies
+          - article [ref=e404]:
+            - button "临时缓存 +0.7 GB 可清理 ~/Library/Caches" [ref=e405] [cursor=pointer]:
+              - generic [ref=e406]:
+                - generic [ref=e407]: 临时缓存
+                - generic [ref=e408]: +0.7 GB
+              - generic [ref=e411]:
+                - generic [ref=e412]: 可清理
+                - generic [ref=e413]: ~/Library/Caches
+          - article [ref=e414]:
+            - button "废纸篓 -3.1 GB 可清理 ~/.Trash" [ref=e415] [cursor=pointer]:
+              - generic [ref=e416]:
+                - generic [ref=e417]: 废纸篓
+                - generic [ref=e418]: "-3.1 GB"
+              - generic [ref=e421]:
+                - generic [ref=e422]: 可清理
+                - generic [ref=e423]: ~/.Trash
+      - contentinfo [ref=e214]:
+        - generic [ref=e215]:
+          - generic [ref=e217]: 805 处路径没权限读取，统计可能不完整
+          - button "去授权" [ref=e218] [cursor=pointer]
+        - generic [ref=e219]: 只报告 · 不删除 · 所有操作都需要你自己确认
+  - generic [ref=e221]: 弹层内容区为实色底，背后的组件文字不会透上来
+  - generic "设计稿控制" [ref=e222]:
+    - button "关闭弹层" [ref=e425] [cursor=pointer]
+    - button "现在占用" [ref=e225] [cursor=pointer]
+    - button "最近增长" [ref=e226] [cursor=pointer]
+    - button "展开第一条" [ref=e228] [cursor=pointer]
+    - button "重置" [ref=e229] [cursor=pointer]

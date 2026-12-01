@@ -1,20 +1,23 @@
 // 活动监视器组件：四榜并列（CPU / 内存 / 能耗 / 网络），每榜 4 个进程。
 // 只画不采 —— 数据一律从 DeskProcsMonitor 拿，视图里绝不做系统调用。
 #import <AppKit/AppKit.h>
-#import "panel_view.h"
+#import "palette.h"
 #import "procs.h"
 #import "history.h"
+#import "net_usage.h"
 #import "quad.h"
 
 NS_ASSUME_NONNULL_BEGIN
+
+@class DeskStats;
 
 extern const CGFloat kMonitorViewWidth;
 extern const CGFloat kMonitorViewHeight;
 // 简略模式：和系统状态卡同尺寸，2×2 四格、每榜只留第 1 名。
 extern const CGFloat kMonitorViewCompactWidth;
 extern const CGFloat kMonitorViewCompactHeight;
-// 竖排模式：四榜 1×4，每榜 2 名，288×534；加 GPU 榜是五卡 288×663；
-// 竖排 + 简略是 272×268 的四格 1×4。
+// 竖排模式：四榜 1×4，每榜 2 名，288×570；网络卡额外加高 36pt。
+// 加 GPU 榜是五卡 288×699；竖排 + 简略是 272×268 的四格 1×4。
 extern const CGFloat kMonitorViewVerticalWidth;
 extern const CGFloat kMonitorViewVerticalHeight;
 extern const CGFloat kMonitorViewVerticalGPUHeight;
@@ -48,6 +51,9 @@ typedef NS_ENUM(NSInteger, DeskTotalState) {
 };
 // fraction < 0 = 未知（哨兵 -1，不印假 0）。纯函数，校验直接喂已知占比断言三态。
 DeskTotalState DeskTotalStateForFraction(NSInteger metric, double fraction, DeskTotalConfig cfg);
+// 该指标的两道临界（过高 / 很高，0~100 的百分比）。告警层要用它算「现在越了哪条线」，
+// 单独开放一个口，别在别处抄一份阈值 —— 抄一份就会和菜单里改的阈值对不上。
+DeskMetricThreshold DeskMetricThresholdForMetric(NSInteger metric, DeskTotalConfig cfg);
 NSString *DeskTotalStateText(DeskTotalState state);
 // 刻线数字：CPU/内存印百分比，能耗印瓦、网络印十进制 M，随参考分母换算。
 NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
@@ -56,16 +62,24 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 // 系统总量（榜头读数）：CPU 是整机 0~100（榜头与每行同一把尺，都是占整机），内存是已用/物理字节。
 // 网络榜头是系统收发速率，榜内每行是每进程收发速率；连接数在悬停气泡的 pid 行。
 @property (nonatomic, assign) double totalCPU;
+@property (nonatomic, assign) double cpuTemp;       // °C，<0 未知
 @property (nonatomic, assign) double totalMemUsed;
 @property (nonatomic, assign) double totalMemPhys;
 @property (nonatomic, assign) double totalEnergy;
+@property (nonatomic, assign) double energyAverage24h;       // 最新 24h 系统能耗平均（瓦）
+@property (nonatomic, assign) double energyAverageCovered24h; // 24h 窗口内有效记录秒数，0 = 无历史
 @property (nonatomic, assign) double totalNetRecv;   // 系统接收字节/秒，<0 未知
 @property (nonatomic, assign) double totalNetSend;   // 系统发送字节/秒，<0 未知
+@property (nonatomic, copy, nullable) NSString *netInterface;
+@property (nonatomic, copy, nullable) NSString *netAddress;
+@property (nonatomic, assign) BOOL netIsWiFi;
+@property (nonatomic, assign) DeskNetUsageSnapshot netUsage;
 @property (nonatomic, assign) double totalGPU;       // 0–100，<0 未知
 @property (nonatomic, copy, nullable) NSString *gpuName;   // 「Apple M4 Pro」
 @property (nonatomic, assign) NSInteger gpuCores;          // 0 = 未知
 @property (nonatomic, assign) double gpuMemInUse;          // 字节，<0 未知（悬停用）
 @property (nonatomic, assign) double gpuMemAlloc;          // 字节，<0 未知（悬停用）
+- (void)updateSystemStats:(DeskStats *)stats;
 @property (nonatomic, assign) DeskTotalConfig totalConfig;   // 临界阈值 + 参考分母（菜单可调、存档）
 @property (nonatomic, assign) BOOL showTotals;               // 卡面内置临界条开关，默认开
 // 总量临界条（卡面内置）：值/占比/状态/几何。校验直接断言这些口。
@@ -83,6 +97,17 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 - (NSInteger)rowsForMetric:(NSInteger)m;
 - (BOOL)gpuVisible;
 - (NSSize)cardSize;
+// 告警呼吸灯：某张卡的总临界条进了黄区/红区时，它榜头的灯开始呼吸。
+// alertActive：整块组件当前有没有卡在告警（呼吸期间帧表要留着跑）。
+// alertBreath：当前呼吸强度 0~1（0 最暗、1 最亮）；没有告警时恒为 0。
+// setAlertPhase：直接指定相位，给预览 / 校验用（正常由 tick: 推进）。
+// alertLampRectForMetric:compact:：那颗灯在视图里的矩形（校验用）。
+- (BOOL)alertActive;
+- (double)alertBreath;
+- (void)setAlertPhase:(double)phase;
+- (NSRect)alertLampRectForMetric:(NSInteger)m compact:(BOOL)compact;
+// 这一帧是否真的有新像素（呼吸灯只在相位跳档时需要，≈20fps 而不是 60fps）
+- (BOOL)needsDisplayNow;
 @property (nonatomic, assign) BOOL locked;           // 全局锁定：整块不吃拖动，双击/悬停照旧
 @property (nonatomic, copy) void (^onLog)(NSString *message);
 @property (nonatomic, copy) void (^onUserMove)(void);
@@ -99,6 +124,9 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 // 而只有视图缓存着它（换拍算一次），别让 main.m 再回头问视图要格号。
 @property (nonatomic, copy) void (^onHover)(pid_t pid, NSRect rowInWindow, NSInteger metric,
                                             double histAvg, double histCovered);
+// 点告警徽章（连同呼吸灯）= 想看这个指标的解读。
+// 只有**正在告警**的那个榜才算命中 —— 平时点徽章什么也不发生。
+@property (nonatomic, copy, nullable) void (^onAlertTap)(NSInteger metric);
 
 // 塞假数据给预览/校验工具用，不碰真实系统
 - (instancetype)initWithRows:(NSArray<DeskProc *> *)rows;
@@ -113,12 +141,19 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 // 当前画出来的条长（0~1）。简略模式是占榜头分母的份额，完整模式是相对榜内峰值。
 - (double)barFractionAtMetric:(NSInteger)metric row:(NSInteger)row;
 + (NSRect)barRectInTile:(NSRect)tile;
+// 能耗简略卡双条：当前条在上，最新 24h 平均条在下；关掉临界条时退回单条。
+- (NSRect)energyCurrentBarRectInTile:(NSRect)tile;
+- (NSRect)energyAverageBarRectInTile:(NSRect)tile;
+- (double)energyAverageBarFraction;   // <0 = 无历史
+- (BOOL)showsEnergyAverageBar;
 // 指标条几何：贴在行底，只画“现在”这一根；12h 改成右侧文字列，不再画第二根条。
 // 单独露出来是给 verify 用的，飘回去就得被发现。
 + (NSRect)barRectInRow:(NSRect)row;
 // 只给校验用：把「我用的就是卡片面板那一套取色」变成能断言的东西
 - (DeskPalette)paletteSnapshot;
 - (NSInteger)hitTestRowAt:(NSPoint)p in:(NSRect)b metric:(NSInteger *)metric;
+// 点到的告警指标（-1 = 没点中）。只有正在告警的榜的徽章/灯才算命中。
+- (NSInteger)alertMetricAtPoint:(NSPoint)p;
 - (pid_t)pidAtMetric:(NSInteger)metric row:(NSInteger)row;
 - (BOOL)isDragging;
 // 12h 列：CPU/内存/能耗取平均，网络取该进程的累计字节；没有记录就是 nil/“—”
@@ -129,6 +164,11 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 // 只给校验用：榜头那串读数。两条不变量（总≥任意一行、能耗榜头是比例不是自造单位绝对值）
 // 全靠它断言，不然改口径没人拦得住。
 - (NSString *)aggregateTextForMetric:(NSInteger)m;
+- (NSString *)networkUsageTextAtColumn:(NSInteger)column;
+- (NSRect)networkUsageRectInCard:(NSRect)card column:(NSInteger)column compact:(BOOL)compact;
+- (NSString *)networkConnectionText;
+- (NSString *)networkIPv4Text;
+- (NSRect)networkStatusRectInCard:(NSRect)card;
 // 只给校验用：象限标题。窗口长度（CPU 10s）和内存进制（GiB）必须能在这条口上断言到。
 - (NSString *)metricLabelForVerify:(NSInteger)m;
 // 只给校验用：榜内某一行右端那串读数。"带不带单位、能耗是占比还是裸分"全靠这条钉住

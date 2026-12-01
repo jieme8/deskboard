@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5' fill='%2356B8FA'/%3E%3C/svg%3E">
+<title>DeskBoard · 告警自动解读 · 动画稿</title>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,Monaco,monospace;
+  /* —— 全部取自 app 现有取值（palette.m 深色档 / disk_popup 材质）—— */
+  --primary:#F4F8FC;
+  --title:#96B8C8;
+  --label:#8CA8C0;
+  --footer:#7E9AB2;
+  --accent:#56B8FA;
+  --high:#FFB020;
+  --crit:#FF6A6A;
+  --ai:#C9B8FF;
+  --ink:rgba(10,16,26,.985);        /* disk_popup：DeskInk 0.985 */
+  --hair:rgba(255,255,255,.16);     /* disk_popup：发丝边 */
+  --hair-soft:rgba(255,255,255,.09);
+  --row-fill:rgba(255,255,255,.035);
+  --row-line:rgba(255,255,255,.08);
+  --page:#080C16;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{font-family:var(--font);color:var(--primary);background:var(--page);overflow-x:hidden}
+button{font:inherit;color:inherit;cursor:pointer}
+::selection{background:rgba(86,184,250,.28)}
+
+.topbar{position:sticky;top:0;z-index:90;display:flex;align-items:center;gap:14px;padding:11px 22px;
+  border-bottom:.5px solid rgba(86,184,250,.16);background:rgba(8,12,22,.86);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+.brand{display:flex;align-items:center;gap:8px;font:650 13px/1.2 var(--font)}
+.brand i{width:7px;height:7px;border-radius:2px;background:var(--accent);box-shadow:0 0 10px rgba(86,184,250,.7)}
+.brand small{font:600 9px/1 var(--mono);color:#6E86A0;letter-spacing:.14em}
+.top-tag{font:600 9px/1 var(--mono);letter-spacing:.1em;color:#7E9AB2;padding:4px 8px;border:.5px solid rgba(86,184,250,.22);border-radius:20px}
+.top-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.tbtn{padding:6px 11px;border:.5px solid rgba(86,184,250,.24);border-radius:8px;background:rgba(86,184,250,.08);font-size:10.5px;color:#C6D8E8}
+
+.scenes{display:flex;gap:7px;padding:12px 22px 0;flex-wrap:wrap}
+.scenes button{padding:7px 12px;border:.5px solid rgba(86,184,250,.22);border-radius:8px;background:rgba(86,184,250,.05);
+  font-size:11px;color:#A8C0D4;transition:.15s}
+.scenes button:hover{background:rgba(86,184,250,.12);color:#EAF4FF}
+.scenes button.on{background:rgba(86,184,250,.18);border-color:rgba(86,184,250,.5);color:#EAF4FF}
+
+.lab{display:grid;grid-template-columns:252px minmax(0,1fr) 302px;gap:16px;padding:14px 22px 40px;align-items:start}
+@media(max-width:1420px){.lab{grid-template-columns:286px minmax(0,1fr)}.side{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px}}
+
+/* ——— 左：剧本 ——— */
+.panelbox{border:.5px solid rgba(86,184,250,.16);border-radius:13px;background:rgba(9,14,24,.66);
+  box-shadow:0 16px 40px rgba(0,0,0,.30),inset 0 1px rgba(255,255,255,.04)}
+.phead{display:flex;align-items:center;gap:7px;padding:11px 13px;border-bottom:.5px solid rgba(86,184,250,.13);
+  font:600 8.5px/1 var(--mono);letter-spacing:.13em;color:#6E86A0}
+.phead em{margin-left:auto;font-style:normal;font-size:8px;color:#5E7893;letter-spacing:.04em}
+.pbody{padding:12px 13px}
+
+.steps{list-style:none;margin:0;padding:0;position:relative}
+.steps::before{content:"";position:absolute;left:7px;top:8px;bottom:8px;width:1px;background:rgba(86,184,250,.16)}
+.steps li{position:relative;padding:0 0 13px 24px;font-size:11px;line-height:1.55;color:#6E86A0;transition:.2s}
+.steps li:last-child{padding-bottom:0}
+.steps li::before{content:"";position:absolute;left:4px;top:5px;width:7px;height:7px;border-radius:50%;
+  background:#16202E;border:1px solid rgba(86,184,250,.4);transition:.2s}
+.steps li.done{color:#A8C0D4}
+.steps li.done::before{background:var(--accent);border-color:var(--accent);box-shadow:0 0 7px rgba(86,184,250,.6)}
+.steps li.now{color:#EAF4FF}
+.steps li.now::before{background:#fff;box-shadow:0 0 0 3px rgba(86,184,250,.28),0 0 12px rgba(86,184,250,.8)}
+.steps li b{display:block;font:600 9px/1 var(--mono);color:#5E7893;margin-bottom:3px;letter-spacing:.06em}
+.steps li.now b{color:var(--accent)}
+
+.player{margin-top:12px;padding-top:11px;border-top:.5px solid rgba(86,184,250,.13)}
+.pbtns{display:flex;gap:6px}
+.pbtns button{flex:1;padding:7px;border:.5px solid rgba(86,184,250,.24);border-radius:8px;background:rgba(86,184,250,.07);font-size:10.5px;color:#C6D8E8}
+.pbtns button:hover{background:rgba(86,184,250,.16)}
+.pbtns button.primary{background:rgba(86,184,250,.2);border-color:rgba(86,184,250,.45);color:#EAF4FF}
+.track{position:relative;height:22px;margin-top:9px;cursor:pointer}
+.track .rail{position:absolute;left:0;right:0;top:10px;height:3px;border-radius:2px;background:rgba(86,184,250,.16)}
+.track .fill{position:absolute;left:0;top:10px;height:3px;border-radius:2px;background:var(--accent);box-shadow:0 0 8px rgba(86,184,250,.5)}
+.track .head{position:absolute;top:5px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:#fff;box-shadow:0 0 0 3px rgba(86,184,250,.25)}
+.track .mark{position:absolute;top:6px;width:1px;height:11px;background:rgba(255,255,255,.22)}
+.tclock{display:flex;justify-content:space-between;font:600 8.5px/1 var(--mono);color:#5E7893;margin-top:2px}
+
+/* ——— 中：桌面 ——— */
+.stage{position:relative;height:790px;border-radius:14px;overflow:hidden;border:.5px solid rgba(86,184,250,.14);
+  background:#0A1020 url('bg.jpg') center/cover no-repeat;
+  box-shadow:0 24px 60px rgba(0,0,0,.42)}
+.stage::after{content:"";position:absolute;inset:0;pointer-events:none;background:
+  linear-gradient(180deg,rgba(6,10,20,.34),rgba(6,10,20,.06) 40%,rgba(6,10,20,.42))}
+.stage-cap{position:absolute;left:14px;top:12px;z-index:8;display:flex;align-items:center;gap:7px;padding:5px 9px;border-radius:20px;
+  background:rgba(6,10,20,.6);border:.5px solid rgba(86,184,250,.2);font:600 8.5px/1 var(--mono);letter-spacing:.12em;color:#C6D8E8}
+.stage-cap i{width:5px;height:5px;border-radius:50%;background:var(--accent);box-shadow:0 0 7px rgba(86,184,250,.8)}
+.stage-hint{position:absolute;right:14px;top:12px;z-index:8;font:600 8.5px/1 var(--mono);letter-spacing:.08em;color:#7E9AB2}
+
+/* 真卡：两张叠在一起，峰值帧在下、静息帧盖在上做交叉淡入 = 呼吸 */
+.card{position:absolute;left:24px;top:40px;width:288px;height:699px;z-index:2}
+.card img{position:absolute;inset:0;width:100%;height:100%;display:block}
+.card .rest{opacity:0;animation:breathe 1.6s ease-in-out infinite alternate}
+@keyframes breathe{from{opacity:0}to{opacity:1}}
+html.still .card .rest{opacity:0}
+
+/* 诊断面板：沿用 disk_popup 的材质与圆角 */
+.diag{position:absolute;z-index:6;width:344px;padding:16px;border-radius:20px;
+  background:var(--ink);border:.5px solid var(--hair);
+  box-shadow:0 30px 70px rgba(0,0,0,.58),inset 0 1px rgba(255,255,255,.05);
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  opacity:0;transform:translateY(12px) scale(.97);transition:opacity .3s cubic-bezier(.2,.9,.25,1),transform .3s cubic-bezier(.2,.9,.25,1)}
+.diag.show{opacity:1;transform:none}
+.diag-head{display:flex;align-items:center;gap:7px}
+.ai-tag{padding:3px 6px;border-radius:5px;font:700 8px/1 var(--mono);letter-spacing:.08em;color:#E7DEFF;
+  background:rgba(201,184,255,.16);border:.5px solid rgba(201,184,255,.34)}
+.diag-metric{font:600 9.5px/1 var(--mono);letter-spacing:.05em;color:#C6D8E8}
+.pill{padding:3px 6px;border-radius:5px;font:600 8px/1 var(--font)}
+.pill.warn{color:#FFD08A;background:rgba(255,176,32,.14);border:.5px solid rgba(255,176,32,.3)}
+.pill.crit{color:#FFB3B3;background:rgba(255,106,106,.16);border:.5px solid rgba(255,106,106,.34)}
+.pill.ok{color:#A6EBD2;background:rgba(98,212,152,.12);border:.5px solid rgba(98,212,152,.3)}
+.pill.unk{color:#9FB4C8;background:rgba(255,255,255,.05);border:.5px dashed rgba(255,255,255,.2)}
+.diag-time{margin-left:auto;font:600 8.5px/1 var(--mono);color:#92AEC6}
+.diag-hero{margin-top:16px;padding:13px 14px;border-radius:13px;
+  background:rgba(86,184,250,.07);border:.5px solid rgba(86,184,250,.18)}
+.diag-hero.ai{background:rgba(201,184,255,.08);border-color:rgba(201,184,255,.22)}
+.diag-hero b{display:block;font-size:14.5px;line-height:1.4;font-weight:650;letter-spacing:-.01em;color:#F4F8FC;min-height:20px}
+.diag-hero p{margin:8px 0 0;font-size:11.5px;font-weight:500;line-height:1.7;color:#D6E6F2;min-height:20px}
+.diag-src{margin-top:8px;font:600 8.5px/1 var(--mono);letter-spacing:0;color:#A6C0D6}
+.chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:14px}
+.chip{padding:8px 9px;border-radius:9px;font-size:10.5px;font-weight:500;color:#E6F0FA;
+  background:rgba(201,184,255,.09);border:.5px solid rgba(201,184,255,.22);
+  opacity:0;transform:scale(.92);transition:opacity .26s ease,transform .26s cubic-bezier(.2,.9,.25,1)}
+.chip.show{opacity:1;transform:none}
+.ev-sec{margin-top:16px;padding-top:12px;border-top:.5px solid rgba(255,255,255,.09);
+  opacity:0;transform:translateY(6px);transition:opacity .3s ease,transform .3s ease}
+.ev-sec.show{opacity:1;transform:none}
+.sec-label{font:600 8.5px/1 var(--mono);letter-spacing:.04em;color:#92AEC6}
+.ev-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}
+.ev{padding:11px 12px;border-radius:10px;background:var(--row-fill);border:.5px solid var(--row-line)}
+.ev label{display:block;font-size:9px;font-weight:500;color:#A6C0D6;margin-bottom:5px}
+.ev b{font:600 13px/1 var(--mono);color:#F8FBFE;letter-spacing:-.02em}
+.ev b small{font-size:9px;font-weight:500;color:#B2CADC;letter-spacing:0;margin-left:3px}
+.contrib{margin-top:12px;padding-left:9px;border-left:2px solid rgba(86,184,250,.4)}
+.contrib div{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;font-weight:500;line-height:2.2;color:#CEE0EE}
+.contrib div span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.contrib div b{font:600 9.5px/1 var(--mono);color:#EEF6FC;flex:none}
+.diag-foot{margin-top:18px;padding-top:13px;border-top:.5px solid rgba(255,255,255,.09);display:flex;gap:7px}
+.diag-foot span{flex:1;padding:9px;border-radius:9px;font-size:10.5px;font-weight:500;text-align:center;
+  border:.5px solid rgba(255,255,255,.1);background:rgba(255,255,255,.05);color:#B8CCDC}
+.diag-foot span.pri{background:rgba(86,184,250,.18);border-color:rgba(86,184,250,.38);color:#EAF4FF}
+.diag-foot span.ghost{flex:none;padding:9px 11px;background:transparent;border-color:transparent;color:#6E86A0}
+.pending{margin-top:14px;padding-top:12px;border-top:.5px solid rgba(255,255,255,.09);
+  display:flex;align-items:center;gap:7px;font-size:10.5px;color:#8CA8C0}
+.pending i{width:5px;height:5px;border-radius:50%;background:var(--ai);animation:blink 1.1s ease-in-out infinite}
+@keyframes blink{0%,100%{opacity:.25}50%{opacity:1}}
+html.still .pending i{opacity:.85}
+
+/* AI 提示点：CPU 榜头温度右边那颗（竖排下徽章右侧没位置了） */
+.badge-hit{position:absolute;z-index:9;left:262px;top:50px;width:44px;height:24px;border-radius:6px;cursor:pointer;
+  border:.5px solid rgba(255,176,32,.45);background:rgba(255,176,32,.10);transition:.2s}
+.badge-hit:hover{background:rgba(255,176,32,.22);border-color:rgba(255,176,32,.85)}
+.badge-hit::after{content:"点我看解读";position:absolute;right:-72px;top:4px;padding:3px 7px;border-radius:5px;white-space:nowrap;
+  font:600 8.5px/1 var(--mono);color:#0E1424;background:#FFC45C;opacity:0;transition:.2s;pointer-events:none}
+.badge-hit:hover::after{opacity:1}
+.tap-hint{position:absolute;z-index:9;left:262px;top:80px;width:200px;padding:6px 9px;border-radius:8px;
+  font:600 9px/1.5 var(--mono);color:#FFC45C;background:rgba(12,16,28,.86);border:.5px solid rgba(255,176,32,.30);
+  opacity:0;transform:translateY(-4px);transition:.25s}
+.tap-hint.show{opacity:1;transform:none}
+.ai-dot{position:absolute;z-index:5;left:126px;top:25px;width:6px;height:6px;border-radius:1px;background:var(--ai);
+  box-shadow:0 0 9px rgba(201,184,255,.95),0 0 2px rgba(255,255,255,.7);opacity:0;transition:opacity .4s ease}
+.ai-dot.show{opacity:1}
+
+/* ——— 右：规格 ——— */
+.side{display:flex;flex-direction:column;gap:14px}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:.5px solid rgba(86,184,250,.08);font-size:10.5px}
+.kv:last-child{border-bottom:0}
+.kv span{color:#7E9AB2}
+.kv b{font:600 10px/1.3 var(--mono);color:#C6D8E8;text-align:right}
+pre{margin:9px 0 0;padding:10px;border-radius:10px;background:rgba(4,8,16,.7);border:.5px solid rgba(86,184,250,.12);
+  font:500 9px/1.6 var(--mono);color:#A8C0D4;white-space:pre-wrap;word-break:break-word;max-height:210px;overflow:auto}
+.note{font-size:10px;line-height:1.7;color:#7E9AB2}
+.note b{color:#A8C0D4}
+.gate{display:flex;gap:8px;padding:8px 0;border-top:.5px solid rgba(86,184,250,.08)}
+.gate:first-of-type{border-top:0}
+.gate i{flex:none;width:13px;height:13px;border-radius:4px;display:grid;place-items:center;font:700 8px/1 var(--mono);font-style:normal}
+.gate.pass i{background:rgba(98,212,152,.16);color:#8FE7C8;border:.5px solid rgba(98,212,152,.3)}
+.gate.fail i{background:rgba(255,106,106,.16);color:#FFA8A8;border:.5px solid rgba(255,106,106,.32)}
+.gate.warn i{background:rgba(255,176,32,.16);color:#FFD08A;border:.5px solid rgba(255,176,32,.32)}
+.gate b{display:block;font-size:10.5px;color:#D8E6F2;margin-bottom:2px}
+.gate span{font-size:10px;line-height:1.6;color:#7E9AB2}
+.foot{padding:0 22px 30px;font-size:10px;line-height:1.8;color:#5E7893}
+.foot b{color:#8CA8C0}
+/* 只渲染面板：给「实现 vs demo」的并排比对用（?panel=1） */
+html.onlypanel .topbar,html.onlypanel .scenes,html.onlypanel .foot,
+html.onlypanel .lab>.panelbox,html.onlypanel .side{display:none}
+html.onlypanel .lab{padding:0;display:block}
+html.onlypanel .stage{width:344px;min-height:0;background:#0A1020;border:0;box-shadow:none;overflow:visible}
+html.onlypanel .diag{left:0!important;top:0!important}
+html.onlypanel .stage-cap,html.onlypanel .stage-hint{display:none}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <span class="brand"><i></i>DeskBoard <small>告警自动解读</small></span>
+  <span class="top-tag">动画稿 · 现有样式基础上</span>
+  <div class="top-right">
+    <button class="tbtn" id="btnPlay">暂停</button>
+    <button class="tbtn" id="btnReplay">重播</button>
+  </div>
+</div>
+
+<div class="scenes" id="scenes"></div>
+
+<div class="lab">
+  <!-- 左：剧本 -->
+  <section class="panelbox">
+    <div class="phead">剧本 · 点徽章才弹<em id="dur"></em></div>
+    <div class="pbody">
+      <ul class="steps" id="steps"></ul>
+      <div class="player">
+        <div class="pbtns"><button class="primary" id="btnStep">下一拍</button></div>
+        <div class="track" id="track"><div class="rail"></div><div class="fill" id="fill"></div><div class="head" id="head"></div></div>
+        <div class="tclock"><span id="tnow">0.0s</span><span id="tend"></span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 中：桌面 -->
+  <section class="stage" id="stage">
+    <span class="stage-cap"><i></i>DESKTOP</span>
+    <span class="stage-hint">竖排 288×699 · 报警只亮灯 · 点榜头徽章才弹层</span>
+    <div class="badge-hit" id="badgeHit" title="点榜头的「很高」看解读"></div>
+    <div class="tap-hint" id="tapHint">报警了 —— 点榜头的「很高」看解读</div>
+    <div class="card" id="card">
+      <img class="peak" id="imgPeak" src="card/card-normal.png" alt="">
+      <img class="rest" id="imgRest" src="card/card-normal.png" alt="">
+      <span class="ai-dot" id="aiDot"></span>
+    </div>
+    <div class="diag" id="diag"></div>
+  </section>
+
+  <!-- 右：规格 -->
+  <aside class="side" id="side"></aside>
+</div>
+
+<p class="foot">
+  <b>说明：</b>卡片是 AppKit 的 <b>DeskMonitorView 本体</b>离屏渲出来的真像素（2×），<b>竖排模式 288×699</b>（四榜 1×4 + GPU 榜），不是手画的；呼吸灯用「峰值帧 + 静息帧」交叉淡入，周期与实装一致（1.6s）。
+  诊断面板沿用 app 现有弹窗（disk_popup）的材质：墨底 0.985、发丝边 white 0.16、20pt 圆角、accent 0.07 标题块。
+  弹层在实装里是**独立窗口**，层级抬到所有小组件之上；**报警本身不弹任何东西**，点了榜头的「很高」才出来。
+  模型原话是 2026-11-27 用本机已配的 MiniMax-M3.1-Flash 真跑出来的。2026-11-27
+</p>
+
+<script>
+/* ================= 卡片真图 ================= */
+const CARD={ normal:'card/card-normal.png',
+             warnPeak:'card/card-warn-peak.png', warnRest:'card/card-warn-rest.png',
+             critPeak:'card/card-crit-peak.png', critRest:'card/card-crit-rest.png',
+             energyPeak:'card/card-energy-crit-peak.png', energyRest:'card/card-energy-crit-rest.png' };
+
+/* 模型原话：2026-11-27 用本机 MiniMax-M3.1-Flash 真跑出来的 */
+const AI={
+  cpuWarn:{ raw:{headline:"处理器占用偏高，Trae 辅助进程占大头",
+                 plain:"这次是处理器占用过高，主要由 Trae 辅助进程造成，其他程序也有少量贡献。",
+                 advice:["先保存工作，再检查 Trae 任务","关闭不用的浏览器标签页","持续偏高时重启 Trae"],
+                 confidence:"ok"},
+           local:{headline:"Trae 的辅助进程占了最大头",
+                  plain:"本地规则判断：榜首进程占整机四成以上，多半是它在忙。先看它是不是有任务在跑。",
+                  advice:["先看榜首进程在忙什么","几分钟后再看是否回落"]} },
+  cpuCrit:{ raw:{headline:"Trae 辅助进程拖高整机负载",
+                 plain:"它占用了大半处理器资源，是这次告警的主要来源，系统温度也明显偏高。",
+                 advice:["先保存工作，再退出 Trae 观察","若温度不降，检查散热和后台程序","必要时重启后再次查看"],
+                 confidence:"ok"},
+           local:{headline:"Trae 的辅助进程占了最大头",
+                  plain:"本地规则判断：榜首进程占整机四成以上，多半是它在忙。先看它是不是有任务在跑。",
+                  advice:["先看榜首进程在忙什么","几分钟后再看是否回落"]} },
+  energy:{ raw:{headline:"能耗偏高，暂时找不到单一元凶",
+                plain:"这次是整机能耗偏高，已进入很高范围。耗电分散在多个程序上，判断不出是哪一个造成的。",
+                advice:["先观察高耗电时段和触发操作","暂时关闭不用的窗口和后台任务","查看系统自带的能耗报告"],
+                confidence:"unk"},
+          local:{headline:"机器整体耗电偏高",
+                 plain:"本地规则判断：能耗涨上来了，但贡献很分散，短时间内看不出是哪个程序造成的。",
+                 advice:["先看看是不是有任务在跑","记下时间，回头对得上"]} }
+};
+
+/* ================= 剧本 ================= */
+const SCENES={
+  cpuWarn:{
+    label:"① 黄区报警 → 点徽章才解读",
+    dur:9.0,
+    steps:[
+      {t:0.0, k:'s0', d:'一切正常：没有指标越线，桌面安静，模型一次都不问'},
+      {t:1.0, k:'s1', d:'越过「过高」线（黄区）→ 榜头呼吸灯开始呼吸，卡面描边跟着呼吸'},
+      {t:1.8, k:'s2', d:'**什么都不弹** —— 只在卡面上亮灯，提示你点哪儿'},
+      {t:2.9, k:'s3', d:'点了榜头的「很高」→ 面板才展开（先给本地判断）'},
+      {t:3.5, k:'s4', d:'模型的话到了，原地替换本地结论'},
+      {t:4.6, k:'s5', d:'建议逐条出现'},
+      {t:5.3, k:'s6', d:'本地证据与贡献进程淡入'},
+      {t:6.0, k:'s7', d:'榜头亮起 AI 提示点 —— 之后呼吸灯继续，模型不再打扰'}
+    ],
+    card:'warn', metric:'CPU 10s', pill:'过高', pillCls:'warn',
+    ai:AI.cpuWarn, conf:{cls:'ok', text:'证据充分'}, dot:{x:262,y:22},
+    ev:[['现在','74%','占整机'],['阈值','70%','过高'],['温度','61.0°C',''],['榜首','Trae Helper','41.2%']],
+    contrib:[['Trae Helper','41.2%'],['Google Chrome','12.4%'],['com.apple.WebKit.GPU','8.1%'],['node','5.6%']]
+  },
+  cpuCrit:{
+    label:"② 红区报警 → 点徽章才解读",
+    dur:9.0,
+    steps:[
+      {t:0.0, k:'s0', d:'静息：CPU 正常'},
+      {t:0.8, k:'s1', d:'越过「很高」线（红区）→ 红灯亮，卡面描边转红并呼吸'},
+      {t:1.5, k:'s2', d:'**什么都不弹** —— 只亮灯，不打扰桌面'},
+      {t:2.6, k:'s3', d:'点了榜头的「很高」→ 面板展开'},
+      {t:3.2, k:'s4', d:'模型的话逐字浮现'},
+      {t:4.3, k:'s5', d:'建议逐条出现'},
+      {t:5.0, k:'s6', d:'本地证据淡入（数字全部本地渲染，不复述模型的话）'},
+      {t:5.8, k:'s7', d:'置信度「证据充分」—— 榜首占七成，本地复核通过'}
+    ],
+    card:'crit', metric:'CPU 10s', pill:'很高', pillCls:'crit',
+    ai:AI.cpuCrit, conf:{cls:'ok', text:'证据充分'}, dot:{x:262,y:22},
+    ev:[['现在','96%','占整机'],['阈值','90%','很高'],['温度','91.2°C',''],['榜首','Trae Helper','78.0%']],
+    contrib:[['Trae Helper','78.0%'],['com.apple.WebKit.GPU','7.4%'],['Google Chrome','6.1%'],['node','5.6%']]
+  },
+  energy:{
+    label:"③ 能耗报警 → 点徽章才解读",
+    dur:9.0,
+    steps:[
+      {t:0.0, k:'s0', d:'静息'},
+      {t:0.9, k:'s1', d:'能耗越过「很高」线 → 能耗榜红灯亮'},
+      {t:1.6, k:'s2', d:'**什么都不弹** —— 只亮灯'},
+      {t:2.7, k:'s3', d:'点了榜头的「很高」→ 面板展开'},
+      {t:3.3, k:'s4', d:'模型的话到了 —— 它直接认「找不到单一元凶」'},
+      {t:4.4, k:'s5', d:'建议从「怎么观察」入手，而不是让你关哪个'},
+      {t:5.1, k:'s6', d:'证据淡入：榜首只占一成多 —— 归因本来就不成立'},
+      {t:5.9, k:'s7', d:'置信度「无法判断」：宁可说不知道，也不硬凑一个元凶'}
+    ],
+    card:'energy', metric:'能耗', pill:'很高', pillCls:'crit',
+    ai:AI.energy, conf:{cls:'unk', text:'无法判断'}, dot:{x:262,y:423},
+    ev:[['现在','27.3 W','占 30W'],['阈值','60%','过高'],['榜首','kernel_task','13%'],['榜首占比','13%','偏低']],
+    contrib:[['kernel_task','13%'],['WindowServer','8%'],['mds_stores','5%'],['mds_stores2','4%']]
+  },
+  fail:{
+    label:"④ 点了但模型没回来说清楚",
+    dur:8.0,
+    steps:[
+      {t:0.0, k:'s0', d:'静息'},
+      {t:0.9, k:'s1', d:'越过「很高」线 → 红灯亮'},
+      {t:1.6, k:'s2', d:'**什么都不弹** —— 只亮灯'},
+      {t:2.7, k:'s3', d:'点了榜头的「很高」→ 面板展开，AI 区块显示「正在组织诊断说明…」'},
+      {t:4.6, k:'s4', d:'模型这次没回来说清楚 → 保留本地结论，并标明来源'},
+      {t:5.4, k:'s5', d:'不弹错、不刷屏、同指标 10 分钟内不再问模型'},
+      {t:5.9, k:'s6', d:'本地证据照样给 —— 数字和单位都是本地渲染的，不依赖模型'}
+    ],
+    card:'crit', metric:'CPU 10s', pill:'很高', pillCls:'crit',
+    ai:AI.cpuCrit, conf:null, fail:true, dot:{x:262,y:22},
+    ev:[['现在','96%','占整机'],['阈值','90%','很高'],['温度','91.2°C',''],['榜首','Trae Helper','78.0%']],
+    contrib:[['Trae Helper','78.0%'],['com.apple.WebKit.GPU','7.4%'],['Google Chrome','6.1%'],['node','5.6%']]
+  }
+};
+
+/* ================= 播放状态 ================= */
+const state={scene:'cpuCrit', t:0, playing:true, last:0};
+
+function el(id){return document.getElementById(id)}
+function esc(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+
+function reset(){
+  el('imgPeak').src = CARD.normal;
+  el('imgRest').src = CARD.normal;
+  el('diag').classList.remove('show');
+  el('diag').innerHTML='';
+  el('aiDot').classList.remove('show');
+  el('tapHint').classList.remove('show');
+  el('diag').style.left='336px'; el('diag').style.top='40px';
+}
+
+function applyStep(sc, st){
+  const k=st.k;
+  if(k==='s1'){
+    if(sc.card==='warn'){ el('imgPeak').src=CARD.warnPeak; el('imgRest').src=CARD.warnRest; }
+    else if(sc.card==='crit'){ el('imgPeak').src=CARD.critPeak; el('imgRest').src=CARD.critRest; }
+    else { el('imgPeak').src=CARD.energyPeak; el('imgRest').src=CARD.energyRest; }
+  }
+  if(k==='s2'){
+    // 报警了，但**什么都不弹** —— 只在卡面上亮灯，提示你点哪儿
+    el('tapHint').classList.add('show');
+  }
+  if(k==='s3'){
+    // 点了徽章 → 面板才出来（先显示本地结论）
+    el('tapHint').classList.remove('show');
+    el('diag').innerHTML=diagHTML(sc,'loading');
+    el('diag').classList.add('show');
+  }
+  if(k==='s4'){
+    el('diag').innerHTML=diagHTML(sc, sc.fail?'failed':'ai');
+    el('diag').classList.add('show');
+  }
+  if(k==='s7'){
+    const d=sc.dot||{x:262,y:22};
+    el('aiDot').style.left=(24+d.x)+'px';
+    el('aiDot').style.top=(40+d.y)+'px';
+    el('aiDot').classList.add('show');
+  }
+}
+
+function diagHTML(sc, mode){
+  const a=sc.ai;
+  const src = mode==='ai' ? 'AI 解读 · MiniMax-M3.1-Flash · 11:42:05'
+            : mode==='failed' ? '本地规则判断 · 模型这次没回来说清楚'
+            : '本地规则判断 · 不含模型';
+  const hero = mode==='ai' ? a.raw.headline : a.local.headline;
+  const plain = mode==='ai' ? a.raw.plain : a.local.plain;
+  const chips = mode==='ai' ? a.raw.advice : a.local.advice;
+  const conf = (mode==='ai' && sc.conf) ? `<span class="pill ${sc.conf.cls}">${sc.conf.text}</span>` : '';
+  const ev = sc.ev||[];
+  const contrib = sc.contrib||[];
+  let pending='';
+  if(mode==='loading'){
+    pending=`<div class="pending"><i></i>正在组织诊断说明…<span style="margin-left:auto;font:500 8px/1 var(--mono);color:#6E86A0">本地证据 → 模型</span></div>`;
+  }else if(mode==='failed'){
+    pending=`<div class="pending"><span>模型这次没回来说清楚，先给你本地判断。</span><span style="margin-left:auto;font:500 8px/1 var(--mono);color:#6E86A0">不重试 · 10 分钟内不再问</span></div>`;
+  }
+  return `
+    <div class="diag-head">
+      <span class="ai-tag">AI</span>
+      <span class="diag-metric">${sc.metric}</span>
+      <span class="pill ${sc.pillCls}">${sc.pill}</span>
+      ${conf}
+      <span class="diag-time">11:42:05</span>
+    </div>
+    <div class="diag-hero ${mode==='ai'?'ai':''}">
+      <b id="heroText" data-full="${esc(hero)}">${esc(hero)}</b>
+      <p id="plainText" data-full="${esc(plain)}">${esc(plain)}</p>
+      <div class="diag-src">${src}</div>
+    </div>
+    <div class="chips" id="chips">${chips.map(c=>`<span class="chip">${esc(c)}</span>`).join('')}</div>
+    ${pending}
+    <div class="ev-sec" id="evSec">
+      <div class="sec-label">实测证据 · 本地渲染</div>
+      <div class="ev-grid">${ev.map(e=>`<div class="ev"><label>${e[0]}</label><b>${e[1]}${e[2]?`<small>${e[2]}</small>`:''}</b></div>`).join('')}</div>
+      <div class="contrib">${contrib.map(c=>`<div><span>${c[0]}</span><b>${c[1]}</b></div>`).join('')}</div>
+    </div>
+    <div class="diag-foot"><span class="pri">打开活动监视器</span><span>忽略此指标</span><span class="ghost">关闭</span></div>`;
+}
+
+function tickDetail(sc, t){
+  const hero=el('heroText'), plain=el('plainText');
+  if(!hero) return;
+  const step=sc.steps.find(s=>s.k==='s4');
+  const start=step?step.t:99, end=start+1.1;
+  const p=t<start?0:Math.min(1,(t-start)/(end-start));
+  if(!sc.fail || t<start){
+    const type=(elm)=>{const full=elm.getAttribute('data-full');const n=Math.round(p*full.length);elm.textContent=full.slice(0,n)};
+    type(hero); type(plain);
+  }
+  const cstep=sc.steps.find(s=>s.k==='s5');
+  const cs=cstep?cstep.t:99;
+  const chips=[...document.querySelectorAll('#chips .chip')];
+  chips.forEach((c,i)=>c.classList.toggle('show', t>=cs + i*0.13));
+  const estep=sc.steps.find(s=>s.k==='s6');
+  const ev=el('evSec');
+  if(ev) ev.classList.toggle('show', t>=(estep?estep.t:99));
+}
+
+function seek(t){
+  const sc=SCENES[state.scene];
+  reset();
+  for(const st of sc.steps) if(st.t<=t+0.001) applyStep(sc, st);
+  tickDetail(sc,t);
+  const pct=Math.min(1,t/sc.dur);
+  el('fill').style.width=(pct*100)+'%';
+  el('head').style.left=(pct*100)+'%';
+  el('tnow').textContent=t.toFixed(1)+'s';
+  let idx=-1; sc.steps.forEach((s,i)=>{if(t>=s.t) idx=i});
+  [...document.querySelectorAll('#steps li')].forEach((li,i)=>{
+    li.classList.toggle('done', i<idx);
+    li.classList.toggle('now', i===idx);
+  });
+}
+
+function loop(now){
+  const dt=(now-state.last)/1000; state.last=now;
+  if(state.playing){
+    state.t+=dt;
+    if(state.t>=SCENES[state.scene].dur) state.t=0;
+    seek(state.t);
+  }
+  requestAnimationFrame(loop);
+}
+
+function renderSide(){
+  const sc=SCENES[state.scene];
+  const raw = sc.fail
+    ? {headline:"编译器把处理器拉到 92%",
+       plain:"这是后台的编译任务在跑，把处理器拉到了 92%，温度也跟着升高。",
+       advice:["先停掉正在进行的编译任务","等它跑完再看占用是否回落"],
+       confidence:"ok"}
+    : sc.ai.raw;
+  const rejected = !!sc.fail;
+  const spec=[['面板圆角','20pt'],['墨底','DeskInk 0.985'],['发丝边','white 0.16 / 0.5pt'],['标题块','accent 0.07 + 0.18'],
+              ['证据格','white 0.035 + 0.08'],['强调色','accent #56B8FA'],['告警色','crit #FF6A6A'],['AI 标记','#C9B8FF']];
+  el('side').innerHTML=`
+    <section class="panelbox">
+      <div class="phead">面板沿用现有材质<em>disk_popup</em></div>
+      <div class="pbody">${spec.map(s=>`<div class="kv"><span>${s[0]}</span><b>${s[1]}</b></div>`).join('')}
+        <p class="note" style="margin:10px 0 0">卡片是 <b>AppKit 的 DeskMonitorView 本体</b>离屏渲出来的真像素（2×），<b>竖排模式 288×699</b>（四榜 1×4 + GPU 榜），不是手画的；呼吸灯用峰值帧 + 静息帧交叉淡入，周期与实装一致（1.6s）。</p>
+      </div>
+    </section>
+    <section class="panelbox">
+      <div class="phead">模型原话<em>${rejected?'被丢弃':'2026-11-27 真跑'}</em></div>
+      <div class="pbody">
+        <pre>${esc(JSON.stringify(raw,null,2))}</pre>
+        <p class="note" style="margin:10px 0 0">${rejected
+          ? '被丢弃的那条：数字回指没通过（92% 不在输入里）→ 整条不入库，界面只显示本地结论。'
+          : '不是手写 mock，是用本机已配的 MiniMax-M3.1-Flash 真跑出来的。'}</p>
+      </div>
+    </section>
+    <section class="panelbox">
+      <div class="phead">四道校验闸<em>不过就丢弃</em></div>
+      <div class="pbody">
+        <div class="gate pass"><i>✓</i><div><b>数字回指</b><span>模型输出里的每个数字都必须在本地输入里找得到</span></div></div>
+        <div class="gate pass"><i>✓</i><div><b>禁数字禁单位</b><span>当前值、占比、温度一律不复述 —— 数字由本地渲染</span></div></div>
+        <div class="gate pass"><i>✓</i><div><b>置信度本地复核</b><span>榜首占比低 → 强制降级为「无法判断」</span></div></div>
+        <div class="gate warn"><i>!</i><div><b>空回复兜底</b><span>思考型模型吃满 max_tokens 会交白卷（2048 实测会空）→ maxTokens 8192 起，判空就回落本地</span></div></div>
+      </div>
+    </section>`;
+}
+
+function renderScenes(){
+  el('scenes').innerHTML=Object.entries(SCENES).map(([k,v])=>
+    `<button data-scene="${k}" class="${k===state.scene?'on':''}">${v.label}</button>`).join('');
+  document.querySelectorAll('.scenes button').forEach(b=>b.addEventListener('click',()=>{
+    state.scene=b.dataset.scene; state.t=0; state.playing=true; el('btnPlay').textContent='暂停';
+    renderScenes(); renderSteps(); renderSide(); seek(0);
+  }));
+}
+function renderSteps(){
+  const sc=SCENES[state.scene];
+  el('steps').innerHTML=sc.steps.map(s=>`<li><b>${s.t.toFixed(1)}s</b>${s.d}</li>`).join('');
+  el('dur').textContent=sc.dur.toFixed(1)+'s';
+  el('tend').textContent=sc.dur.toFixed(1)+'s';
+  const tr=el('track');
+  tr.querySelectorAll('.mark').forEach(m=>m.remove());
+  sc.steps.forEach(s=>{const m=document.createElement('i');m.className='mark';m.style.left=(s.t/sc.dur*100)+'%';tr.appendChild(m)});
+}
+
+el('btnPlay').addEventListener('click',()=>{state.playing=!state.playing;el('btnPlay').textContent=state.playing?'暂停':'播放'});
+el('btnReplay').addEventListener('click',()=>{state.t=0;state.playing=true;el('btnPlay').textContent='暂停';seek(0)});
+el('btnStep').addEventListener('click',()=>{
+  const sc=SCENES[state.scene]; const next=sc.steps.find(s=>s.t>state.t+0.01);
+  state.t=next?next.t:0; state.playing=false; el('btnPlay').textContent='播放'; seek(state.t);
+});
+const track=el('track');
+function scrub(ev){
+  const r=track.getBoundingClientRect();
+  const x=Math.max(0,Math.min(1,(ev.clientX-r.left)/r.width));
+  state.t=x*SCENES[state.scene].dur; state.playing=false; el('btnPlay').textContent='播放'; seek(state.t);
+}
+track.addEventListener('mousedown',e=>{
+  scrub(e);
+  const mv=ev2=>scrub(ev2);
+  const up=()=>{document.removeEventListener('mousemove',mv);document.removeEventListener('mouseup',up)};
+  document.addEventListener('mousemove',mv);document.addEventListener('mouseup',up);
+});
+
+if(location.search.includes('still=1'))document.documentElement.classList.add('still');
+const sp=new URLSearchParams(location.search);
+if(sp.get('scene')&&SCENES[sp.get('scene')]){state.scene=sp.get('scene');state.playing=false;el('btnPlay').textContent='播放'}
+if(sp.get('panel')){document.documentElement.classList.add('onlypanel');state.scene='cpuCrit';state.playing=false;state.t=6.0}
+renderScenes(); renderSteps(); renderSide();
+if(sp.get('t')||sp.get('panel')){state.t=parseFloat(sp.get('t'))||6.0;seek(state.t)}else{seek(0)}
+state.last=performance.now();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

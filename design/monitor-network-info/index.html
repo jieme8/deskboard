@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>DeskBoard · 网络子卡片信息设计稿</title>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,Monaco,monospace;
+  --cyan:#70D8FF;--cyan-bright:#B2EEFF;--paper:#E2F6FF;--muted:#7EB0CE;
+  --net:#B4A4FF;--net-bright:#D8CFFF;--cpu:#5BB8FF;--mem:#86E0BF;--energy:#FFB26B;
+  --ok:#A6EBD2;--warn:#FFD08A;--bad:#FF8A8A;
+  --ui:#CFE6F2;--ui-muted:#8FB0C4;--ui-faint:#6E93A9;
+  --wall:url('../monitor-network-usage/bg.jpg');
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;min-height:100%;color:var(--ui);font-family:var(--font);-webkit-font-smoothing:antialiased;
+  background:
+    radial-gradient(120% 80% at 15% 0%,rgba(38,86,130,.52),rgba(6,16,30,0) 56%),
+    radial-gradient(90% 70% at 88% 8%,rgba(74,58,128,.28),rgba(6,16,30,0) 62%),
+    linear-gradient(165deg,#081726 0%,#050d18 54%,#03080f 100%);
+}
+body::before{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background-image:linear-gradient(rgba(112,216,255,.028) 1px,transparent 1px),linear-gradient(90deg,rgba(112,216,255,.028) 1px,transparent 1px);
+  background-size:48px 48px;mask-image:radial-gradient(120% 90% at 50% 0%,#000 20%,transparent 80%);
+}
+button{font:inherit}
+button:focus-visible,[role="button"]:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+.topbar{
+  position:sticky;top:0;z-index:80;display:flex;align-items:center;gap:16px;flex-wrap:wrap;
+  padding:12px 28px;background:rgba(5,13,24,.80);backdrop-filter:blur(18px) saturate(1.12);
+  border-bottom:.5px solid rgba(112,216,255,.14);
+}
+.brand{display:flex;align-items:center;gap:9px;color:#EDF9FF;font-size:13px;font-weight:600}
+.brand i{width:6px;height:6px;border-radius:50%;background:var(--cyan);box-shadow:0 0 9px rgba(112,216,255,.85)}
+.brand small{font:500 10px/1 var(--mono);color:#7FA6BC;letter-spacing:.12em}
+.top-note{margin-left:auto;color:var(--ui-muted);font-size:10.5px}
+main{position:relative;z-index:1;max-width:1480px;margin:auto;padding:0 28px 56px}
+.hero{padding:34px 0 8px}
+.kicker{font:600 10px/1 var(--mono);letter-spacing:.18em;color:#6E9AB4;text-transform:uppercase}
+h1{margin:10px 0 8px;color:#F3FBFF;font-size:30px;line-height:1.18;letter-spacing:-.02em;font-weight:600}
+h1 em{font-style:normal;color:var(--net-bright)}
+.lede{max-width:1040px;margin:0;color:#9FBDCE;font-size:13.5px;line-height:1.75}
+.lede b{color:#E7F7FF;font-weight:600}
+.prototype-flag{
+  display:inline-flex;align-items:center;gap:7px;margin-top:12px;padding:5px 9px;border-radius:5px;
+  color:#FFD9A8;background:rgba(255,176,32,.08);border:.5px solid rgba(255,176,32,.30);font:10.5px/1.4 var(--mono);
+}
+.toolbar{
+  display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:22px 0 14px;padding:12px 14px;
+  border-radius:12px;background:rgba(7,18,32,.58);border:.5px solid rgba(112,216,255,.12);
+  box-shadow:inset 0 0 24px rgba(1,7,15,.32);
+}
+.control-group{display:flex;align-items:center;gap:8px}
+.control-label{font:600 9px/1 var(--mono);letter-spacing:.14em;color:#6E9AB4;text-transform:uppercase}
+.seg{display:flex;gap:2px;padding:2px;border-radius:7px;background:rgba(112,216,255,.06);border:.5px solid rgba(112,216,255,.16)}
+.seg button{border:0;border-radius:5px;padding:5px 9px;background:transparent;color:#8FB0C4;font-size:10.5px;cursor:pointer;transition:.18s}
+.seg button:hover{color:#EAF8FF;background:rgba(112,216,255,.10)}
+.seg button.on{color:#EAF8FF;background:rgba(180,164,255,.18);box-shadow:inset 0 0 0 .5px rgba(180,164,255,.24)}
+.toolbar-note{margin-left:auto;color:#7899AD;font-size:10.5px}
+.switch{display:flex;align-items:center;gap:7px;cursor:pointer;font-size:10.5px;color:#A9C6D6;user-select:none}
+.switch input{display:none}
+.sw{position:relative;width:26px;height:15px;border-radius:8px;background:rgba(112,216,255,.14);border:.5px solid rgba(112,216,255,.25);transition:.2s;flex:none}
+.sw::after{content:"";position:absolute;left:2px;top:1.5px;width:10px;height:10px;border-radius:50%;background:#7EB0CE;transition:.2s}
+.switch input:checked+.sw{background:rgba(180,164,255,.38);border-color:rgba(180,164,255,.58)}
+.switch input:checked+.sw::after{left:12px;background:#F2EEFF;box-shadow:0 0 6px rgba(180,164,255,.70)}
+.wallpaper-stage{
+  position:relative;isolation:isolate;overflow:hidden;padding:22px 20px 18px;border-radius:18px;
+  border:.5px solid rgba(112,216,255,.14);box-shadow:inset 0 0 90px rgba(1,7,15,.30),0 22px 60px rgba(0,0,0,.38);
+  background:var(--wall) center/cover no-repeat;
+}
+.wallpaper-stage::before{
+  content:"";position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:linear-gradient(90deg,rgba(3,8,18,.24),rgba(3,8,18,.02) 36%,rgba(3,8,18,.02) 70%,rgba(3,8,18,.22)),
+  radial-gradient(120% 100% at 50% 118%,rgba(3,8,18,.30),rgba(3,8,18,0) 60%);
+}
+.wallpaper-stage>*{position:relative;z-index:1}
+.stage-chip{
+  display:inline-flex;align-items:center;gap:7px;padding:5px 9px;border-radius:20px;
+  background:rgba(4,12,24,.58);border:.5px solid rgba(180,164,255,.30);color:#E2DCFF;
+  font:600 8.5px/1 var(--mono);letter-spacing:.14em;backdrop-filter:blur(8px);
+}
+.stage-chip i{width:5px;height:5px;border-radius:50%;background:var(--net);box-shadow:0 0 7px rgba(180,164,255,.9)}
+.specimens{display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-top:16px}
+.specimen{flex:1 1 250px;min-width:238px;cursor:pointer}
+.spec-head{
+  min-height:57px;padding:10px 11px;border-radius:10px;background:rgba(4,12,24,.60);
+  border:.5px solid rgba(112,216,255,.14);backdrop-filter:blur(10px);transition:.2s;
+}
+.specimen:hover .spec-head{border-color:rgba(112,216,255,.34);transform:translateY(-1px)}
+.specimen.selected .spec-head{border-color:rgba(180,164,255,.72);box-shadow:0 0 0 1px rgba(180,164,255,.12),inset 0 0 24px rgba(180,164,255,.05)}
+.spec-title{display:flex;align-items:center;gap:8px}
+.spec-letter{
+  display:flex;align-items:center;justify-content:center;width:24px;height:24px;flex:none;border-radius:6px;
+  color:#DCD6FF;background:rgba(180,164,255,.12);border:.5px solid rgba(180,164,255,.34);font:600 11px/1 var(--mono);
+}
+.specimen[data-variant="current"] .spec-letter{color:#A9C6D6;background:rgba(112,216,255,.08);border-color:rgba(112,216,255,.24)}
+.spec-head h2{margin:0;color:#EAF8FF;font-size:12.5px;line-height:1.3;font-weight:600}
+.spec-head p{margin:5px 0 0;color:#8FB0C4;font-size:9.5px;line-height:1.45}
+.recommend{display:inline-flex;margin-left:auto;padding:3px 5px;border-radius:4px;color:var(--ok);background:rgba(134,224,191,.09);border:.5px solid rgba(134,224,191,.30);font:600 7.5px/1 var(--mono);letter-spacing:.08em}
+.monitor-slot{width:100%;position:relative;margin-top:10px}
+.spec-measure{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:8px;color:#A9C6D6;font:9px/1.4 var(--mono);text-shadow:0 1px 3px #000}
+.spec-measure b{color:#EAF8FF;font-weight:500}
+.stage-footer{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:16px;color:#D7EDF9;font:10px/1.5 var(--mono);text-shadow:0 1px 4px rgba(0,0,0,.85)}
+.stage-footer b{color:#F2FBFF}
+.section{margin-top:34px}
+.section-head{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:14px}
+.section-head h2{margin:0;color:#EDF9FF;font-size:18px;line-height:1.3;font-weight:600}
+.section-head p{margin:0;max-width:900px;color:#8FB0C4;font-size:12px;line-height:1.6}
+.section-head .rule{flex:1;height:1px;background:linear-gradient(90deg,rgba(180,164,255,.24),rgba(180,164,255,0))}
+.detail-layout{display:flex;align-items:stretch;gap:16px;flex-wrap:wrap}
+.detail-stage{
+  position:relative;flex:1 1 620px;min-width:320px;min-height:470px;overflow:hidden;padding:24px;
+  display:flex;align-items:flex-start;justify-content:center;border-radius:16px;
+  background:var(--wall) center/cover no-repeat;border:.5px solid rgba(112,216,255,.14);
+  box-shadow:inset 0 0 70px rgba(1,7,15,.34),0 18px 48px rgba(0,0,0,.32);
+}
+.detail-stage::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(3,8,18,.05),rgba(3,8,18,.26));pointer-events:none}
+.detail-stage>*{position:relative;z-index:1}
+.detail-mount{width:100%;display:flex;justify-content:center}
+.detail-scale{transform-origin:top left;flex:none}
+.detail-caption{position:absolute;left:18px;right:18px;bottom:14px;display:flex;justify-content:center;gap:8px;flex-wrap:wrap;color:#D7EDF9;font:10px/1.5 var(--mono);text-shadow:0 1px 4px rgba(0,0,0,.85)}
+.detail-caption b{color:#F2FBFF}
+.detail-panel{
+  flex:0 1 350px;min-width:300px;padding:20px;border-radius:16px;background:rgba(7,18,32,.66);
+  border:.5px solid rgba(112,216,255,.14);box-shadow:inset 0 0 32px rgba(1,7,15,.34);backdrop-filter:blur(12px);
+}
+.detail-kicker{font:600 9px/1 var(--mono);letter-spacing:.15em;color:#7D8FB8}
+.detail-panel h3{margin:9px 0 8px;color:#EDE9FF;font-size:21px;line-height:1.25;font-weight:600;letter-spacing:-.01em}
+.detail-desc{margin:0;color:#9FBDCE;font-size:11.5px;line-height:1.75}
+.spec-list{margin-top:16px;border-top:.5px solid rgba(112,216,255,.11)}
+.spec-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:8px 0;border-bottom:.5px solid rgba(112,216,255,.09);font-size:10.5px;color:#8FB0C4}
+.spec-row b{color:#DCEFF9;font:500 10.5px/1.4 var(--mono);text-align:right}
+.tradeoffs{display:flex;flex-direction:column;gap:7px;margin-top:14px}
+.tradeoff{display:flex;align-items:flex-start;gap:7px;color:#9FBDCE;font-size:10.5px;line-height:1.55}
+.tradeoff i{width:5px;height:5px;margin-top:6px;border-radius:50%;background:var(--net);flex:none;box-shadow:0 0 6px rgba(180,164,255,.55)}
+.choose-btn{
+  width:100%;margin-top:18px;padding:9px 12px;border:0;border-radius:8px;cursor:pointer;
+  color:#07111F;background:linear-gradient(180deg,#D9D2FF,#AFA0FF);font-size:11.5px;font-weight:600;
+  box-shadow:0 8px 22px rgba(120,98,255,.22),inset 0 1px 0 rgba(255,255,255,.45);transition:.18s;
+}
+.choose-btn:hover{filter:brightness(1.06);transform:translateY(-1px)}
+.choose-btn.chosen{background:linear-gradient(180deg,#B9F2DB,#86D9B5)}
+.notes{display:flex;gap:14px;flex-wrap:wrap;margin-top:16px}
+.note{flex:1 1 300px;padding:15px 16px;border-radius:12px;background:rgba(7,18,32,.50);border:.5px solid rgba(112,216,255,.10)}
+.note h3{margin:0 0 7px;color:#DCEEF9;font-size:12px;font-weight:600}
+.note p{margin:0;color:#8FB0C4;font-size:11px;line-height:1.65}
+.note code{color:#B7DBEC;background:rgba(112,216,255,.07);padding:1px 4px;border-radius:3px;font:10px var(--mono)}
+.toast{
+  position:fixed;left:50%;bottom:24px;z-index:120;transform:translate(-50%,12px);opacity:0;pointer-events:none;
+  padding:10px 14px;border-radius:9px;color:#EAF8FF;background:rgba(5,17,32,.94);
+  border:.5px solid rgba(180,164,255,.42);box-shadow:0 14px 38px rgba(0,0,0,.46);font-size:11.5px;transition:.22s;
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* ---------- 组件本体 ---------- */
+.monitor{
+  position:relative;display:flex;flex-direction:column;flex:none;width:560px;border-radius:14px;isolation:isolate;overflow:hidden;
+  background:linear-gradient(180deg,rgba(4,16,34,.56),rgba(4,16,34,.44) 16%,rgba(5,22,46,.30) 52%,rgba(5,22,46,.18));
+  border:.5px solid rgba(112,216,255,.18);box-shadow:inset 0 0 22px rgba(2,10,22,.44),0 14px 38px rgba(0,0,0,.46);
+  backdrop-filter:blur(16px) saturate(1.08);-webkit-backdrop-filter:blur(16px) saturate(1.08);
+}
+.monitor::before{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.06),inset 0 -18px 30px rgba(1,7,15,.18)}
+.monitor>*{position:relative;z-index:1}
+.reticle{position:absolute;inset:0;z-index:4;pointer-events:none}
+.reticle i{position:absolute;width:13px;height:13px;border:0 solid rgba(112,216,255,.45)}
+.reticle i:nth-child(1){left:6px;top:6px;border-left-width:1.2px;border-top-width:1.2px}
+.reticle i:nth-child(2){right:6px;top:6px;border-right-width:1.2px;border-top-width:1.2px}
+.reticle i:nth-child(3){left:6px;bottom:6px;border-left-width:1.2px;border-bottom-width:1.2px}
+.reticle i:nth-child(4){right:6px;bottom:6px;border-right-width:1.2px;border-bottom-width:1.2px}
+.boards{display:flex;flex-wrap:wrap;gap:10px;padding:14px 16px}
+.board{
+  position:relative;flex:0 0 259px;width:259px;height:var(--board-h,168px);padding:8px 10px;border-radius:9px;overflow:hidden;
+  background:rgba(8,26,46,.56);border:.5px solid rgba(112,216,255,.16);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.025);transition:border-color .18s,background .18s;
+}
+.board:hover{border-color:rgba(112,216,255,.34);background:rgba(8,26,46,.60)}
+.board.net{--mc:var(--net);background:linear-gradient(180deg,rgba(20,23,48,.58),rgba(8,26,46,.56));border-color:rgba(180,164,255,.22)}
+body.show-measure .board.net{outline:1px dashed rgba(216,207,255,.72);outline-offset:-3px}
+body.show-measure .board.net::after{
+  content:attr(data-measure);position:absolute;right:5px;bottom:4px;z-index:8;padding:2px 4px;border-radius:3px;
+  color:#F1EEFF;background:rgba(28,20,58,.78);border:.5px solid rgba(180,164,255,.40);font:600 6.5px/1 var(--mono);letter-spacing:.04em;
+}
+.q-head{position:absolute;left:10px;right:10px;top:8px;height:14px;display:flex;align-items:center;gap:5px}
+.board-label{display:flex;align-items:center;gap:6px;color:#E2F6FF;font-size:11px;line-height:1;font-weight:600;white-space:nowrap;flex:none}
+.metric-icon{position:relative;width:11px;height:11px;flex:none;color:var(--mc)}
+.metric-icon.cpu::before{content:"";position:absolute;inset:2px;border:1px solid currentColor;border-radius:2px}
+.metric-icon.cpu::after{content:"";position:absolute;left:4px;right:4px;top:-1px;height:2px;background:currentColor;box-shadow:0 11px 0 currentColor}
+.metric-icon.mem::before,.metric-icon.mem::after{content:"";position:absolute;left:1px;right:1px;height:3px;border:1px solid currentColor;border-radius:1px}
+.metric-icon.mem::before{top:1px}.metric-icon.mem::after{bottom:1px}
+.metric-icon.energy::before{content:"";position:absolute;left:4px;top:0;width:5px;height:10px;background:currentColor;clip-path:polygon(55% 0,100% 0,55% 45%,90% 45%,20% 100%,40% 55%,0 55%)}
+.metric-icon.net b{position:absolute;top:0;bottom:0;width:2px;background:currentColor;border-radius:1px}
+.metric-icon.net b:first-child{left:3px}.metric-icon.net b:last-child{right:3px}
+.metric-icon.net b:first-child::before{content:"";position:absolute;left:-2px;top:0;border-left:3px solid transparent;border-right:3px solid transparent;border-bottom:4px solid currentColor}
+.metric-icon.net b:last-child::after{content:"";position:absolute;left:-2px;bottom:0;border-left:3px solid transparent;border-right:3px solid transparent;border-top:4px solid currentColor}
+.net-link{display:flex;align-items:center;gap:4px;min-width:0;color:#BDB6E6;font-size:8.5px;line-height:1;white-space:nowrap}
+.net-link.offline{color:#FF9A9A}
+.wifi-icon{position:relative;width:11px;height:9px;flex:none}
+.wifi-icon b{position:absolute;left:50%;border:1.2px solid currentColor;border-left-color:transparent;border-right-color:transparent;border-bottom-color:transparent;border-radius:50%;transform:translateX(-50%)}
+.wifi-icon b:nth-child(1){width:10px;height:10px;top:0}
+.wifi-icon b:nth-child(2){width:6px;height:6px;top:3px}
+.wifi-icon b:nth-child(3){width:2px;height:2px;top:7px;border:0;background:currentColor}
+.ip-icon{position:relative;width:11px;height:11px;flex:none;border:1px solid currentColor;border-radius:2px;opacity:.9}
+.ip-icon::before{content:"";position:absolute;left:2px;right:2px;top:2px;bottom:2px;border:1px solid currentColor;border-radius:50%}
+.ip-icon::after{content:"";position:absolute;left:1px;right:1px;top:4.5px;height:1px;background:currentColor}
+.q-agg{margin-left:auto;padding-right:38px;color:var(--mc);font:500 10px/1 var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.badge{position:absolute;right:0;top:1px;height:12px;display:flex;align-items:center;padding:0 5px;border-radius:3px;color:#8FE0FF;background:rgba(112,216,255,.12);border:.5px solid rgba(112,216,255,.40);font:600 8px/1 var(--mono)}
+.badge.unknown{color:#A8B6C2;background:rgba(126,176,206,.08);border-color:rgba(126,176,206,.26)}
+.lamp{position:absolute;right:34px;top:4px;width:6px;height:6px;border-radius:2px;background:#7FD4FF;opacity:.34;box-shadow:inset 0 0 0 1px rgba(0,0,0,.55)}
+.lamp.unknown{background:#7899AD;opacity:.28}
+.total-bar{position:absolute;left:10px;right:10px;top:26px;height:6px;border-radius:3px;background:rgba(112,216,255,.14)}
+.total-bar .zone-h{position:absolute;left:60%;width:25%;top:0;bottom:0;background:rgba(255,176,32,.10)}
+.total-bar .zone-c{position:absolute;left:85%;right:0;top:0;bottom:0;background:rgba(255,90,90,.13);border-radius:0 3px 3px 0}
+.total-bar .fill{position:absolute;left:0;top:0;bottom:0;width:var(--fill,24%);border-radius:3px;background:var(--mc)}
+.total-bar.empty .fill{display:none}
+.total-bar .tick{position:absolute;top:-2.5px;bottom:-2.5px;width:1.5px;border-radius:1px;background:#FFB020}
+.total-bar .tick.crit{left:85%;background:#FF5A5A}.total-bar .tick.high{left:60%}
+.scale{position:absolute;left:10px;right:10px;top:35px;height:11px;color:#FFC24B;font:500 8px/1 var(--mono)}
+.scale .h{position:absolute;left:60%;transform:translateX(-50%)}.scale .c{position:absolute;left:85%;transform:translateX(-50%);color:#FF8A8A}
+.columns{position:absolute;left:10px;right:10px;top:54px;height:14px;color:rgba(226,246,255,.90);font:500 8.5px/1 var(--mono)}
+.columns .now{position:absolute;right:70px}.columns .hist{position:absolute;right:5px;color:rgba(226,246,255,.98);font-size:10.5px}
+.rows{position:absolute;left:10px;right:10px;top:70px;bottom:8px;display:flex;flex-direction:column;justify-content:space-around}
+.row{position:relative;height:20px;flex:none}
+.row .name{position:absolute;left:0;top:2px;max-width:calc(100% - 146px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:rgba(226,246,255,.84);font-size:10.5px;line-height:1.15}
+.row .now{position:absolute;right:70px;top:2px;color:#E2F6FF;font:500 10.5px/1.15 var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums}
+.row .hist{position:absolute;right:5px;top:1px;color:rgba(226,246,255,.98);font:500 13px/1.1 var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.row .bar{position:absolute;left:0;top:17px;height:2.5px;width:calc(100% - 70px);border-radius:2px;background:rgba(112,216,255,.14);overflow:hidden}
+.row .bar i{display:block;height:100%;width:var(--bar);border-radius:2px;background:var(--mc);transition:width .5s cubic-bezier(.22,.9,.3,1)}
+.row.empty .name{color:rgba(159,192,210,.62);max-width:none}
+.row.empty .now,.row.empty .hist,.row.empty .bar{display:none}
+.row.empty::after{content:"";position:absolute;left:0;right:5px;top:11px;border-top:1px dashed rgba(112,216,255,.12)}
+.row:hover{background:rgba(112,216,255,.06);border-radius:4px}
+.usage{position:absolute;left:10px;right:10px;top:34px;height:18px;display:flex;padding:2px 5px;border-radius:5px;background:rgba(180,164,255,.07);border:.5px solid rgba(180,164,255,.18)}
+.usage .u-cell{flex:1;min-width:0;display:flex;align-items:baseline;gap:3px;padding-left:6px;border-left:.5px solid rgba(180,164,255,.12)}
+.usage .u-cell:first-child{padding-left:0;border-left:0}
+.u-label{color:#A9A3C8;font:500 7.5px/1 var(--mono);white-space:nowrap}
+.u-value{color:#F1EEFF;font:600 9.5px/1 var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums}
+.board.net.v-a .usage{height:28px;flex-direction:column;padding:2px 5px 1px}
+.board.net.v-a .usage-main{display:flex;height:17px;flex:none}
+.board.net.v-a .ip-foot{height:10px;display:flex;align-items:center;gap:5px;border-top:.5px solid rgba(180,164,255,.12);color:#BDB6E6;font-size:8.5px;line-height:1}
+.board.net.v-a .ip-foot .ip-label{color:#918AB8;font:500 8px/1 var(--mono)}
+.board.net.v-a .ip-foot .ip-value{margin-left:auto;color:#F1EEFF;font:600 10px/1 var(--mono);font-variant-numeric:tabular-nums}
+.board.net.v-a .columns{top:66px}
+.board.net.v-a .rows{top:80px}
+.board.net.v-a .row{height:18px}
+.board.net.v-a .row .bar{top:15px}
+.status-strip{position:absolute;left:10px;right:10px;top:34px;height:18px;display:flex;align-items:center;border-radius:5px;background:rgba(180,164,255,.08);border:.5px solid rgba(180,164,255,.22);overflow:hidden}
+.status-cell{flex:1;min-width:0;height:100%;display:flex;align-items:center;gap:5px;padding:0 7px;color:var(--net-bright)}
+.status-cell+.status-cell{border-left:.5px solid rgba(180,164,255,.18)}
+.status-cell .s-label{color:#A9A3C8;font-size:8.5px;white-space:nowrap}
+.status-cell .s-value{color:#F1EEFF;font:600 10.5px/1 var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums}
+.status-cell.offline{color:#FF9A9A}
+.status-cell.offline .s-value{color:#FFB3B3}
+.status-led{width:5px;height:5px;border-radius:50%;background:var(--ok);box-shadow:0 0 6px rgba(166,235,210,.55);flex:none}
+.status-led.offline{background:transparent;border:1px solid #FF8A8A;box-shadow:none}
+.board.net.v-b .usage{top:56px;height:16px;padding-top:1px;padding-bottom:1px}
+.board.net.v-b .columns{top:76px;height:10px}
+.board.net.v-b .rows{top:90px}
+.board.net.v-b .row{height:18px}
+.board.net.v-b .row .bar{top:15px}
+.info-bricks{position:absolute;left:10px;right:10px;top:34px;height:28px;display:flex;gap:6px}
+.info-brick{position:relative;flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:0 6px;border-radius:5px;background:rgba(180,164,255,.08);border:.5px solid rgba(180,164,255,.20);color:var(--net-bright)}
+.info-brick.offline{color:#FF9A9A;border-color:rgba(255,138,138,.26);background:rgba(255,138,138,.06)}
+.info-brick .status-led{position:absolute;right:5px;top:4px;width:4px;height:4px}
+.brick-copy{min-width:0;display:flex;flex-direction:column;gap:2px}
+.brick-label{color:#A9A3C8;font-size:8.5px;line-height:1;white-space:nowrap}
+.brick-value{color:#F1EEFF;font:600 11px/1 var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums}
+.info-brick.offline .brick-value{color:#FFB3B3}
+.board.net.v-c .usage{top:66px}
+.board.net.v-c .columns{top:88px;height:10px}
+.board.net.v-c .rows{top:102px}
+.board.net.v-c .row{height:18px}
+.board.net.v-c .row .bar{top:15px}
+.standalone{--board-h:168px;box-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 18px 44px rgba(0,0,0,.42)}
+.standalone.v-b{--board-h:180px}
+@media(max-width:900px){
+  main{padding:0 18px 42px}.topbar{padding:12px 18px}.top-note{width:100%;margin-left:0}
+  .toolbar-note{margin-left:0;width:100%}.detail-panel{flex:1 1 100%}.wallpaper-stage{padding:18px 14px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body class="show-measure">
+<header class="topbar">
+  <div class="brand"><i></i>DeskBoard <small>NETWORK INFO · DESIGN LAB</small></div>
+  <div class="top-note">独立 HTML 原型 · 模拟数据 · 未修改应用代码</div>
+</header>
+<main>
+  <section class="hero">
+    <div class="kicker">Activity Monitor / Network Card</div>
+    <h1>把网络连接与 <em>IPv4</em> 放进网络子卡片</h1>
+    <p class="lede">同一张真壁纸、同一套活动监视器、同一组数据，直接比较三种加法。<b>A</b> 不改变尺寸；<b>B</b> 增高 24pt 换独立状态条；<b>C</b> 用双列信息砖但网络榜少一行。默认推荐 B，原因是保留四个进程行且新增信息不需要挤。</p>
+    <div class="prototype-flag">可切换在线 / 离线 / 无 IPv4，点击任一方案查看 2× 细节</div>
+  </section>
+
+  <section class="toolbar" aria-label="原型控制">
+    <div class="control-group"><span class="control-label">网络状态</span><div class="seg" id="stateControls">
+      <button data-state="online" class="on">在线</button><button data-state="offline">离线</button><button data-state="noip">无 IPv4</button>
+    </div></div>
+    <label class="switch"><input type="checkbox" id="measureToggle" checked><span class="sw"></span>显示网络卡标注</label>
+    <div class="toolbar-note">字体与模糊为 HTML 近似；最终以 AppKit 实机渲染为准。</div>
+  </section>
+
+  <section class="wallpaper-stage" aria-label="四种网络卡样式并排预览">
+    <div class="stage-chip"><i></i><span>真壁纸 · 同尺度并排</span></div>
+    <div class="specimens" id="specimens"></div>
+    <div class="stage-footer" id="stageFooter"></div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>放大看网络子卡片</h2><p>只放大网络卡，不改变周围四榜。紫色虚线是新增信息区，便于看清它占了哪里。</p><div class="rule"></div></div>
+    <div class="detail-layout">
+      <div class="detail-stage">
+        <div class="detail-mount" id="detailMount"></div>
+        <div class="detail-caption" id="detailCaption"></div>
+      </div>
+      <aside class="detail-panel">
+        <div class="detail-kicker" id="detailKicker">OPTION B · RECOMMENDED</div>
+        <h3 id="detailTitle">独立状态条</h3>
+        <p class="detail-desc" id="detailDesc"></p>
+        <div class="spec-list" id="detailSpecs"></div>
+        <div class="tradeoffs" id="tradeoffs"></div>
+        <button class="choose-btn" id="chooseBtn">选择这个方案</button>
+      </aside>
+    </div>
+    <div class="notes">
+      <div class="note"><h3>沿用卡片面板的口径</h3><p>网络值仍为 <code>Wi-Fi · en0</code> 或 <code>有线 · en5</code>；IPv4 直接读 <code>netAddress</code>。离线时连接显示“未连接”，IPv4 显示“—”，不伪造 0 或旧地址。</p></div>
+      <div class="note"><h3>保留现有网络卡内容</h3><p>系统 ↓/↑、正常/未知徽章、临界条、今日 / 7日总量 / 30日总量汇总都保留。新增信息只重排网络卡内部，不动其它三榜的数据与交互。</p></div>
+      <div class="note"><h3>为什么推荐 B</h3><p>新增连接与 IPv4 有独立状态条，主值 10.5pt；整块监视器只高 24pt，网络榜仍保留 4 行。若原尺寸优先，A 更紧凑；若信息砖的层级优先，C 更清楚。</p></div>
+    </div>
+  </section>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const state={net:'online',selected:'b',measure:true,chosen:null};
+const variants={
+  current:{letter:'现',title:'现状',desc:'作为对照：还没有连接与 IPv4',h:374,boardH:168,rows:4,min:'6.5pt',delta:'基线'},
+  a:{letter:'A',title:'紧凑合注',desc:'连接进榜头，IPv4 进汇总条底部',h:374,boardH:168,rows:4,min:'7.5pt',delta:'+0pt · 4 行'},
+  b:{letter:'B',title:'独立状态条',desc:'新增一行状态条，信息与流量分开',h:398,boardH:180,rows:4,min:'7.5pt',delta:'+24pt · 4 行',recommend:true},
+  c:{letter:'C',title:'双列信息砖',desc:'两块信息砖，网络榜改为 3 行',h:374,boardH:168,rows:3,min:'7.5pt',delta:'+0pt · 3 行'}
+};
+const details={
+  current:{kicker:'CURRENT · BASELINE',title:'现状：网络卡已经很满',desc:'顶部是系统收发与临界条，中间是 今日 / 7日总量 / 30日总量，下面留四个进程行。连接类型和 IPv4 目前只能去左侧卡片面板看。',points:['没有任何新增信息','四榜尺寸与进程行保持不变','作为 A / B / C 的同一尺度基线']},
+  a:{kicker:'OPTION A · ZERO GROWTH',title:'紧凑合注',desc:'把 Wi-Fi / 有线连接塞到榜头标题旁，IPv4 放到流量汇总条底部。尺寸不变、四个进程行不减，但网络卡的信息密度最高。',points:['整块仍为 560 × 374pt','IPv4 主值 10pt，连接类型 8.5pt','适合“绝对不能变高”的取舍']},
+  b:{kicker:'OPTION B · RECOMMENDED',title:'独立状态条',desc:'在流量汇总上方增加一条独立状态区：左侧显示网络连接，右侧显示 IPv4。整块监视器增高 24pt，让四个进程行仍然保留。',points:['整块变为 560 × 398pt','连接与 IPv4 主值均为 10.5pt','新增状态条与流量汇总有明确分层']},
+  c:{kicker:'OPTION C · INFO BRICKS',title:'双列信息砖',desc:'用两块同等权重的信息砖承载网络连接和 IPv4，层级最明确。为了不增加整块高度，网络榜从四个进程行调整为三个。',points:['整块仍为 560 × 374pt','信息砖主值 11pt，视觉权重最高','代价是网络榜少显示第 4 名进程']}
+};
+const procs={
+  cpu:[['Python','8.2%','2.9%',78],['UURemoteServer','1.1%','0.4%',44],['du','0.9%','0.3%',31],['Qoder Helper','0.8%','0.3%',24]],
+  mem:[['Wallspace','744M','260M',88],['Qoder CN','523M','183M',66],['Qoder CN Helper …','514M','180M',58],['Qoder Helper (Re…','503M','176M',52]],
+  energy:[['Python','88%','31%',92],['du','6%','2%',42],['Qoder Helper','0%','0%',18],['Wallspace','1%','0%',12]],
+  net:[['Qoder CN','↓842K ↑118K','1.8G',86],['Safari','↓264K ↑42K','920M',62],['iCloud','↓96K ↑18K','414M',38],['Music','↓22K ↑8K','186M',21]]
+};
+const meta={
+  cpu:{label:'CPU 10s',agg:'整机 34%',fill:'34%',color:'var(--cpu)',hist:'12h 均',scale:['70%','90%']},
+  mem:{label:'内存 GiB',agg:'16.4/24 GiB',fill:'68%',color:'var(--mem)',hist:'12h 均',scale:['75%','90%']},
+  energy:{label:'能耗',agg:'前4名占全部 96%',fill:'96%',color:'var(--energy)',hist:'12h 均',scale:['18W','25.5W']},
+  net:{label:'网络',agg:'系统 ↓1.2M ↑340K',fill:'24%',color:'var(--net)',hist:'12h 累计',scale:[]}
+};
+function netState(){
+  if(state.net==='offline')return {link:'未连接',ip:'—',online:false,hasIp:false};
+  if(state.net==='noip')return {link:'Wi-Fi · en0',ip:'—',online:true,hasIp:false};
+  return {link:'Wi-Fi · en0',ip:'192.168.31.23',online:true,hasIp:true};
+}
+function reticle(){return '<div class="reticle"><i></i><i></i><i></i><i></i></div>'}
+function icon(m){return `<i class="metric-icon ${m}">${m==='net'?'<b></b><b></b>':''}</i>`}
+function wifiIcon(){return '<i class="wifi-icon"><b></b><b></b><b></b></i>'}
+function ipIcon(){return '<i class="ip-icon"></i>'}
+function led(on){return `<i class="status-led ${on?'':'offline'}"></i>`}
+function totalBar(m,offline=false){
+  const d=meta[m];
+  return `<div class="total-bar ${offline?'empty':''}" style="--fill:${d.fill}"><span class="zone-h"></span><span class="zone-c"></span><span class="fill"></span><i class="tick high"></i><i class="tick crit"></i></div>`;
+}
+function rowsHTML(m,count){
+  return procs[m].slice(0,count).map(r=>`<div class="row"><span class="name">${r[0]}</span><span class="now">${r[1]}</span><span class="hist">${r[2]}</span><span class="bar"><i style="--bar:${r[3]}%"></i></span></div>`).join('');
+}
+function usageHTML(){
+  return `<div class="usage"><div class="usage-main"><div class="u-cell"><span class="u-label">今日</span><span class="u-value">18.6GB</span></div><div class="u-cell"><span class="u-label">7日总量</span><span class="u-value">99.4GB</span></div><div class="u-cell"><span class="u-label">30日总量</span><span class="u-value">426.8GB</span></div></div></div>`;
+}
+function headHTML(m,variant){
+  const ns=netState();
+  const offline=m==='net'&&!ns.online;
+  const link=m==='net'&&variant==='a'?`<span class="net-link ${ns.online?'':'offline'}">${wifiIcon()}${ns.link}</span>`:'';
+  const agg=offline?'系统 —':meta[m].agg;
+  return `<div class="q-head"><span class="board-label">${icon(m)}${meta[m].label}</span>${link}<span class="q-agg">${agg}</span><span class="badge ${offline?'unknown':''}">${offline?'未知':'正常'}</span><i class="lamp ${offline?'unknown':''}"></i></div>`;
+}
+function networkInfoHTML(variant){
+  const ns=netState();
+  if(variant==='a'){
+    return `<div class="usage"><div class="usage-main"><div class="u-cell"><span class="u-label">今日</span><span class="u-value">18.6GB</span></div><div class="u-cell"><span class="u-label">7日总量</span><span class="u-value">99.4GB</span></div><div class="u-cell"><span class="u-label">30日总量</span><span class="u-value">426.8GB</span></div></div><div class="ip-foot">${ipIcon()}<span class="ip-label">IPv4</span>${led(ns.hasIp)}<span class="ip-value">${ns.ip}</span></div></div>`;
+  }
+  if(variant==='b'){
+    return `<div class="status-strip"><div class="status-cell ${ns.online?'':'offline'}">${wifiIcon()}<span class="s-label">网络</span>${led(ns.online)}<span class="s-value">${ns.link}</span></div><div class="status-cell ${ns.hasIp?'':'offline'}">${ipIcon()}<span class="s-label">IPv4</span>${led(ns.hasIp)}<span class="s-value">${ns.ip}</span></div></div>${usageHTML()}`;
+  }
+  if(variant==='c'){
+    return `<div class="info-bricks"><div class="info-brick ${ns.online?'':'offline'}">${wifiIcon()}<div class="brick-copy"><span class="brick-label">网络</span><span class="brick-value">${ns.link}</span></div>${led(ns.online)}</div><div class="info-brick ${ns.hasIp?'':'offline'}">${ipIcon()}<div class="brick-copy"><span class="brick-label">IPv4</span><span class="brick-value">${ns.ip}</span></div>${led(ns.hasIp)}</div></div>${usageHTML()}`;
+  }
+  return usageHTML();
+}
+function boardHTML(m,variant){
+  const isNet=m==='net';
+  const v=isNet?variant:'';
+  const count=isNet&&variant==='c'?3:4;
+  const scale=meta[m].scale.length?`<div class="scale"><span class="h">${meta[m].scale[0]}</span><span class="c">${meta[m].scale[1]}</span></div>`:'';
+  const measure=isNet?`259 × ${variants[variant].boardH} · ${count} 行`:'';
+  return `<div class="board ${m} ${v?'v-'+v:''}" style="--mc:${meta[m].color}" data-measure="${measure}">
+    ${headHTML(m,variant)}${totalBar(m,isNet&&!netState().online)}${scale}
+    ${isNet?networkInfoHTML(variant):''}
+    <div class="columns"><span>进程</span><span class="now">现在</span><span class="hist">${meta[m].hist}</span></div>
+    <div class="rows">${rowsHTML(m,count)}</div>
+  </div>`;
+}
+function monitorHTML(variant){
+  const d=variants[variant];
+  return `<div class="monitor" style="height:${d.h}px;--board-h:${d.boardH}px">${reticle()}<div class="boards">${boardHTML('cpu',variant)}${boardHTML('mem',variant)}${boardHTML('energy',variant)}${boardHTML('net',variant)}</div></div>`;
+}
+function renderSpecimens(){
+  document.getElementById('specimens').innerHTML=Object.entries(variants).map(([key,d])=>`
+    <article class="specimen ${state.selected===key?'selected':''}" data-variant="${key}" role="button" tabindex="0" aria-label="查看方案 ${d.letter} ${d.title}">
+      <div class="spec-head"><div class="spec-title"><span class="spec-letter">${d.letter}</span><h2>${d.title}</h2>${d.recommend?'<span class="recommend">推荐</span>':''}</div><p>${d.desc}</p></div>
+      <div class="monitor-slot" data-h="${d.h}">${monitorHTML(key)}</div>
+      <div class="spec-measure"><span><b>${d.h===374?'560 × 374':'560 × 398'}</b> pt</span><span>${d.delta}</span></div>
+    </article>`).join('');
+  requestAnimationFrame(fitSpecimens);
+}
+function fitSpecimens(){
+  document.querySelectorAll('.specimen').forEach(el=>{
+    const slot=el.querySelector('.monitor-slot');
+    const mon=slot.querySelector('.monitor');
+    const scale=Math.min(1,slot.clientWidth/560);
+    mon.style.transform=`scale(${scale})`;
+    slot.style.height=`${Math.ceil(parseFloat(slot.dataset.h)*scale)}px`;
+  });
+}
+function renderDetail(){
+  const key=state.selected,d=variants[key],info=details[key];
+  document.getElementById('detailKicker').textContent=info.kicker;
+  document.getElementById('detailTitle').textContent=info.title;
+  document.getElementById('detailDesc').textContent=info.desc;
+  document.getElementById('detailSpecs').innerHTML=`
+    <div class="spec-row"><span>整块监视器</span><b>560 × ${d.h} pt</b></div>
+    <div class="spec-row"><span>网络子卡片</span><b>259 × ${d.boardH} pt</b></div>
+    <div class="spec-row"><span>网络进程行</span><b>${d.rows} 行</b></div>
+    <div class="spec-row"><span>新增信息主值</span><b>${key==='a'?'10pt':key==='current'?'—':'10.5–11pt'}</b></div>
+    <div class="spec-row"><span>最小字号</span><b>${d.min}</b></div>`;
+  document.getElementById('tradeoffs').innerHTML=info.points.map(p=>`<div class="tradeoff"><i></i><span>${p}</span></div>`).join('');
+  const btn=document.getElementById('chooseBtn');
+  btn.classList.toggle('chosen',state.chosen===key);
+  btn.textContent=state.chosen===key?`已选择 ${d.letter} · ${d.title}`:'选择这个方案';
+  document.getElementById('detailMount').innerHTML=`<div class="detail-scale"><div class="board net standalone v-${key}" style="--mc:var(--net);--board-h:${d.boardH}px" data-measure="259 × ${d.boardH} · ${d.rows} 行">${headHTML('net',key)}${totalBar('net',!netState().online)}${networkInfoHTML(key)}<div class="columns"><span>进程</span><span class="now">现在</span><span class="hist">12h 累计</span></div><div class="rows">${rowsHTML('net',d.rows)}</div></div></div>`;
+  document.getElementById('detailCaption').innerHTML=`<span>网络子卡 <b>259 × ${d.boardH}</b></span><span>·</span><span>${d.rows} 个进程行</span><span>·</span><span>${state.net==='online'?'Wi-Fi · 192.168.31.23':state.net==='offline'?'离线 · 无 IPv4':'在线 · 无 IPv4'}</span>`;
+  requestAnimationFrame(fitDetail);
+}
+function fitDetail(){
+  const mount=document.getElementById('detailMount');
+  const scaleEl=mount.querySelector('.detail-scale');
+  if(!scaleEl)return;
+  const card=scaleEl.firstElementChild;
+  const w=card.offsetWidth,h=card.offsetHeight;
+  const avail=mount.clientWidth;
+  const s=Math.min(2.15,avail/w);
+  scaleEl.style.width=`${w*s}px`;
+  scaleEl.style.height=`${h*s}px`;
+  scaleEl.style.transform=`scale(${s})`;
+  const stage=mount.closest('.detail-stage');
+  stage.style.minHeight=`${Math.max(470,Math.ceil(h*s+78))}px`;
+}
+function renderFooter(){
+  const ns=netState();
+  document.getElementById('stageFooter').innerHTML=`<span>当前数据 <b>${ns.link}</b></span><span>·</span><span>IPv4 <b>${ns.ip}</b></span><span>·</span><span>四个画面同尺度</span>`;
+}
+function renderControls(){
+  document.querySelectorAll('[data-state]').forEach(b=>{const on=b.dataset.state===state.net;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on)});
+  document.body.classList.toggle('show-measure',state.measure);
+  document.getElementById('measureToggle').checked=state.measure;
+}
+function renderAll(){renderControls();renderSpecimens();renderDetail();renderFooter()}
+function selectVariant(key){if(!variants[key])return;state.selected=key;renderSpecimens();renderDetail()}
+document.getElementById('specimens').addEventListener('click',e=>{const el=e.target.closest('.specimen');if(el)selectVariant(el.dataset.variant)});
+document.getElementById('specimens').addEventListener('keydown',e=>{const el=e.target.closest('.specimen');if(el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();selectVariant(el.dataset.variant)}});
+document.getElementById('stateControls').addEventListener('click',e=>{const b=e.target.closest('[data-state]');if(!b)return;state.net=b.dataset.state;renderAll()});
+document.getElementById('measureToggle').addEventListener('change',e=>{state.measure=e.target.checked;renderControls()});
+let toastTimer=null;
+document.getElementById('chooseBtn').addEventListener('click',()=>{
+  state.chosen=state.selected;renderDetail();
+  const d=variants[state.selected];
+  const toast=document.getElementById('toast');
+  toast.textContent=`已在设计稿中标记 ${d.letter} · ${d.title}；应用代码尚未修改。`;
+  toast.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.classList.remove('show'),2600);
+});
+window.addEventListener('resize',()=>{fitSpecimens();fitDetail()});
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{fitSpecimens();fitDetail()});
+renderAll();
+</script>
+</body>
+</html>

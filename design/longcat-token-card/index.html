@@ -1,0 +1,845 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LongCat Token 卡片 · 签到组件设计稿</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --paper: #e2f6ff;
+    --cyan: #70d8ff;
+    --cyan-bright: #b2eeff;
+    --muted: #7eb0ce;
+    --amber: #ffc46b;
+    --red: #ff8a7a;
+    --ink: #0a1a2a;
+    --line: rgba(112, 216, 255, .14);
+    --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #060c14; color: var(--paper); }
+  body {
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background:
+      radial-gradient(1100px 680px at 78% -12%, rgba(42, 104, 150, .22), transparent 62%),
+      radial-gradient(900px 620px at 4% 100%, rgba(112, 216, 255, .07), transparent 60%);
+  }
+  button, a { font: inherit; }
+  button { cursor: pointer; }
+  .page { position: relative; z-index: 1; max-width: 1560px; margin: 0 auto; padding: 28px 32px 70px; }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding-bottom: 18px; border-bottom: 1px solid rgba(112, 216, 255, .10);
+  }
+  .brand {
+    display: flex; align-items: center; gap: 8px;
+    font-family: var(--mono); font-size: 11px; letter-spacing: .16em; color: var(--muted);
+  }
+  .brand .dot { width: 6px; height: 6px; background: var(--cyan); box-shadow: 0 0 8px rgba(112, 216, 255, .7); }
+  .brand b { color: var(--paper); font-weight: 600; }
+  .badge {
+    font-family: var(--mono); font-size: 10px; letter-spacing: .08em;
+    color: var(--amber); border: 1px solid rgba(255, 196, 107, .35);
+    background: rgba(255, 196, 107, .06); padding: 4px 9px; border-radius: 999px;
+    white-space: nowrap;
+  }
+  .hero {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 44px;
+    padding: 42px 0 28px;
+  }
+  .hero-copy { max-width: 780px; }
+  .eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: .18em; color: var(--cyan); margin-bottom: 10px; }
+  h1 { font-size: clamp(30px, 3.6vw, 48px); line-height: 1.08; letter-spacing: -.03em; margin: 0 0 12px; font-weight: 650; }
+  h1 em { font-style: normal; color: var(--cyan); }
+  .hero p { margin: 0; color: #b7d3e4; font-size: 14px; line-height: 1.8; }
+  .hero p b { color: var(--paper); font-weight: 600; }
+  .hero-note {
+    flex: 0 0 290px; border-left: 1px solid rgba(112, 216, 255, .18); padding-left: 20px;
+    display: flex; flex-direction: column; gap: 7px; color: #a9c6d8; font-size: 11.5px;
+  }
+  .hero-note b { color: var(--cyan); font-family: var(--mono); font-size: 9px; letter-spacing: .08em; font-weight: 500; }
+  .hero-note span { color: var(--paper); }
+
+  .lab {
+    border: 1px solid rgba(112, 216, 255, .14);
+    background: rgba(8, 18, 30, .55);
+    border-radius: 18px;
+    overflow: hidden;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .35);
+  }
+  .lab-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding: 14px 18px; border-bottom: 1px solid rgba(112, 216, 255, .10);
+  }
+  .lab-title { font-family: var(--mono); font-size: 11px; letter-spacing: .12em; color: var(--muted); }
+  .lab-title span { color: var(--paper); }
+  .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+  .control-label { font-family: var(--mono); font-size: 9px; letter-spacing: .08em; color: rgba(126, 176, 206, .72); margin-right: 2px; }
+  .controls button {
+    appearance: none; font-family: var(--mono); font-size: 10px; letter-spacing: .03em;
+    color: #9fc0d4; background: rgba(112, 216, 255, .04);
+    border: 1px solid rgba(112, 216, 255, .18); border-radius: 7px; padding: 5px 9px;
+    transition: color .16s ease, border-color .16s ease, background .16s ease;
+  }
+  .controls button:hover { border-color: rgba(112, 216, 255, .42); color: var(--paper); }
+  .controls button.on { color: #06141f; background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
+  .controls button[data-state="auth"].on,
+  .controls button[data-state="offline"].on { color: #1b0d0b; background: var(--red); border-color: var(--red); }
+  .controls button[data-state="low"].on,
+  .controls button[data-state="expiring"].on,
+  .controls button[data-state="stale"].on { color: #1b1409; background: var(--amber); border-color: var(--amber); }
+
+  .variants { display: flex; align-items: stretch; gap: 14px; padding: 16px; }
+  .variant { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
+  .variants[data-view="A"] .variant:not([data-variant="A"]),
+  .variants[data-view="B"] .variant:not([data-variant="B"]),
+  .variants[data-view="C"] .variant:not([data-variant="C"]) { display: none; }
+  .variant-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 0 2px; }
+  .variant-head h2 { margin: 0; font-size: 12px; font-weight: 600; color: var(--paper); }
+  .variant-head h2 b { color: var(--cyan); font-family: var(--mono); margin-right: 6px; }
+  .variant-head span { font-family: var(--mono); font-size: 9px; color: var(--muted); white-space: nowrap; }
+  .wallpaper-stage {
+    position: relative; height: 350px; overflow: auto; border-radius: 13px;
+    border: 1px solid rgba(112, 216, 255, .08);
+    background: #07111d;
+  }
+  .wallpaper {
+    position: absolute; inset: 0; background: url('bg.jpg') center/cover no-repeat;
+    filter: saturate(.92) brightness(.78);
+  }
+  .wallpaper::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(2, 8, 18, .20), rgba(2, 8, 18, .02) 48%, rgba(2, 8, 18, .48));
+  }
+  .stage-marker {
+    position: absolute; top: 13px; left: 15px; z-index: 2;
+    display: flex; align-items: center; gap: 7px;
+    font-family: var(--mono); font-size: 8.5px; letter-spacing: .13em; color: rgba(202, 222, 233, .78);
+    pointer-events: none;
+  }
+  .stage-marker i { width: 8px; height: 8px; border: 1px solid rgba(112, 216, 255, .55); position: relative; }
+  .stage-marker i::before, .stage-marker i::after { content: ""; position: absolute; background: rgba(112, 216, 255, .55); }
+  .stage-marker i::before { left: 3.5px; top: -3px; width: 1px; height: 14px; }
+  .stage-marker i::after { top: 3.5px; left: -3px; height: 1px; width: 14px; }
+  .scale-shell { position: relative; z-index: 1; margin: 66px auto 0; transform-origin: top left; }
+  .measure {
+    position: absolute; left: 15px; right: 15px; bottom: 12px; z-index: 2;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-family: var(--mono); font-size: 8.5px; color: rgba(202, 222, 233, .76); pointer-events: none;
+  }
+  .measure b { color: var(--paper); font-weight: 500; }
+  .measure .ok { color: #9fe7b5; }
+
+  .plate {
+    position: relative; border-radius: 14px; border: 1px solid rgba(112, 216, 255, .16);
+    background: linear-gradient(180deg, rgba(10, 26, 42, .84), rgba(7, 17, 29, .78));
+    backdrop-filter: blur(18px) saturate(1.25);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    box-shadow: 0 26px 70px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .04);
+  }
+  .credits-widget { width: 700px; height: 132px; padding: 10px 12px 8px; display: flex; gap: 10px; }
+  .credits-widget.five { width: 868px; }
+  .credits-widget .tile { flex: 1 1 0; min-width: 0; }
+  .cluster { width: 876px; height: 132px; display: flex; align-items: flex-start; gap: 12px; }
+  .solo-widget { width: 164px; height: 132px; padding: 10px 12px 8px; }
+  .solo-widget [data-lc-slot] { height: 100%; }
+  .solo-widget .tile { width: 100%; height: 100%; }
+  .stacked-widget { width: 700px; height: 246px; display: flex; flex-direction: column; gap: 10px; }
+  .longcat-wide { width: 700px; height: 104px; padding: 10px 12px 8px; }
+  .longcat-wide .tile { width: 100%; height: 100%; }
+  .corner { position: absolute; width: 13px; height: 13px; border-color: rgba(112, 216, 255, .45); border-style: solid; pointer-events: none; z-index: 4; }
+  .corner.tl { top: 6px; left: 6px; border-width: 1.2px 0 0 1.2px; }
+  .corner.tr { top: 6px; right: 6px; border-width: 1.2px 1.2px 0 0; }
+  .corner.bl { bottom: 6px; left: 6px; border-width: 0 0 1.2px 1.2px; }
+  .corner.br { bottom: 6px; right: 6px; border-width: 0 1.2px 1.2px 0; }
+
+  .tile {
+    position: relative; height: 114px; border-radius: 9px;
+    border: 1px solid rgba(112, 216, 255, .14);
+    background: linear-gradient(180deg, rgba(10, 26, 42, .70), rgba(8, 20, 34, .58));
+    padding: 7px 9px; overflow: hidden;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035);
+  }
+  .tile::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(240px 80px at 20% -10%, rgba(112, 216, 255, .06), transparent 70%);
+  }
+  .tile.longcat { cursor: pointer; }
+  .tile.longcat:focus-visible { outline: 1px solid var(--cyan-bright); outline-offset: -2px; }
+  .tile-head { position: relative; z-index: 2; display: flex; align-items: center; gap: 5px; height: 20px; }
+  .led { width: 5px; height: 5px; background: var(--cyan); flex: none; box-shadow: 0 0 6px rgba(112, 216, 255, .5); }
+  .led.amber { background: var(--amber); box-shadow: 0 0 6px rgba(255, 196, 107, .45); }
+  .led.red { background: var(--red); box-shadow: 0 0 6px rgba(255, 138, 122, .45); }
+  .led.off { background: transparent; box-shadow: none; border: 1px solid rgba(126, 176, 206, .55); }
+  .name { font-size: 10.5px; font-weight: 600; letter-spacing: .01em; color: var(--paper); white-space: nowrap; }
+  .open-btn {
+    margin-left: auto; flex: none; appearance: none; height: 20px; min-width: 54px; padding: 0 8px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    border: 1px solid rgba(226, 246, 255, .22); border-radius: 6px;
+    background: rgba(226, 246, 255, .035); color: rgba(226, 246, 255, .86);
+    font-family: var(--sans); font-size: 9px; font-weight: 600; line-height: 1; white-space: nowrap;
+    text-decoration: none; transition: .14s ease;
+  }
+  .open-btn .arrow { display: block; width: 8px; height: 8px; flex: none; border-top: 1px solid var(--cyan); border-right: 1px solid var(--cyan); transform: translate(-1px, 1px) rotate(-45deg); }
+  .open-btn:hover { border-color: rgba(112, 216, 255, .55); background: rgba(112, 216, 255, .09); color: var(--paper); }
+  .open-btn:active { transform: translateY(.5px); }
+  .open-btn:focus-visible, .pill:focus-visible { outline: 1px solid var(--cyan-bright); outline-offset: 1px; }
+  .plan {
+    position: relative; z-index: 1; margin-top: 1px; height: 8px; line-height: 8px;
+    font-family: var(--mono); font-size: 7.4px; letter-spacing: .01em;
+    color: rgba(226, 246, 255, .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .balance {
+    position: relative; z-index: 1; margin-top: 2px; height: 22px; line-height: 22px;
+    display: flex; align-items: baseline; gap: 4px;
+    font-family: var(--mono); font-size: 22px; font-weight: 700; letter-spacing: -.02em; color: var(--paper);
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .balance .unit { font-size: 7.5px; font-weight: 400; color: rgba(226, 246, 255, .72); letter-spacing: 0; }
+  .balance.unknown { color: rgba(226, 246, 255, .48); }
+  .status { position: relative; z-index: 2; margin-top: 3px; height: 13px; display: flex; align-items: center; gap: 6px; }
+  .status-text {
+    flex: 1 1 auto; min-width: 0; font-size: 9.5px; font-weight: 600; line-height: 13px;
+    color: var(--cyan); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .status.amber .status-text { color: var(--amber); }
+  .status.red .status-text { color: var(--red); }
+  .status.muted .status-text { color: var(--muted); }
+  .pill {
+    --pill-color: var(--cyan); --pill-border: rgba(112, 216, 255, .85); --pill-bg: rgba(112, 216, 255, .10);
+    flex: none; appearance: none; height: 13px; min-width: 34px; padding: 0 5px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--pill-border); border-radius: 6.5px; background: var(--pill-bg);
+    color: var(--pill-color); font-family: var(--mono); font-size: 7.5px; font-weight: 700; line-height: 1;
+    white-space: nowrap; transition: filter .14s ease, transform .12s ease;
+  }
+  .pill.amber { --pill-color: var(--amber); --pill-border: rgba(255, 196, 107, .85); --pill-bg: rgba(255, 196, 107, .08); }
+  .pill.red { --pill-color: var(--red); --pill-border: rgba(255, 138, 122, .82); --pill-bg: rgba(255, 138, 122, .08); }
+  .pill.muted { --pill-color: var(--muted); --pill-border: rgba(126, 176, 206, .40); --pill-bg: rgba(126, 176, 206, .05); }
+  .pill:hover { filter: brightness(1.18); }
+  .pill:active { transform: translateY(.5px); }
+  .pill:disabled { cursor: wait; opacity: .65; }
+  .record-inline {
+    position: absolute; z-index: 2; left: 9px; right: 9px; top: 79px; height: 9px;
+    display: flex; align-items: baseline; gap: 3px; white-space: nowrap;
+    font-size: 7px; line-height: 9px; color: rgba(226, 246, 255, .70);
+  }
+  .record-inline .rvalue { font-family: var(--mono); font-size: 8.6px; font-weight: 700; color: var(--paper); }
+  .record-inline .rsep { color: rgba(126, 176, 206, .52); }
+  .record-inline .rest { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .record-rail {
+    position: absolute; z-index: 2; left: 9px; right: 9px; top: 89.5px; height: 4px;
+    display: flex; align-items: flex-end; gap: 2px;
+  }
+  .record-rail::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: rgba(126, 176, 206, .12); }
+  .record-rail i { display: block; height: 3px; flex: 1 1 0; background: rgba(112, 216, 255, .30); }
+  .record-rail i.empty { height: 1px; background: rgba(126, 176, 206, .10); }
+  .tile-foot {
+    position: absolute; z-index: 2; left: 9px; right: 9px; bottom: 7px; height: 10px;
+    display: flex; align-items: center; gap: 5px;
+  }
+  .packs { display: flex; gap: 2px; flex: none; }
+  .packs i { width: 4px; height: 4px; background: var(--cyan); }
+  .packs i.off { background: rgba(126, 176, 206, .22); }
+  .foot-text {
+    flex: 1; min-width: 0; font-family: var(--mono); font-size: 8px; color: var(--paper);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tile.longcat[data-tone="amber"] .foot-text { color: var(--amber); }
+  .tile.longcat[data-tone="red"] .foot-text { color: var(--red); }
+  .mini-cycle { display: flex; gap: 2px; flex: none; }
+  .mini-cycle i { width: 4px; height: 4px; background: rgba(126, 176, 206, .22); }
+  .mini-cycle i.on { background: var(--cyan); }
+  .mini-bar { width: 40px; height: 3px; background: rgba(126, 176, 206, .16); flex: none; }
+  .mini-bar i { display: block; height: 3px; width: 73%; background: var(--cyan); }
+
+  .longcat-wide .tile { padding: 7px 11px; }
+  .wide-body { position: relative; z-index: 2; display: flex; align-items: center; gap: 26px; height: 58px; }
+  .wide-primary { flex: 0 0 225px; min-width: 0; }
+  .wide-primary .balance { margin-top: 0; font-size: 26px; height: 28px; line-height: 28px; }
+  .wide-primary .status { margin-top: 1px; }
+  .wide-metrics { flex: 1 1 auto; display: flex; align-items: center; gap: 0; height: 44px; border-left: 1px solid rgba(112, 216, 255, .12); padding-left: 22px; }
+  .metric { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .metric + .metric { border-left: 1px solid rgba(112, 216, 255, .09); padding-left: 18px; }
+  .metric label { font-size: 8px; line-height: 10px; color: rgba(226, 246, 255, .62); }
+  .metric b { font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--paper); font-weight: 700; white-space: nowrap; }
+  .metric small { font-family: var(--mono); font-size: 7.5px; line-height: 9px; color: var(--muted); white-space: nowrap; }
+
+  .detail-popover {
+    position: absolute; z-index: 8; left: 15px; right: 15px; top: 222px;
+    border: 1px solid rgba(112, 216, 255, .28); border-radius: 10px;
+    background: rgba(6, 18, 30, .96); box-shadow: 0 14px 34px rgba(0, 0, 0, .5);
+    padding: 10px 12px; display: none;
+  }
+  .detail-popover.show { display: block; }
+  .detail-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+  .detail-title b { font-size: 10px; color: var(--paper); }
+  .detail-title span { font-family: var(--mono); font-size: 8px; color: var(--cyan); }
+  .detail-grid { display: flex; flex-wrap: wrap; gap: 5px 18px; font-family: var(--mono); font-size: 8.5px; color: #a9c6d8; }
+  .detail-grid b { color: var(--paper); font-weight: 600; }
+  .detail-note { margin-top: 6px; font-size: 8.5px; color: var(--muted); }
+
+  .legend-row {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
+    padding: 12px 18px 14px; border-top: 1px solid rgba(112, 216, 255, .09);
+    font-family: var(--mono); font-size: 9px; color: rgba(126, 176, 206, .76);
+  }
+  .legend-row span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend-row .spacer { flex: 1; }
+  .legend-row b { color: var(--paper); font-weight: 600; }
+  .sw { width: 12px; height: 9px; border: 1px solid rgba(112, 216, 255, .5); display: inline-block; }
+  .sw.open { width: 16px; border-color: rgba(178, 238, 255, .95); border-radius: 2px; }
+  .sw.pill { border-color: rgba(255, 196, 107, .95); border-radius: 999px; }
+
+  .notes { display: flex; gap: 14px; margin-top: 22px; }
+  .note {
+    flex: 1 1 0; min-width: 0; border: 1px solid rgba(112, 216, 255, .12); border-radius: 14px;
+    background: rgba(8, 18, 30, .5); padding: 16px 17px;
+  }
+  .note.recommended { border-color: rgba(112, 216, 255, .32); background: rgba(10, 30, 46, .62); }
+  .note h2 { margin: 0 0 9px; font-family: var(--mono); font-size: 10px; letter-spacing: .1em; color: var(--cyan); font-weight: 500; }
+  .note h2 span { color: var(--muted); margin-left: 6px; letter-spacing: .03em; }
+  .note p { margin: 0; font-size: 12px; line-height: 1.75; color: #a9c6d8; }
+  .note p + p { margin-top: 7px; }
+  .note b { color: var(--paper); font-weight: 600; }
+  .note .tag { display: inline-block; margin-bottom: 8px; font-family: var(--mono); font-size: 8px; color: var(--amber); letter-spacing: .08em; }
+
+  .event-log {
+    margin-top: 14px; border: 1px solid rgba(112, 216, 255, .10); border-radius: 10px;
+    background: rgba(4, 12, 20, .55); overflow: hidden;
+  }
+  .log-head {
+    display: flex; justify-content: space-between; gap: 12px; padding: 7px 11px;
+    font-family: var(--mono); font-size: 9px; letter-spacing: .1em; color: rgba(126, 176, 206, .66);
+    border-bottom: 1px solid rgba(112, 216, 255, .07);
+  }
+  .log-head span:last-child { color: rgba(226, 246, 255, .52); letter-spacing: .02em; }
+  #logList { list-style: none; margin: 0; padding: 6px 11px 8px; min-height: 34px; max-height: 112px; overflow: auto; }
+  #logList li { display: flex; gap: 10px; align-items: baseline; padding: 3px 0; font-family: var(--mono); font-size: 9.5px; color: rgba(226, 246, 255, .72); }
+  #logList time { color: rgba(126, 176, 206, .55); flex: 0 0 58px; }
+  #logList .tag { flex: 0 0 42px; color: var(--cyan); }
+  #logList .tag.warn { color: var(--amber); }
+  #logList .log-empty { color: rgba(126, 176, 206, .55); }
+  .footnote {
+    margin-top: 24px; padding-top: 14px; border-top: 1px solid rgba(112, 216, 255, .08);
+    display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: .04em; color: rgba(126, 176, 206, .62);
+  }
+
+  @media (max-width: 1050px) {
+    .hero { align-items: flex-start; flex-direction: column; gap: 20px; }
+    .hero-note { flex-basis: auto; }
+    .variants { flex-direction: column; }
+    .wallpaper-stage { height: 390px; }
+    .notes { flex-direction: column; }
+  }
+  @media (max-width: 640px) {
+    .page { padding: 20px 14px 50px; }
+    .topbar, .lab-head { align-items: flex-start; flex-direction: column; }
+    .hero { padding-top: 30px; }
+    .badge { align-self: flex-start; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <header class="topbar">
+    <div class="brand"><span class="dot"></span> DESKBOARD <b>·</b> CREDITS <b>·</b> LONGCAT</div>
+    <span class="badge">DESIGN ONLY · A 同板五槽 · 全部可用</span>
+  </header>
+
+  <section class="hero">
+    <div class="hero-copy">
+      <div class="eyebrow">SIGN-IN WIDGET / READ-ONLY QUOTA</div>
+      <h1>给签到条加一张<br><em>龙猫 Token 卡片</em></h1>
+      <p>主数字建议显示<b>全部有效资源包剩余总量</b>，副行拆出当前消耗包、待消耗包与最近到期时间。三版都在当前真实壁纸上，使用同一份 2026-11-26 用量快照；可切换异常状态、放大查看和点开额度说明。</p>
+    </div>
+    <aside class="hero-note">
+      <b>DATA SNAPSHOT</b>
+      <span>当前包 81,631 · 另一包 5,000,000</span>
+      <b>DISPLAY DEFAULT</b>
+      <span>全部可用 5,081,631 ≈ 508.16 万</span>
+      <b>ACTIONS</b>
+      <span>刷新 / 打开用量页 / 查看明细，不含签到</span>
+    </aside>
+  </section>
+
+  <section class="lab" aria-label="LongCat 卡片交互设计稿">
+    <div class="lab-head">
+      <div class="lab-title">INTERACTIVE PROTOTYPE <span>· 同一数据 / 三种集成方式</span></div>
+      <div class="controls" aria-label="原型控制">
+        <span class="control-label">状态</span>
+        <button type="button" data-state="normal" class="on">正常</button>
+        <button type="button" data-state="low">额度低</button>
+        <button type="button" data-state="expiring">将到期</button>
+        <button type="button" data-state="auth">未登录</button>
+        <button type="button" data-state="offline">同步失败</button>
+        <button type="button" data-state="stale">缓存旧值</button>
+        <span class="control-label">布局</span>
+        <button type="button" data-view="all">并排</button>
+        <button type="button" data-view="A" class="on">A</button>
+        <button type="button" data-view="B">B</button>
+        <button type="button" data-view="C">C</button>
+      </div>
+    </div>
+
+    <div class="variants" id="variants" data-view="A">
+      <article class="variant" data-variant="A">
+        <div class="variant-head"><h2><b>A</b>同板五槽 · 整体扩宽</h2><span>868 × 132</span></div>
+        <div class="wallpaper-stage">
+          <div class="wallpaper"></div>
+          <div class="stage-marker"><i></i> DESKTOP · TRUE WALLPAPER</div>
+          <div class="scale-shell" data-base-width="868" data-base-height="132">
+            <div class="plate credits-widget five" data-widget="A">
+              <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+              <div data-platform="trae"></div><div data-platform="workbuddy"></div><div data-platform="qoder"></div><div data-platform="minimax"></div>
+              <div data-lc-slot></div>
+            </div>
+          </div>
+          <div class="detail-popover" data-detail="A"></div>
+          <div class="measure"><span>组件 <b>868×132</b> · 舞台 <b data-scale="A">—</b></span><span class="ok" data-measure="A">检测中</span></div>
+        </div>
+      </article>
+
+      <article class="variant" data-variant="B">
+        <div class="variant-head"><h2><b>B</b>原条不动 · 伴随卡</h2><span>700 + 164 + 12</span></div>
+        <div class="wallpaper-stage">
+          <div class="wallpaper"></div>
+          <div class="stage-marker"><i></i> DESKTOP · TRUE WALLPAPER</div>
+          <div class="scale-shell" data-base-width="876" data-base-height="132">
+            <div class="cluster" data-widget="B">
+              <div class="plate credits-widget" data-original-widget>
+                <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+                <div data-platform="trae"></div><div data-platform="workbuddy"></div><div data-platform="qoder"></div><div data-platform="minimax"></div>
+              </div>
+              <div class="plate solo-widget" data-solo-widget>
+                <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+                <div data-lc-slot></div>
+              </div>
+            </div>
+          </div>
+          <div class="detail-popover" data-detail="B"></div>
+          <div class="measure"><span>组合 <b>876×132</b> · 舞台 <b data-scale="B">—</b></span><span class="ok" data-measure="B">检测中</span></div>
+        </div>
+      </article>
+
+      <article class="variant" data-variant="C">
+        <div class="variant-head"><h2><b>C</b>上下两层 · 完整明细</h2><span>700 × 246</span></div>
+        <div class="wallpaper-stage">
+          <div class="wallpaper"></div>
+          <div class="stage-marker"><i></i> DESKTOP · TRUE WALLPAPER</div>
+          <div class="scale-shell" data-base-width="700" data-base-height="246">
+            <div class="stacked-widget" data-widget="C">
+              <div class="plate credits-widget" data-original-widget>
+                <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+                <div data-platform="trae"></div><div data-platform="workbuddy"></div><div data-platform="qoder"></div><div data-platform="minimax"></div>
+              </div>
+              <div class="plate longcat-wide" data-wide-widget>
+                <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+                <div data-lc-slot></div>
+              </div>
+            </div>
+          </div>
+          <div class="detail-popover" data-detail="C"></div>
+          <div class="measure"><span>组件 <b>700×246</b> · 舞台 <b data-scale="C">—</b></span><span class="ok" data-measure="C">检测中</span></div>
+        </div>
+      </article>
+    </div>
+
+    <div class="legend-row">
+      <span><i class="sw open"></i>打开用量页</span>
+      <span><i class="sw pill"></i>刷新 / 登录 / 重试</span>
+      <span><i class="sw"></i>点龙猫卡片看额度口径</span>
+      <span class="spacer"></span>
+      <span>只读 · 不调用签到接口 · <b id="selfTest">自检待运行</b></span>
+    </div>
+  </section>
+
+  <section class="notes" aria-label="方案说明">
+    <article class="note recommended">
+      <span class="tag">SELECTED · A</span>
+      <h2>A · 同板五槽 <span>一致性最好</span></h2>
+      <p>宽度从 700 扩到 <b>868</b>，五个槽仍保持现有约 161pt 宽度，不压缩任何平台名、主读数或「打开」按钮。</p>
+      <p>代价是组件变宽 168pt；适合把龙猫当作第五个常驻平台。</p>
+    </article>
+    <article class="note">
+      <h2>B · 伴随卡 <span>改动最小</span></h2>
+      <p>现有 700×132 完全不动，右侧增加 <b>164×132</b> 独立龙猫卡，间距 12pt。</p>
+      <p>视觉最轻，但需要处理两张卡的拖动、锁定与摆位；也可合成一个 876×132 窗口。</p>
+    </article>
+    <article class="note">
+      <h2>C · 上下两层 <span>信息最完整</span></h2>
+      <p>保留原有四槽，下方增加 700×104 的龙猫横卡，可直接并列展示当前包、待消耗和到期日。</p>
+      <p>宽度不变，但高度从 132 增至 <b>246</b>，占用桌面更多。</p>
+    </article>
+  </section>
+
+  <section class="event-log" aria-label="原型事件记录">
+    <div class="log-head"><span>INTERACTION LOG</span><span>只记录原型操作，不发真实请求</span></div>
+    <ol id="logList"><li class="log-empty">切换状态、点刷新、点卡片或点「打开」查看交互。</li></ol>
+  </section>
+
+  <div class="footnote">
+    <span>LONGCAT · TOKEN PACKS · READ-ONLY CARD</span>
+    <span>设计稿数据为 2026-11-26 快照 · 非实时余额</span>
+  </div>
+</main>
+
+<template id="platformTemplate">
+  <div class="tile">
+    <div class="tile-head"><span class="led"></span><span class="name"></span><button type="button" class="open-btn" data-open><span>打开</span><i class="arrow"></i></button></div>
+    <div class="plan"></div>
+    <div class="balance"><span class="value"></span><span class="unit"></span></div>
+    <div class="status"><span class="status-text"></span><button type="button" class="pill" data-pill>签到</button></div>
+    <div class="record-inline"><span class="rlabel">90天最高</span><span class="rvalue"></span><span class="runit"></span></div>
+    <div class="record-rail"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="tile-foot"><span class="mini-cycle"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="foot-text"></span></div>
+  </div>
+</template>
+
+<template id="longCatTemplate">
+  <div class="tile longcat" data-tone="cyan" tabindex="0" role="button" aria-label="查看 LongCat Token 额度明细">
+    <div class="tile-head"><span class="led"></span><span class="name">LongCat</span><a class="open-btn" href="https://longcat.chat/platform/usage?tab=token" target="_blank" rel="noopener noreferrer" data-open><span>打开</span><i class="arrow"></i></a></div>
+    <div class="plan"></div>
+    <div class="balance"><span class="value"></span><span class="unit">TOKEN</span></div>
+    <div class="status"><span class="status-text"></span><button type="button" class="pill" data-refresh>刷新</button></div>
+    <div class="record-inline"><span class="rlabel">当前</span><span class="rvalue"></span><span class="rsep">·</span><span class="rest"></span></div>
+    <div class="record-rail"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="tile-foot"><span class="packs"><i></i><i></i><i></i></span><span class="foot-text"></span></div>
+  </div>
+</template>
+
+<template id="longCatWideTemplate">
+  <div class="tile longcat" data-tone="cyan" tabindex="0" role="button" aria-label="查看 LongCat Token 额度明细">
+    <div class="tile-head"><span class="led"></span><span class="name">LongCat</span><a class="open-btn" href="https://longcat.chat/platform/usage?tab=token" target="_blank" rel="noopener noreferrer" data-open><span>打开</span><i class="arrow"></i></a></div>
+    <div class="wide-body">
+      <div class="wide-primary">
+        <div class="balance"><span class="value"></span><span class="unit">TOKEN</span></div>
+        <div class="status"><span class="status-text"></span><button type="button" class="pill" data-refresh>刷新</button></div>
+      </div>
+      <div class="wide-metrics">
+        <div class="metric"><label>当前消耗包</label><b data-current></b><small data-current-exact></small></div>
+        <div class="metric"><label>待消耗资源包</label><b data-queued></b><small data-queued-exact></small></div>
+        <div class="metric"><label>最近到期</label><b data-expiry></b><small data-expiry-note></small></div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+(function () {
+  "use strict";
+
+  var USAGE_URL = "https://longcat.chat/platform/usage?tab=token";
+  var STATES = {
+    normal: {
+      tone: "cyan", plan: "API 平台 · 2 个资源包", value: "508.16万", exact: "5,081,631",
+      current: "8.16 万", currentExact: "81,631", queued: "500 万", queuedExact: "5,000,000",
+      expiry: "12-01", expiryNote: "剩余 5 天", status: "全部可用", action: "刷新",
+      record: "当前 8.16 万 · 待用 500 万", foot: "最近到期 12-01", packs: 2,
+      detail: "当前包 81,631 + 待消耗包 5,000,000 = 全部可用 5,081,631"
+    },
+    low: {
+      tone: "amber", plan: "API 平台 · 2 个资源包", value: "3.24万", exact: "32,400",
+      current: "2,400", currentExact: "2,400", queued: "30,000", queuedExact: "30,000",
+      expiry: "12-01", expiryNote: "剩余 5 天", status: "额度较低", action: "刷新",
+      record: "当前 2,400 · 待用 30,000", foot: "最近到期 12-01", packs: 2,
+      detail: "全部可用 32,400；当前消耗包仅剩 2,400，下一包将在其耗尽后接续"
+    },
+    expiring: {
+      tone: "amber", plan: "API 平台 · 2 个资源包", value: "508.16万", exact: "5,081,631",
+      current: "8.16 万", currentExact: "81,631", queued: "500 万", queuedExact: "5,000,000",
+      expiry: "今天", expiryNote: "23:49 到期", status: "今日到期", action: "刷新",
+      record: "当前 8.16 万 · 待用 500 万", foot: "当前包今日 23:49 到期", packs: 2,
+      detail: "总量仍包含待消耗包；当前包将在今天 23:49 到期，未用完余额存在过期风险"
+    },
+    auth: {
+      tone: "red", plan: "网页登录态已失效", value: "—", exact: "—",
+      current: "—", currentExact: "—", queued: "—", queuedExact: "—",
+      expiry: "—", expiryNote: "登录后读取", status: "未登录", action: "登录",
+      record: "登录后自动读取额度", foot: "仅登录 · 只读额度", packs: 0,
+      detail: "接口返回 401 / 用户未登录；打开 LongCat 网页完成登录后恢复只读同步"
+    },
+    offline: {
+      tone: "amber", plan: "尚未获得有效快照", value: "—", exact: "—",
+      current: "—", currentExact: "—", queued: "—", queuedExact: "—",
+      expiry: "—", expiryNote: "等待同步", status: "同步失败", action: "重试",
+      record: "网络异常 · 暂无缓存", foot: "自动重试 · 可手动刷新", packs: 0,
+      detail: "没有可用缓存时不显示 0，避免把“读不到”误认为“没有额度”"
+    },
+    stale: {
+      tone: "amber", plan: "API 平台 · 缓存快照", value: "508.16万", exact: "5,081,631",
+      current: "8.16 万", currentExact: "81,631", queued: "500 万", queuedExact: "5,000,000",
+      expiry: "12-01", expiryNote: "快照有效期", status: "旧数据 · 2 小时前", action: "刷新",
+      record: "当前 8.16 万 · 待用 500 万", foot: "最近到期 12-01 · 旧数据", packs: 2,
+      detail: "保留最后一次成功快照并明确标记旧数据；不得把缓存值伪装成刚同步的值"
+    }
+  };
+
+  var PLATFORMS = {
+    trae: { name: "Trae", plan: "CN · Pro · 本机登录态", value: "3,483", unit: "积分", status: "已签 +100", peak: "3,500", foot: "登录态 22 天" },
+    workbuddy: { name: "WorkBuddy", plan: "国内版 · 浏览器登录", value: "1,860", unit: "积分", status: "已签 +100", peak: "2,300", foot: "连签 4 天 · 明日 +100" },
+    qoder: { name: "Qoder", plan: "Qoder CN · 个人标准版", value: "2,133", unit: "Credits", status: "已领 +100", peak: "2,200", foot: "已领 · 明日 10:00 刷新" },
+    minimax: { name: "MiniMax", plan: "EXPLORE · 独立 OAuth", value: "4,000", unit: "积分", status: "已签 +400", peak: "4,800", foot: "本轮 4/7 · 明日 +400" }
+  };
+
+  var currentState = "normal";
+  var logCount = 0;
+  var refreshing = false;
+
+  function $(selector, root) { return (root || document).querySelector(selector); }
+  function $all(selector, root) { return Array.prototype.slice.call((root || document).querySelectorAll(selector)); }
+
+  function buildPlatforms() {
+    $all("[data-platform]").forEach(function (host) {
+      var p = PLATFORMS[host.getAttribute("data-platform")];
+      var tile = $("#platformTemplate").content.firstElementChild.cloneNode(true);
+      $(".name", tile).textContent = p.name;
+      $(".plan", tile).textContent = p.plan;
+      $(".value", tile).textContent = p.value;
+      $(".unit", tile).textContent = p.unit;
+      $(".status-text", tile).textContent = p.status;
+      $(".rvalue", tile).textContent = p.peak;
+      $(".runit", tile).textContent = p.unit;
+      $(".foot-text", tile).textContent = p.foot;
+      $("[data-open]", tile).addEventListener("click", function (e) {
+        e.stopPropagation();
+        logEvent("打开", p.name + " · 原型不启动应用");
+      });
+      $("[data-pill]", tile).addEventListener("click", function (e) {
+        e.stopPropagation();
+        logEvent("签到", p.name + " · 原有平台行为示意");
+      });
+      host.appendChild(tile);
+    });
+  }
+
+  function buildLongCat() {
+    $all("[data-lc-slot]").forEach(function (host) {
+      var wide = !!host.closest("[data-wide-widget]");
+      var template = wide ? "#longCatWideTemplate" : "#longCatTemplate";
+      var tile = $(template).content.firstElementChild.cloneNode(true);
+      host.appendChild(tile);
+    });
+  }
+
+  function renderLongCat(stateName) {
+    var s = STATES[stateName];
+    $all(".tile.longcat").forEach(function (tile) {
+      tile.setAttribute("data-tone", s.tone);
+      $(".led", tile).className = "led" + (s.tone === "cyan" ? "" : " " + s.tone);
+      var plan = $(".plan", tile);
+      if (plan) plan.textContent = s.plan;
+      $(".value", tile).textContent = s.value;
+      $(".balance", tile).classList.toggle("unknown", s.exact === "—");
+      $(".status", tile).className = "status" + (s.tone === "cyan" ? "" : " " + s.tone);
+      $(".status-text", tile).textContent = refreshing && stateName === "normal" ? "刷新中…" : s.status;
+      var action = $("[data-refresh]", tile);
+      action.textContent = refreshing && stateName === "normal" ? "同步中" : s.action;
+      action.className = "pill" + (s.tone === "cyan" ? "" : " " + s.tone);
+      action.disabled = refreshing;
+      if ($(".record-inline", tile)) {
+        $(".rvalue", tile).textContent = s.current;
+        $(".rest", tile).textContent = s.record.replace(s.current, "").replace(/^当前\s*/, "");
+      }
+      if ($(".packs", tile)) {
+        $all(".packs i", tile).forEach(function (dot, i) { dot.className = i < s.packs ? "" : "off"; });
+        $(".foot-text", tile).textContent = s.foot;
+      }
+      if ($("[data-current]", tile)) {
+        $("[data-current]", tile).textContent = s.current;
+        $("[data-current-exact]", tile).textContent = s.currentExact + " TOKEN";
+        $("[data-queued]", tile).textContent = s.queued;
+        $("[data-queued-exact]", tile).textContent = s.queuedExact + " TOKEN";
+        $("[data-expiry]", tile).textContent = s.expiry;
+        $("[data-expiry-note]", tile).textContent = s.expiryNote;
+      }
+    });
+    $all("[data-detail]").forEach(function (box) {
+      box.innerHTML = "";
+      var title = document.createElement("div");
+      title.className = "detail-title";
+      var name = document.createElement("b");
+      name.textContent = "LongCat · 额度口径";
+      var badge = document.createElement("span");
+      badge.textContent = "READ ONLY";
+      title.appendChild(name); title.appendChild(badge);
+      var line = document.createElement("div");
+      line.className = "detail-grid";
+      var amount = document.createElement("span");
+      var amountLabel = document.createElement("b");
+      amountLabel.textContent = "全部可用 ";
+      amount.appendChild(amountLabel);
+      amount.appendChild(document.createTextNode(s.exact + " TOKEN"));
+      var current = document.createElement("span");
+      var currentLabel = document.createElement("b");
+      currentLabel.textContent = "当前包 ";
+      current.appendChild(currentLabel);
+      current.appendChild(document.createTextNode(s.currentExact));
+      line.appendChild(amount); line.appendChild(current);
+      var note = document.createElement("div");
+      note.className = "detail-note";
+      note.textContent = s.detail;
+      box.appendChild(title); box.appendChild(line); box.appendChild(note);
+    });
+  }
+
+  function setState(name) {
+    currentState = name;
+    $all("[data-state]").forEach(function (button) { button.classList.toggle("on", button.getAttribute("data-state") === name); });
+    $all(".detail-popover").forEach(function (box) { box.classList.remove("show"); });
+    renderLongCat(name);
+    logEvent("状态", "切换为「" + labelFor(name) + "」预览");
+    requestAnimationFrame(fitAll);
+  }
+
+  function labelFor(name) {
+    return { normal: "正常", low: "额度低", expiring: "将到期", auth: "未登录", offline: "同步失败", stale: "缓存旧值" }[name] || name;
+  }
+
+  function refreshLongCat(tile) {
+    if (refreshing) return;
+    if (currentState === "auth") {
+      logEvent("登录", "打开 LongCat 网页登录 · 不签到");
+      window.open(USAGE_URL, "_blank", "noopener");
+      return;
+    }
+    refreshing = true;
+    renderLongCat(currentState);
+    logEvent("刷新", "LongCat Token 资源包汇总");
+    window.setTimeout(function () {
+      refreshing = false;
+      renderLongCat(currentState);
+      logEvent("完成", currentState === "offline" ? "模拟刷新失败 · 保留异常状态" : "模拟同步完成 · 状态预览非真实请求");
+    }, 720);
+  }
+
+  function toggleDetail(tile) {
+    var variant = tile.closest(".variant");
+    var key = variant.getAttribute("data-variant");
+    var box = $('[data-detail="' + key + '"]');
+    var wasOpen = box.classList.contains("show");
+    $all(".detail-popover").forEach(function (item) { item.classList.remove("show"); });
+    if (!wasOpen) {
+      box.classList.add("show");
+      logEvent("明细", "LongCat · " + STATES[currentState].detail);
+    }
+  }
+
+  function logEvent(tag, text) {
+    var list = $("#logList");
+    if (logCount === 0) list.textContent = "";
+    var li = document.createElement("li");
+    var time = document.createElement("time");
+    var kind = document.createElement("span");
+    var message = document.createElement("span");
+    var now = new Date();
+    function pad(n) { return n < 10 ? "0" + n : "" + n; }
+    time.textContent = pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
+    kind.className = "tag" + (tag === "状态" || tag === "完成" ? " warn" : "");
+    kind.textContent = tag;
+    message.textContent = text;
+    li.appendChild(time); li.appendChild(kind); li.appendChild(message);
+    list.insertBefore(li, list.firstChild);
+    logCount++;
+    while (list.children.length > 6) list.removeChild(list.lastChild);
+  }
+
+  function fitAll() {
+    $all(".scale-shell").forEach(function (shell) {
+      var stage = shell.closest(".wallpaper-stage");
+      var baseW = Number(shell.getAttribute("data-base-width"));
+      var baseH = Number(shell.getAttribute("data-base-height"));
+      var available = Math.max(240, stage.clientWidth - 30);
+      var scale = Math.min(1, available / baseW);
+      shell.style.width = (baseW * scale) + "px";
+      shell.style.height = (baseH * scale) + "px";
+      shell.firstElementChild.style.transform = "scale(" + scale + ")";
+      var key = shell.closest(".variant").getAttribute("data-variant");
+      $('[data-scale="' + key + '"]').textContent = Math.round(scale * 100) + "%";
+    });
+  }
+
+  function setView(view) {
+    $("#variants").setAttribute("data-view", view);
+    $all("[data-view]").forEach(function (button) {
+      if (button.tagName === "BUTTON") button.classList.toggle("on", button.getAttribute("data-view") === view);
+    });
+    $all(".detail-popover").forEach(function (box) { box.classList.remove("show"); });
+    requestAnimationFrame(function () { fitAll(); runChecks(); });
+  }
+
+  function runChecks() {
+    var failures = [];
+    Object.keys(STATES).forEach(function (name) {
+      renderLongCat(name);
+      $all(".tile").forEach(function (tile) {
+        if (tile.scrollWidth > tile.clientWidth + 1) failures.push(name + ":" + tile.className + ":horizontal-overflow");
+      });
+      $all(".tile.longcat").forEach(function (tile) {
+        if (/签到/.test(tile.innerText)) failures.push(name + ":longcat-has-checkin-action");
+        if (tile.scrollHeight > tile.clientHeight + 1) failures.push(name + ":longcat-vertical-overflow");
+      });
+    });
+    renderLongCat(currentState);
+    var result = $("#selfTest");
+    if (failures.length) {
+      result.textContent = "发现 " + failures.length + " 项布局问题";
+      result.style.color = "var(--red)";
+      console.error(failures);
+    } else {
+      result.textContent = "6 种状态 × 3 布局通过";
+      result.style.color = "#9fe7b5";
+      $all("[data-measure]").forEach(function (el) { el.textContent = "实测 100% · 无溢出"; });
+    }
+  }
+
+  buildPlatforms();
+  buildLongCat();
+  renderLongCat(currentState);
+
+  $all("button[data-state]").forEach(function (button) {
+    button.addEventListener("click", function () { setState(button.getAttribute("data-state")); });
+  });
+  $all("button[data-view]").forEach(function (button) {
+    button.addEventListener("click", function () { setView(button.getAttribute("data-view")); });
+  });
+  $all(".tile.longcat").forEach(function (tile) {
+    tile.addEventListener("click", function (e) {
+      if (e.target.closest("a, button")) return;
+      toggleDetail(tile);
+    });
+    tile.addEventListener("keydown", function (e) {
+      if ((e.key === "Enter" || e.key === " ") && !e.target.closest("a, button")) {
+        e.preventDefault(); toggleDetail(tile);
+      }
+    });
+    $("[data-refresh]", tile).addEventListener("click", function (e) {
+      e.stopPropagation(); refreshLongCat(tile);
+    });
+    $("[data-open]", tile).addEventListener("click", function (e) {
+      e.stopPropagation(); logEvent("打开", "LongCat 用量页 · 只读额度");
+    });
+  });
+
+  window.addEventListener("resize", function () { requestAnimationFrame(fitAll); });
+  fitAll();
+  runChecks();
+  requestAnimationFrame(function () { fitAll(); runChecks(); });
+})();
+</script>
+</body>
+</html>

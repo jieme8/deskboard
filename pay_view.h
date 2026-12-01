@@ -1,5 +1,5 @@
 // 金钱计数器卡片：只画 DeskPaySnapshot，不做任何时间计算。
-// 卡面 272×152（比系统状态卡高 10pt，换上下各 10pt 留白），四档外观与其它组件同名同序。
+// 卡面 272×164（宽度与简略监视器同宽，高度为 10pt 字号的行距留足），四档外观与其它组件同名同序。
 #import <AppKit/AppKit.h>
 #import "palette.h"
 #import "payclock.h"
@@ -7,7 +7,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 extern const CGFloat kPayViewWidth;    // 272
-extern const CGFloat kPayViewHeight;   // 152
+extern const CGFloat kPayViewHeight;   // 164
 
 // 悬停明细浮层：卡面只留会变的钱和会走的进度，日薪/时薪/每秒与工时口径挪到这里。
 // 材质与活动监视器的悬停气泡同一套（深墨 86% + 白 14% 描边、圆角 11）。
@@ -58,6 +58,8 @@ extern NSString * const DeskPayMaskedAmountText;   // @"¥ •••••••
 @property (nonatomic, assign) double hourlyPay;
 @property (nonatomic, assign) double perSecond;
 @property (nonatomic, assign) DeskPayPhase phase;
+@property (nonatomic, assign) BOOL isBreakWindow;
+@property (nonatomic, assign) DeskPaySchedule schedule;
 @property (nonatomic, strong, nullable) DeskHolidayCalendar *calendar;   // 有则画节假日区
 @property (nonatomic, copy, nullable) NSString *calendarStatusText;      // 来源/同步时间脚注
 @property (nonatomic, assign) NSInteger todayKey;                        // 高亮今天所在块，0=不标

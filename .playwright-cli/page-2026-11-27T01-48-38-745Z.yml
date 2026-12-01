@@ -1,0 +1,193 @@
+- generic [active] [ref=f1e1]:
+  - generic [ref=f1e4]:
+    - generic [ref=f1e5]:
+      - text: DESKBOARD
+      - generic [ref=f1e7]: DISK DETAIL / POPUP
+    - generic [ref=f1e8]: 设计稿 · 点击磁盘卡打开 · 单击外部或 Esc 关闭
+    - generic [aria-hidden] [ref=f1e9]:
+      - generic [ref=f1e10]:
+        - generic [ref=f1e11]:
+          - generic [ref=f1e12]: Trae
+          - generic [ref=f1e14]: 打开
+        - generic [ref=f1e15]: 订阅制 · 剩余 14 天
+        - generic [ref=f1e16]: 3,483积分
+        - generic [ref=f1e17]:
+          - generic [ref=f1e18]: 今日已签 +100
+          - generic [ref=f1e19]: 签到
+        - generic [ref=f1e20]:
+          - text: 90天最高
+          - generic [ref=f1e21]: 3,600
+      - generic [ref=f1e22]:
+        - generic [ref=f1e23]:
+          - generic [ref=f1e24]: WorkBuddy
+          - generic [ref=f1e26]: 打开
+        - generic [ref=f1e27]: 免费额度 · 每 5 小时刷新
+        - generic [ref=f1e28]: 1,250积分
+        - generic [ref=f1e29]:
+          - generic [ref=f1e30]: 今日待签
+          - generic [ref=f1e31]: 签到
+        - generic [ref=f1e32]:
+          - text: 连签
+          - generic [ref=f1e33]: 6 天
+      - generic [ref=f1e34]:
+        - generic [ref=f1e35]:
+          - generic [ref=f1e36]: Qoder
+          - generic [ref=f1e38]: 打开
+        - generic [ref=f1e39]: PT 额度 · 今日 10:00 刷新
+        - generic [ref=f1e40]: 8,420Credits
+        - generic [ref=f1e41]:
+          - generic [ref=f1e42]: 本窗口已领 +500
+          - generic [ref=f1e43]: 签到
+        - generic [ref=f1e44]:
+          - text: 90天最高
+          - generic [ref=f1e45]: 9,000
+      - generic [ref=f1e46]:
+        - generic [ref=f1e47]:
+          - generic [ref=f1e48]: MiniMax
+          - generic [ref=f1e50]: 打开
+        - generic [ref=f1e51]: 独立 OAuth · 14 天最高
+        - generic [ref=f1e52]: 22,395积分
+        - generic [ref=f1e53]:
+          - generic [ref=f1e54]: 待签 +400
+          - generic [ref=f1e55]: 签到
+        - generic [ref=f1e56]:
+          - text: 上次
+          - generic [ref=f1e57]: 11/26
+      - generic [ref=f1e58]:
+        - generic [ref=f1e59]:
+          - generic [ref=f1e60]: LongCat
+          - generic [ref=f1e62]: 打开
+        - generic [ref=f1e63]: API 平台 · 2 个资源包
+        - generic [ref=f1e64]: 5,081,631TOKEN
+        - generic [ref=f1e65]:
+          - generic [ref=f1e66]: 当前包 81,631
+          - generic [ref=f1e67]: 刷新
+        - generic [ref=f1e68]:
+          - text: 最近到期
+          - generic [ref=f1e69]: 12-03
+    - button "打开磁盘占用详情" [ref=f1e70] [cursor=pointer]:
+      - generic [ref=f1e71]:
+        - generic [ref=f1e74]:
+          - generic [ref=f1e75]: Macintosh HD
+          - generic [ref=f1e76]: 已用 222.5 GB · 共 460.4 GB
+        - generic [ref=f1e77]:
+          - text: 48%
+          - emphasis [ref=f1e78]: 占用
+      - generic [ref=f1e85]:
+        - generic [ref=f1e86]:
+          - text: 可清理
+          - generic [ref=f1e88]: 18.7 GB
+        - generic [ref=f1e89]:
+          - text: 需确认
+          - generic [ref=f1e91]: 107.1 GB
+        - generic [ref=f1e92]:
+          - text: 勿动
+          - generic [ref=f1e94]: 59.1 GB
+      - generic [ref=f1e95]:
+        - generic [ref=f1e96]:
+          - generic [ref=f1e97]: 手机模拟器库
+          - generic [ref=f1e98]: 18.8 GB
+        - generic [ref=f1e99]:
+          - generic [ref=f1e100]: 临时文件
+          - generic [ref=f1e101]: 117 MB
+        - generic [ref=f1e102]:
+          - generic [ref=f1e103]: 运行日志
+          - generic [ref=f1e104]: 24 MB
+      - generic [ref=f1e105]:
+        - generic [ref=f1e106]: 上次扫描 今天 10:44
+        - generic [ref=f1e108]: 查看明细 ↗
+    - dialog "磁盘占用" [ref=f1e110]:
+      - banner [ref=f1e111]:
+        - generic [ref=f1e114]:
+          - heading "磁盘占用" [level=1] [ref=f1e115]
+          - paragraph [ref=f1e116]: Macintosh HD · 今天 10:44 扫描
+        - button "关闭" [ref=f1e117] [cursor=pointer]
+      - generic [ref=f1e121]:
+        - generic [ref=f1e122]:
+          - generic [ref=f1e123]: 剩余空间
+          - generic [ref=f1e124]: 237.9GB
+        - generic [ref=f1e125]:
+          - text: 已用 222.5 GB / 460.4 GB
+          - generic [ref=f1e126]: 48% 已用
+      - generic [ref=f1e129]:
+        - generic [ref=f1e130]:
+          - generic [ref=f1e131]: 可清理
+          - generic [ref=f1e133]: 18.7GB
+        - generic [ref=f1e134]:
+          - generic [ref=f1e135]: 需确认
+          - generic [ref=f1e137]: 107.1GB
+        - generic [ref=f1e138]:
+          - generic [ref=f1e139]: 勿动
+          - generic [ref=f1e141]: 59.1GB
+      - navigation "明细类型" [ref=f1e142]:
+        - button "现在占用" [ref=f1e143] [cursor=pointer]
+        - button "最近增长" [ref=f1e144] [cursor=pointer]
+      - generic [ref=f1e145]:
+        - generic [ref=f1e146]:
+          - generic [ref=f1e147]:
+            - text: 主要占用
+            - generic [ref=f1e148]: 按体积排序
+          - generic "说明模式" [ref=f1e149]:
+            - button "说人话" [ref=f1e150] [cursor=pointer]
+            - button "看技术" [ref=f1e151] [cursor=pointer]
+        - generic [ref=f1e153]:
+          - article [ref=f1e154]:
+            - button "手机模拟器库 18.8 GB 可清理 旧手机模拟器占得很大，可自行判断是否移除。" [ref=f1e155] [cursor=pointer]:
+              - generic [ref=f1e156]:
+                - generic [ref=f1e157]: 手机模拟器库
+                - generic [ref=f1e158]: 18.8 GB
+              - generic [ref=f1e161]:
+                - generic [ref=f1e162]: 可清理
+                - generic [ref=f1e163]: 旧手机模拟器占得很大，可自行判断是否移除。
+          - article [ref=f1e164]:
+            - button "临时文件 117 MB 可清理 系统运行时的临时资料，占用不大，可自行清理。" [ref=f1e165] [cursor=pointer]:
+              - generic [ref=f1e166]:
+                - generic [ref=f1e167]: 临时文件
+                - generic [ref=f1e168]: 117 MB
+              - generic [ref=f1e171]:
+                - generic [ref=f1e172]: 可清理
+                - generic [ref=f1e173]: 系统运行时的临时资料，占用不大，可自行清理。
+          - article [ref=f1e174]:
+            - button "运行日志 24 MB 可清理 系统运行记录，占用不大，可自己挑着清理。" [ref=f1e175] [cursor=pointer]:
+              - generic [ref=f1e176]:
+                - generic [ref=f1e177]: 运行日志
+                - generic [ref=f1e178]: 24 MB
+              - generic [ref=f1e181]:
+                - generic [ref=f1e182]: 可清理
+                - generic [ref=f1e183]: 系统运行记录，占用不大，可自己挑着清理。
+          - article [ref=f1e184]:
+            - button "临时资料 1 MB 可清理 临时存放的资料，几乎不占地方，删了会自己回来。" [ref=f1e185] [cursor=pointer]:
+              - generic [ref=f1e186]:
+                - generic [ref=f1e187]: 临时资料
+                - generic [ref=f1e188]: 1 MB
+              - generic [ref=f1e191]:
+                - generic [ref=f1e192]: 可清理
+                - generic [ref=f1e193]: 临时存放的资料，几乎不占地方，删了会自己回来。
+          - article [ref=f1e194]:
+            - button "系统更新包 456 KB 可清理 系统更新的临时文件，几乎不占地方，可清理。" [ref=f1e195] [cursor=pointer]:
+              - generic [ref=f1e196]:
+                - generic [ref=f1e197]: 系统更新包
+                - generic [ref=f1e198]: 456 KB
+              - generic [ref=f1e201]:
+                - generic [ref=f1e202]: 可清理
+                - generic [ref=f1e203]: 系统更新的临时文件，几乎不占地方，可清理。
+          - article [ref=f1e204]:
+            - button "系统分析记录 4 KB 可清理 系统统计记录，占得很少，可自行清理。" [ref=f1e205] [cursor=pointer]:
+              - generic [ref=f1e206]:
+                - generic [ref=f1e207]: 系统分析记录
+                - generic [ref=f1e208]: 4 KB
+              - generic [ref=f1e211]:
+                - generic [ref=f1e212]: 可清理
+                - generic [ref=f1e213]: 系统统计记录，占得很少，可自行清理。
+      - contentinfo [ref=f1e214]:
+        - generic [ref=f1e215]:
+          - generic [ref=f1e217]: 805 处路径没权限读取，统计可能不完整
+          - button "去授权" [ref=f1e218] [cursor=pointer]
+        - generic [ref=f1e219]: 只报告 · 不删除 · 所有操作都需要你自己确认
+  - generic [ref=f1e221]: 弹层内容区为实色底，背后的组件文字不会透上来
+  - generic "设计稿控制" [ref=f1e222]:
+    - button "关闭弹层" [ref=f1e223] [cursor=pointer]
+    - button "现在占用" [ref=f1e225] [cursor=pointer]
+    - button "最近增长" [ref=f1e226] [cursor=pointer]
+    - button "展开第一条" [ref=f1e228] [cursor=pointer]
+    - button "重置" [ref=f1e229] [cursor=pointer]

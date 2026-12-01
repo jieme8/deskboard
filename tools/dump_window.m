@@ -38,11 +38,6 @@ static id Pref(NSString *key) {
     return CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key, domain));
 }
 
-static NSString *PrefString(NSString *key) {
-    id v = Pref(key);
-    return [v isKindOfClass:[NSString class]] ? v : nil;
-}
-
 static NSDictionary *PrefDict(NSString *key) {
     id v = Pref(key);
     return [v isKindOfClass:[NSDictionary class]] ? v : nil;
@@ -135,16 +130,17 @@ int main(int argc, const char *argv[]) {
         Say(screens.count > 0, @"检出 %lu 块屏幕", (unsigned long)screens.count);
         CGFloat mainH = screens.firstObject.frame.size.height;
         // 位置存档按"屏 × 分辨率"分档，期望位置要跟窗口所在的那块屏对齐
-        DeskPlaceStore *store = [[DeskPlaceStore alloc] initWithDictionary:PrefDict(@"DeskBoardPlaces")
-                                                              defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindPanel)];
         DeskPlaceStore *mstore = [[DeskPlaceStore alloc] initWithDictionary:PrefDict(@"DeskBoardMonitorPlaces")
                                                                defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindMonitor)];
         DeskPlaceStore *cstore = [[DeskPlaceStore alloc] initWithDictionary:PrefDict(@"DeskBoardCreditsPlaces")
                                                                defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindCredits)];
+        DeskPlaceStore *dstore = [[DeskPlaceStore alloc] initWithDictionary:PrefDict(@"DeskBoardDiskPlaces")
+                                                                defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindDisk)];
         DeskPlaceStore *pstore = [[DeskPlaceStore alloc] initWithDictionary:PrefDict(@"DeskBoardPayPlaces")
                                                                defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindPay)];
-        printf("配置：位置存档 卡片 %lu 档 / 签到 %lu 档 / 金钱 %lu 档（按屏 × 点分辨率分键）\n",
-               (unsigned long)store.count, (unsigned long)cstore.count, (unsigned long)pstore.count);
+        printf("配置：位置存档 监视器 %lu 档 / 签到 %lu 档 / 金钱 %lu 档 / 磁盘 %lu 档（按屏 × 点分辨率分键）\n",
+               (unsigned long)mstore.count, (unsigned long)cstore.count,
+               (unsigned long)pstore.count, (unsigned long)dstore.count);
 
         NSArray<NSDictionary *> *mine;
         if (expectHidden) {
@@ -153,7 +149,7 @@ int main(int argc, const char *argv[]) {
             mine = WindowsOf(l, owner);
             CFRelease(l);
         } else {
-            mine = WaitForWindows(owner, screens.count, 8.0);
+            mine = WaitForWindows(owner, screens.count * 4, 8.0);
         }
 
         if (mine.count == 0) {
@@ -178,7 +174,7 @@ int main(int argc, const char *argv[]) {
             return gFail ? 1 : 0;
         }
 
-        // 变形时 App 会养一个从不上屏的离屏素材窗（_sourceHost），它不是第二张卡片；
+        // 变形时 App 会养一个从不上屏的离屏素材窗（_sourceHost），它不是第二个组件窗口；
         // 坐标胶囊（300×26）矮、悬停气泡（240×192）窄，最小那块组件也有 272 宽，按尺寸排除。
         NSMutableArray *shown = [NSMutableArray array], *hidden = [NSMutableArray array];
         for (NSDictionary *d in mine) {
@@ -199,25 +195,22 @@ int main(int argc, const char *argv[]) {
             return 1;
         }
 
-        // 卡片 272、监视器 560（简略 272；竖排 288×534，带 GPU 榜 288×663）。
-        // 简略监视器和卡片同尺寸，宽度不能再分家：先看窗口标题，再按两块各自的位置存档对距离。
-        const NSSize kCardSize = { 272.0, 142.0 };
+        // 监视器 560（简略 272；竖排 288×570，带 GPU 榜 288×699）。
         BOOL monitorCompact = [Pref(@"DeskBoardMonitorCompact") boolValue];
         BOOL monitorVertical = [Pref(@"DeskBoardMonitorVertical") boolValue];
         id monitorGPUPref = Pref(@"DeskBoardMonitorGPU");
         BOOL monitorGPU = monitorGPUPref ? [monitorGPUPref boolValue] : YES;
-        // 完整监视器 560×374：卡面内置总量临界条后从 330 长高，须与 monitor_view.m 的卡片尺寸一致。
         NSSize kMonitorSize;
         if (monitorCompact) {
             kMonitorSize = monitorVertical ? (NSSize){ 272.0, 268.0 } : (NSSize){ 272.0, 142.0 };
         } else if (monitorVertical) {
-            kMonitorSize = (NSSize){ 288.0, monitorGPU ? 663.0 : 534.0 };
+            kMonitorSize = (NSSize){ 288.0, (monitorGPU ? 699.0 : 570.0) };
         } else {
-            kMonitorSize = (NSSize){ 560.0, 374.0 };
+            kMonitorSize = (NSSize){ 560.0, 398.0 };
         }
-        const NSSize kCreditsSize = { 700.0, 132.0 };
-        // 金钱卡 2026-11-20 从 142 长到 152（上下各让出 10pt 边距），须与 pay_view.m kPayViewHeight 一致。
-        const NSSize kPaySize = { 272.0, 152.0 };
+        const NSSize kCreditsSize = { 868.0, 132.0 };
+        const NSSize kPaySize = { 272.0, 164.0 };
+        const NSSize kDiskSize = { 272.0, 164.0 };
         const double kWarpPad = 60.0;
 
         NSScreen *(^hostOf)(NSRect) = ^NSScreen *(NSRect b) {
@@ -226,8 +219,7 @@ int main(int argc, const char *argv[]) {
             }
             return nil;
         };
-        // 按「角 + 距边」存档复算卡片在 CG 坐标（左上原点）里的落点；和 App 的 AppKit 公式是同一套。
-        NSRect (^expectedCardRect)(DeskPlaceStore *, NSSize, NSScreen *) =
+        NSRect (^expectedRect)(DeskPlaceStore *, NSSize, NSScreen *) =
             ^NSRect(DeskPlaceStore *st, NSSize card, NSScreen *sc) {
             NSRect vis = ToCG(sc.visibleFrame, mainH);
             DeskPlace p = [st placeForScreen:sc];
@@ -239,46 +231,45 @@ int main(int argc, const char *argv[]) {
         };
         double (^distToPlace)(DeskPlaceStore *, NSSize, NSRect, NSScreen *) =
             ^double(DeskPlaceStore *st, NSSize card, NSRect r, NSScreen *sc) {
-            NSRect want = expectedCardRect(st, card, sc);
+            NSRect want = expectedRect(st, card, sc);
             CGFloat padX = MAX(0.0, (r.size.width - card.width) / 2.0);
             CGFloat padY = MAX(0.0, (r.size.height - card.height) / 2.0);
             NSRect body = NSInsetRect(r, padX, padY);
             return hypot(body.origin.x - want.origin.x, body.origin.y - want.origin.y);
         };
 
-        NSMutableArray *cards = [NSMutableArray array];
         NSMutableArray *credits = [NSMutableArray array];
         NSMutableArray *mons = [NSMutableArray array];
         NSMutableArray *pays = [NSMutableArray array];
+        NSMutableArray *disks = [NSMutableArray array];
         for (NSDictionary *d in mine) {
             NSRect r = RectOf(d[@"kCGWindowBounds"]);
             double w = r.size.width;
-            BOOL cardSized = fabs(w - kCardSize.width) <= 2.0
-                          || fabs(w - (kCardSize.width + kWarpPad * 2)) <= 2.0;
-            BOOL monitorDistinct = fabs(kMonitorSize.width - kCardSize.width) > 2.0;
+            BOOL monitorDistinct = fabs(kMonitorSize.width - 272.0) > 2.0;
             BOOL monitorSized = fabs(w - kMonitorSize.width) <= 2.0
                              || fabs(w - (kMonitorSize.width + kWarpPad * 2)) <= 2.0;
             if (fabs(w - kCreditsSize.width) <= 2.0) {
                 [credits addObject:d];
             } else if (monitorDistinct && monitorSized) {
                 [mons addObject:d];
-            } else if (cardSized) {
-                // 简略监视器和卡片同尺寸（272×142，变形都是 392×262）。标题拿不到时，
-                // 用两块各自的摆位存档算落点，谁近算谁 —— 宽度这条路在这时已经完全失效。
+            } else if (fabs(w - 272.0) <= 2.0 || fabs(w - (272.0 + kWarpPad * 2)) <= 2.0) {
                 NSString *wn = d[@"kCGWindowName"];
                 BOOL isMonitor = [wn isKindOfClass:[NSString class]] && [wn containsString:@"活动监视器"];
                 BOOL isPay = [wn isKindOfClass:[NSString class]] && [wn containsString:@"金钱计数器"];
+                BOOL isDisk = [wn isKindOfClass:[NSString class]] && [wn containsString:@"磁盘空间"];
                 NSScreen *host = hostOf(r);
-                if (!isMonitor && !isPay && host) {
-                    double dc = distToPlace(store, kCardSize, r, host);
+                if (!isMonitor && !isPay && !isDisk && host) {
                     double dm = distToPlace(mstore, kMonitorSize, r, host);
                     double dp = distToPlace(pstore, kPaySize, r, host);
-                    if (dp + 1.0 < MIN(dc, dm)) isPay = YES;
-                    else if (dm + 1.0 < dc) isMonitor = YES;
+                    double dd = distToPlace(dstore, kDiskSize, r, host);
+                    if (dp + 1.0 < MIN(dm, dd)) isPay = YES;
+                    else if (dd + 1.0 < MIN(dm, dp)) isDisk = YES;
+                    else if (dm + 1.0 < MIN(dp, dd)) isMonitor = YES;
                 }
-                if (isPay) [pays addObject:d];
+                if (isDisk) [disks addObject:d];
+                else if (isPay) [pays addObject:d];
                 else if (isMonitor) [mons addObject:d];
-                else [cards addObject:d];
+                else printf("⚠ 无法识别的 272pt 桌面层窗口 %.0fx%.0f\n", w, r.size.height);
             } else {
                 printf("⚠ 未知宽度的桌面层窗口 %.0fx%.0f\n", w, r.size.height);
             }
@@ -343,44 +334,12 @@ int main(int argc, const char *argv[]) {
             for (NSDictionary *d in pays) checkWidget(@"金钱计数器", pstore, d, kPaySize, NO, NO);
         }
 
-        Say(cards.count == screens.count, @"每屏一个卡片窗口：检出 %lu / 屏幕 %lu",
-            (unsigned long)cards.count, (unsigned long)screens.count);
-
-        for (NSDictionary *d in cards) {
-            NSRect b = RectOf(d[@"kCGWindowBounds"]);
-            NSInteger layer = [d[@"kCGWindowLayer"] integerValue];
-            printf("窗口 bounds=(%.0f, %.0f) %.0fx%.0f\n", b.origin.x, b.origin.y, b.size.width, b.size.height);
-            Say(layer == kLayerDesktop, @"层级=%ld 正是桌面图标层（所有普通窗口是 0，都在它之上）", (long)layer);
-            Say([d[@"kCGWindowIsOnscreen"] boolValue], @"处于上屏状态");
-
-            NSScreen *host = nil;
-            for (NSScreen *s in screens) {
-                if (NSPointInRect(NSMakePoint(NSMidX(b), NSMidY(b)), ToCG(s.frame, mainH))) { host = s; break; }
-            }
-            Say(host != nil, @"窗口落在某块屏幕范围内");
-            if (!host) continue;
-
-            NSRect vis = ToCG(host.visibleFrame, mainH);   // visibleFrame 已排除菜单栏与 Dock
-            // 变形（或正在调角）时窗口比卡片外扩一圈，先把窗口撑回卡片矩形再比
-            NSString *quad = PrefString(@"DeskBoardQuad");
-            double pad = (quad && ![quad isEqualToString:@"0,0;0,0;0,0;0,0"]) ? 60.0 : 0.0;
-            double tol = pad > 0 ? 8.0 : 2.0;
-            NSRect cb = NSInsetRect(b, pad, pad);
-
-            // 期望位置从"这块屏这个分辨率"的存档里取（含同屏兜底），和 App 同一套规则。
-            // 注意是"比该对齐的那条横边"，不是照抄 App 的还原公式：b 和 vis 已经是
-            // 左上原点，y 轴和 App 的左下原点相反。
-            DeskPlace p = [store placeForScreen:host];
-            double cardW = 272.0;   // panel_view.m 的 kDeskPanelWidth
-            CGFloat x = (p.corner == 1 || p.corner == 3) ? NSMaxX(vis) - cardW - p.dx : vis.origin.x + p.dx;
-            CGFloat edgeY = (p.corner >= 2) ? NSMaxY(vis) - p.dy : vis.origin.y + p.dy;   // 该对齐的那条横边
-            CGFloat gotY  = (p.corner >= 2) ? NSMaxY(cb) : cb.origin.y;
-            Say(fabs(cb.origin.x - x) <= tol && fabs(gotY - edgeY) <= tol,
-                @"对齐 %@ 角（档 %@）：期望卡片 x=%.0f 横边=%.0f，实测 x=%.0f 横边=%.0f（偏差 %+.1f, %+.1f）",
-                CornerName(p.corner), [store keyForScreen:host] ?: @"?", x, edgeY, cb.origin.x, gotY, cb.origin.x - x, gotY - edgeY);
-            Say(fabs(b.size.width - (cardW + pad * 2)) <= tol,
-                @"窗口宽 %.0fpt（卡片 %.0f%@）", b.size.width, cardW,
-                pad > 0 ? @" + 两侧 60 变形余量" : @"");
+        if ([Pref(@"DeskBoardDiskHidden") boolValue]) {
+            printf("⚠ 磁盘空间用户已隐藏，跳过位置校验\n");
+        } else {
+            Say(disks.count == screens.count, @"每屏一个磁盘空间窗口：检出 %lu / 屏幕 %lu",
+                (unsigned long)disks.count, (unsigned long)screens.count);
+            for (NSDictionary *d in disks) checkWidget(@"磁盘空间", dstore, d, kDiskSize, NO, NO);
         }
 
         printf("\n%d 项通过，%d 项失败\n", gPass, gFail);

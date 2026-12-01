@@ -1,0 +1,967 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeskBoard · 磁盘空间 · 第 5 块组件 Demo</title>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",Arial,sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,Monaco,monospace;
+
+  /* 角色色：与 palette.m 的 MacGlass 档逐值对应（落地时直接取 DeskPalette） */
+  --title:rgba(228,238,250,.66);
+  --primary:rgba(243,247,253,.94);
+  --label:rgba(228,238,250,.66);
+  --footer:rgba(210,224,242,.44);
+  --hair:rgba(255,255,255,.14);
+  --sep:rgba(255,255,255,.10);
+  --track:rgba(255,255,255,.14);
+  --accent:#9FD8F5;
+  --clean:#A9E3B8;      /* p.down  */
+  --confirm:#F2CB86;    /* p.high  */
+  --keep:rgba(210,224,242,.44); /* p.unknown */
+  --crit:#F7A39B;
+
+  --ai:#C9B8FF;
+  --amber:#FFB020;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:#05080f}
+body{font-family:var(--font);color:var(--primary);overflow-x:hidden;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+::selection{background:rgba(201,184,255,.3)}
+
+/* 壁纸当主角：铺满、轻压暗、极淡颗粒 */
+.wallpaper{position:fixed;inset:0;background:url('bg.jpg') center/cover no-repeat;filter:saturate(.9) brightness(.7);transform:scale(1.02);z-index:0}
+.wallpaper::after{content:"";position:absolute;inset:0;background:
+  radial-gradient(120% 90% at 78% 22%,rgba(3,9,20,.05),rgba(3,9,20,.42)),
+  linear-gradient(180deg,rgba(3,9,20,.24),rgba(3,9,20,.5))}
+.grain{position:fixed;inset:0;pointer-events:none;opacity:.14;z-index:1;
+  background-image:radial-gradient(rgba(255,255,255,.22) .5px,transparent .7px);background-size:4px 4px;mix-blend-mode:soft-light}
+
+.demo{position:relative;z-index:2;min-height:100vh;padding-bottom:56px}
+.topbar{position:sticky;top:0;z-index:80;display:flex;align-items:center;gap:16px;padding:12px 26px;
+  background:rgba(4,10,20,.72);backdrop-filter:blur(22px) saturate(1.15);-webkit-backdrop-filter:blur(22px) saturate(1.15);
+  border-bottom:.5px solid rgba(201,184,255,.14)}
+.brand{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:650;letter-spacing:.02em;white-space:nowrap}
+.brand-mark{width:7px;height:7px;border-radius:2px;background:var(--ai);box-shadow:0 0 12px rgba(201,184,255,.75)}
+.brand small{font:600 9px/1 var(--mono);color:#9C8DBD;letter-spacing:.16em}
+.top-title{font-size:11px;color:#9FB8C8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top-status{margin-left:auto;display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.chip{font:600 9px/1 var(--mono);letter-spacing:.08em;color:#B8CCD8;padding:5px 8px;border-radius:20px;
+  border:.5px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);white-space:nowrap}
+.chip b{color:#EDF7FF;font-weight:600}
+.chip.warn{color:#FFD9A8;border-color:rgba(255,176,32,.34);background:rgba(255,176,32,.08)}
+.chip.ok{color:#BFF0D4;border-color:rgba(169,227,184,.3);background:rgba(169,227,184,.08)}
+
+/* ---------- 舞台 ---------- */
+main{max-width:1500px;margin:0 auto;padding:0 26px}
+.stage{position:relative;min-height:calc(100vh - 52px);display:grid;grid-template-columns:322px 1fr;
+  gap:34px;align-items:center;padding:34px 0 40px}
+.scene-label{position:absolute;left:26px;top:22px;display:flex;align-items:center;gap:8px;
+  font:600 9px/1 var(--mono);letter-spacing:.15em;color:#C3D8E4;text-shadow:0 1px 5px #000}
+.scene-label i{width:5px;height:5px;border-radius:1px;background:var(--accent);box-shadow:0 0 7px rgba(159,216,245,.7)}
+
+.story{position:relative;align-self:center;padding:19px 19px 17px;border-radius:16px;
+  background:linear-gradient(180deg,rgba(8,22,40,.82),rgba(4,15,30,.74));border:.5px solid rgba(201,184,255,.2);
+  box-shadow:0 22px 55px rgba(0,0,0,.34),inset 0 1px rgba(255,255,255,.04);
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);animation:rise .55s ease-out}
+/* 入场动画只做位移：opacity 一律不碰。
+   带 opacity 的关键帧在 headless / 减少动效下会把面板卡在半透明，必须避免 */
+@keyframes rise{from{transform:translateY(14px)}to{transform:none}}
+.story-kicker{display:flex;align-items:center;justify-content:space-between;font:600 8.5px/1 var(--mono);letter-spacing:.15em;color:#9C8DBD}
+.story-kicker span:last-child{color:#7F9BAD;letter-spacing:.06em}
+.story h1{margin:12px 0 8px;font-size:21px;line-height:1.28;font-weight:640;letter-spacing:-.025em;color:#EDF9FF}
+.story p{margin:0;font-size:11.5px;line-height:1.78;color:#A8C1D0}
+.story p b{color:#E4F5FF;font-weight:600}
+.story-metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:15px}
+.story-metric{padding:10px 11px;border:.5px solid rgba(255,255,255,.12);border-radius:10px;background:rgba(255,255,255,.04)}
+.story-metric label{display:block;font-size:8.5px;color:#8AA6B8;margin-bottom:5px}
+.story-metric b{font:600 17px/1 var(--mono);color:#E9F7FF;letter-spacing:-.04em}
+.story-metric b em{font-size:9px;font-style:normal;color:#8FAAB9;letter-spacing:0;margin-left:3px}
+.story-foot{display:flex;align-items:center;gap:7px;margin-top:13px;padding-top:11px;border-top:.5px solid rgba(255,255,255,.1);font-size:9px;color:#8AA6B8}
+.story-foot i{width:5px;height:5px;border-radius:50%;background:var(--ai);box-shadow:0 0 6px rgba(201,184,255,.6)}
+
+.deck{margin-top:14px;padding:15px;border-radius:16px;
+  background:linear-gradient(180deg,rgba(7,20,37,.9),rgba(3,13,27,.88));border:.5px solid rgba(255,255,255,.14);
+  box-shadow:0 22px 60px rgba(0,0,0,.4),inset 0 1px rgba(255,255,255,.04);
+  backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);animation:rise .65s .08s ease-out}
+.deck-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:11px}
+.deck-head b{font-size:11px;font-weight:650;letter-spacing:.03em}
+.deck-head span{font:600 8px/1 var(--mono);color:#8AA6B8;letter-spacing:.1em}
+.scenario-list{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.scenario-btn{display:flex;align-items:center;gap:8px;min-height:34px;padding:7px 9px;border:.5px solid rgba(255,255,255,.12);
+  border-radius:9px;background:rgba(255,255,255,.035);text-align:left;transition:.18s ease}
+.scenario-btn:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.24)}
+.scenario-btn.active{background:rgba(201,184,255,.14);border-color:rgba(201,184,255,.46);box-shadow:inset 0 0 18px rgba(201,184,255,.05)}
+.scenario-btn kbd{display:grid;place-items:center;width:17px;height:17px;flex:none;border:.5px solid rgba(255,255,255,.12);
+  border-radius:4px;background:rgba(0,0,0,.18);font:600 8px/1 var(--mono);color:#8FAAB9}
+.scenario-btn.active kbd{color:#E9E0FF;border-color:rgba(201,184,255,.35)}
+.scenario-btn em{font-style:normal;font-size:10px;color:#C4D9E6}
+.scenario-btn.active em{color:#F1EBFF}
+.deck-note{margin-top:10px;font-size:9.5px;line-height:1.65;color:#7F9BAD}
+.deck-note b{color:#C4D9E6;font-weight:600}
+
+/* ---------- 展示区 ---------- */
+.showcase{display:flex;align-items:center;justify-content:center;gap:44px;flex-wrap:wrap;padding:40px 0 20px}
+.widget-wrap{position:relative}
+.size-tag{position:absolute;left:0;top:-24px;font:600 9px/1 var(--mono);color:#9FB8C8;letter-spacing:.1em}
+.size-tag::after{content:"";position:absolute;left:0;top:-8px;width:100%;height:1px;background:rgba(255,255,255,.18)}
+.dim-line{position:absolute;pointer-events:none;border:.5px dashed rgba(255,255,255,.22)}
+.dim-line.v{top:0;bottom:0;width:0;border-width:0 0 0 .5px}
+.dim-line.h{left:0;right:0;height:0;border-width:.5px 0 0 0}
+.dim-label{position:absolute;font:600 8.5px/1 var(--mono);color:rgba(200,220,235,.65);background:rgba(4,10,20,.7);padding:2px 5px;border-radius:3px}
+
+/* ---------- 组件本体（MacGlass 烟熏玻璃） ---------- */
+.widget{position:relative;width:272px;height:188px;padding:14px 16px 12px;border-radius:16px;
+  background:linear-gradient(180deg,rgba(10,18,30,.34),rgba(8,14,26,.24));
+  border:.5px solid var(--hair);
+  box-shadow:0 20px 46px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.05);
+  backdrop-filter:blur(20px) saturate(1.06);-webkit-backdrop-filter:blur(20px) saturate(1.06);
+  color:var(--primary);display:flex;flex-direction:column;gap:0}
+.w-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.w-vol{display:flex;align-items:center;gap:6px;min-width:0}
+.w-dot{width:7px;height:7px;border-radius:2px;background:var(--accent);box-shadow:0 0 8px rgba(159,216,245,.7);flex:none}
+.w-name{font-size:12.5px;font-weight:620;letter-spacing:.01em;color:var(--primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.w-sub{margin-top:3px;font:500 9px/1 var(--mono);color:var(--footer);letter-spacing:.02em;white-space:nowrap}
+.w-pct{text-align:right;flex:none}
+.w-pct b{font:600 19px/1 var(--mono);letter-spacing:-.045em;color:var(--primary)}
+.w-pct em{display:block;margin-top:3px;font-style:normal;font:600 8px/1 var(--mono);color:var(--footer);letter-spacing:.1em}
+.w-pct em.up{color:var(--clean);letter-spacing:.04em}
+
+.w-bar{position:relative;height:6px;margin-top:8px;border-radius:3px;background:var(--track);overflow:hidden;flex:none}
+.w-bar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:var(--accent);opacity:.92}
+.w-bar u{position:absolute;top:0;bottom:0;border-radius:3px;background:repeating-linear-gradient(135deg,rgba(255,255,255,.42) 0 3px,rgba(255,255,255,.14) 3px 6px)}
+
+.w-tier{display:flex;height:7px;margin-top:6px;border-radius:3.5px;overflow:hidden;background:rgba(255,255,255,.08);flex:none}
+.w-tier i{display:block;height:100%}
+.w-tier .t-clean{background:var(--clean)}
+.w-tier .t-confirm{background:var(--confirm)}
+.w-tier .t-keep{background:rgba(210,224,242,.34)}
+.w-tier .t-pend{background:rgba(255,255,255,.07)}
+
+/* 图例固定两行两列：场景切换时高度不跳 */
+.w-legend{display:grid;grid-template-columns:1fr 1fr;gap:5px 8px;margin-top:8px}
+.leg{display:flex;align-items:center;gap:4px;font:500 9px/1 var(--mono);color:var(--label);white-space:nowrap;min-width:0}
+.leg i{width:5px;height:5px;border-radius:1.5px;flex:none}
+.leg span{overflow:hidden;text-overflow:ellipsis}
+.leg.clean i{background:var(--clean)} .leg.confirm i{background:var(--confirm)}
+.leg.keep i{background:rgba(210,224,242,.44)} .leg.pend i{background:rgba(255,255,255,.18)}
+.leg b{font-weight:600;color:var(--primary)}
+.leg.warn{color:#FFD9A8;cursor:pointer}
+.leg.warn i{background:var(--amber);box-shadow:0 0 6px rgba(255,176,32,.6)}
+
+.w-warn span{font-size:9px;color:#FFD9A8;flex:1;line-height:1.4}
+.w-warn b{display:block;font:600 8.5px/1 var(--mono);color:#FFE3B0;padding:3px 6px;border-radius:4px;
+  background:rgba(255,176,32,.16);border:.5px solid rgba(255,176,32,.34);white-space:nowrap}
+
+.w-list{margin-top:7px;display:flex;flex-direction:column;gap:0;flex:none}
+.w-row{display:flex;align-items:center;gap:6px;height:16px;position:relative;padding-left:8px}
+.w-row::before{content:"";position:absolute;left:0;top:2px;bottom:2px;width:2px;border-radius:1px;background:var(--rc,rgba(255,255,255,.16))}
+.w-row.k-clean{--rc:var(--clean)} .w-row.k-confirm{--rc:var(--confirm)} .w-row.k-keep{--rc:rgba(210,224,242,.5)}
+.w-row.k-pend{--rc:rgba(255,255,255,.18)}
+.w-row .nm{flex:1;min-width:0;font:500 10px/1.3 var(--font);color:var(--label);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.w-row .sz{font:600 10px/1 var(--mono);color:var(--primary);letter-spacing:-.02em;flex:none}
+.w-row .dot{width:5px;height:5px;border-radius:1.5px;flex:none}
+.w-row .dot.clean{background:var(--clean)} .w-row .dot.confirm{background:var(--confirm)}
+.w-row .dot.keep{background:rgba(210,224,242,.44)} .w-row .dot.pend{background:rgba(255,255,255,.18)}
+.w-empty{margin-top:9px;font-size:10px;color:var(--footer);line-height:1.6}
+
+.w-foot{margin-top:auto;padding-top:8px;border-top:.5px solid var(--sep);display:flex;align-items:center;gap:8px;
+  font:500 8.5px/1 var(--mono);color:var(--footer);letter-spacing:.04em}
+.w-foot .st{display:flex;align-items:center;gap:5px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.w-foot .st i{width:4px;height:4px;border-radius:50%;background:var(--clean);box-shadow:0 0 6px rgba(169,227,184,.7);flex:none}
+.w-foot .st.run i{background:var(--accent);box-shadow:0 0 6px rgba(159,216,245,.8);animation:pulse 1.4s infinite}
+.w-foot .st.run i{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
+.w-foot .rt{margin-left:auto;flex:none;white-space:nowrap}
+.w-prog{position:relative;flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,.1);overflow:hidden;min-width:40px}
+.w-prog i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--accent);opacity:.85}
+
+/* ---------- 明细浮层 ---------- */
+.detail{width:300px;border-radius:14px;padding:13px 14px 12px;
+  background:linear-gradient(180deg,rgba(9,20,34,.86),rgba(5,12,24,.8));
+  border:.5px solid rgba(255,255,255,.13);box-shadow:0 24px 60px rgba(0,0,0,.46),inset 0 1px rgba(255,255,255,.04);
+  backdrop-filter:blur(22px) saturate(1.08);-webkit-backdrop-filter:blur(22px) saturate(1.08);
+  animation:rise .6s .1s ease-out}
+.d-head{display:flex;align-items:center;gap:8px;padding-bottom:9px;border-bottom:.5px solid var(--sep)}
+.d-head b{font-size:11.5px;font-weight:650;letter-spacing:.02em;flex:none}
+.d-head span{font:600 8.5px/1 var(--mono);color:var(--footer);letter-spacing:.08em;margin-left:auto}
+/* 说人话 / 看技术 —— 同一批结论，两种讲法 */
+.d-mode{display:flex;gap:0;margin-left:auto;border:.5px solid rgba(255,255,255,.14);border-radius:6px;overflow:hidden;flex:none}
+.d-mode button{font:600 8.5px/1 var(--mono);letter-spacing:.06em;color:#8FAAB9;padding:4px 7px;background:transparent}
+.d-mode button.on{color:#0E1A26;background:rgba(159,216,245,.85)}
+.d-mode button:hover:not(.on){color:#DCEFF9;background:rgba(255,255,255,.07)}
+
+/* 一句话总览：模型写的白话结论 */
+.d-note{display:block;margin-top:7px;font:600 8px/1 var(--mono);letter-spacing:.1em;color:var(--footer);text-align:right}
+.d-sum{display:none;margin-top:9px;padding:9px 10px;border-radius:9px;
+  background:linear-gradient(180deg,rgba(159,216,245,.10),rgba(159,216,245,.045));
+  border:.5px solid rgba(159,216,245,.26)}
+.d-sum.on{display:block}
+.d-sum label{display:block;font:600 8px/1 var(--mono);letter-spacing:.14em;color:#9FD8F5;margin-bottom:5px}
+.d-sum p{margin:0;font-size:10.5px;line-height:1.72;color:#E4F3FB}
+
+/* 大白话正文 */
+.d-plain{margin-top:5px;font-size:10.5px;line-height:1.68;color:#D6E8F2}
+/* 档位配色落到每一行：左边色条 + 档位标签，扫一眼就知道哪条要紧 */
+.d-item{position:relative;padding-left:9px}
+.d-item::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;border-radius:1px;background:var(--rc,rgba(255,255,255,.16))}
+.d-group[data-k="clean"]{--rc:var(--clean)} .d-group[data-k="confirm"]{--rc:var(--confirm)}
+.d-group[data-k="keep"]{--rc:rgba(210,224,242,.5)}
+.d-tag{flex:none;font:600 8px/1 var(--mono);letter-spacing:.04em;padding:3px 5px;border-radius:4px;white-space:nowrap}
+.d-tag.clean{color:#0F241A;background:var(--clean)}
+.d-tag.confirm{color:#2B1D06;background:var(--confirm)}
+.d-tag.keep{color:rgba(228,238,250,.9);background:rgba(210,224,242,.22)}
+.d-tech{margin-top:4px;font:500 8.5px/1.4 var(--mono);color:var(--footer);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.d-why{margin-top:3px;font-size:9px;line-height:1.5;color:#A8C1D0}
+.d-banner{display:none;align-items:center;gap:7px;margin-top:9px;padding:7px 8px;border-radius:8px;
+  background:rgba(255,176,32,.09);border:.5px solid rgba(255,176,32,.28)}
+.d-banner.on{display:flex}
+.d-banner i{width:6px;height:6px;border-radius:1.6px;background:#FFB020;flex:none;box-shadow:0 0 7px rgba(255,176,32,.6)}
+.d-banner span{flex:1;font-size:9px;line-height:1.45;color:#FFD9A8}
+.d-banner button{font:600 8px/1 var(--mono);letter-spacing:.05em;color:#FFE3B0;padding:4px 7px;border-radius:5px;
+  background:rgba(255,176,32,.16);border:.5px solid rgba(255,176,32,.34);white-space:nowrap}
+.d-banner button:hover{background:rgba(255,176,32,.26)}
+.d-scroll{max-height:392px;overflow:auto;margin-top:4px;padding-right:4px;
+  -webkit-mask-image:linear-gradient(180deg,#000 0,#000 calc(100% - 26px),transparent 100%);
+  mask-image:linear-gradient(180deg,#000 0,#000 calc(100% - 26px),transparent 100%)}
+.d-scroll::-webkit-scrollbar{width:5px}
+.d-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:3px}
+.d-group{margin-top:10px}
+.d-group.hide{display:none}
+.d-gtitle{display:flex;align-items:center;gap:6px;font:600 9px/1 var(--mono);letter-spacing:.08em}
+.d-gtitle i{width:6px;height:6px;border-radius:1.6px;flex:none}
+.d-gtitle.clean{color:var(--clean)} .d-gtitle.clean i{background:var(--clean);box-shadow:0 0 7px rgba(169,227,184,.6)}
+.d-gtitle.confirm{color:var(--confirm)} .d-gtitle.confirm i{background:var(--confirm);box-shadow:0 0 7px rgba(242,203,134,.6)}
+.d-gtitle.keep{color:rgba(210,224,242,.6)} .d-gtitle.keep i{background:rgba(210,224,242,.44)}
+.d-gtitle em{margin-left:auto;font-style:normal;color:var(--footer)}
+.d-item{padding:7px 0 7px 2px;border-bottom:.5px solid rgba(255,255,255,.06)}
+.d-item:last-child{border-bottom:none}
+.d-i1{display:flex;align-items:center;gap:7px}
+.d-i1 .nm{font:600 10.5px/1.2 var(--font);color:var(--primary);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.d-i1 .sz{font:600 10px/1 var(--mono);color:var(--primary);letter-spacing:-.02em;flex:none}
+.d-i2{margin-top:4px;font:500 8.5px/1.35 var(--mono);color:var(--footer);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.d-i3{margin-top:3px;font-size:9px;line-height:1.5;color:#A8C1D0}
+.d-act{display:flex;gap:5px;margin-top:5px}
+.d-act button{font:600 8px/1 var(--mono);letter-spacing:.05em;color:#9FB8C8;padding:3px 6px;border-radius:4px;
+  border:.5px solid rgba(255,255,255,.12);background:rgba(255,255,255,.035)}
+.d-act button:hover{color:#E9F7FF;border-color:rgba(255,255,255,.28);background:rgba(255,255,255,.09)}
+/* 现在 / 最近多了什么 —— 两个问题分开答 */
+.d-tabs{display:flex;gap:0;margin-top:9px;border:.5px solid rgba(255,255,255,.13);border-radius:7px;overflow:hidden}
+.d-tabs button{flex:1;font:600 9px/1 var(--mono);letter-spacing:.06em;color:#8FAAB9;padding:6px 0;background:transparent}
+.d-tabs button.on{color:#0E1A26;background:rgba(159,216,245,.85)}
+.d-tabs button:hover:not(.on){color:#DCEFF9;background:rgba(255,255,255,.07)}
+
+/* 增长视图 */
+.g-hero{margin-top:10px;padding:11px 12px;border-radius:10px;
+  background:linear-gradient(180deg,rgba(169,227,184,.14),rgba(169,227,184,.05));
+  border:.5px solid rgba(169,227,184,.3)}
+.g-hero label{display:block;font:600 8px/1 var(--mono);letter-spacing:.14em;color:#A9E3B8;margin-bottom:6px}
+.g-hero b{font:600 26px/1 var(--mono);letter-spacing:-.045em;color:#BFF3D2}
+.g-hero b em{font-size:11px;font-style:normal;letter-spacing:0;margin-left:4px;color:rgba(191,243,210,.75)}
+.g-hero p{margin:7px 0 0;font-size:10.5px;line-height:1.7;color:#DCEDE3}
+.g-row{display:block;padding:7px 0 7px 9px;position:relative;border-bottom:.5px solid rgba(255,255,255,.06)}
+.g-row:last-child{border-bottom:none}
+.g-row::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;border-radius:1px;background:var(--rc,rgba(255,255,255,.16))}
+.g-row.grow{--rc:var(--clean)}
+.g-row.shrink{--rc:var(--crit)}
+.g-i1{display:flex;align-items:center;gap:7px}
+.g-i1 .nm{font-size:10.5px;font-weight:600;color:var(--primary);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-i1 .dl{font:600 10.5px/1 var(--mono);letter-spacing:-.02em;flex:none}
+.g-i1 .dl.up{color:var(--clean)} .g-i1 .dl.down{color:var(--crit)}
+.g-plain{margin-top:4px;font-size:9.5px;line-height:1.6;color:#A8C1D0}
+.g-note{margin-top:10px;padding-top:9px;border-top:.5px solid var(--sep);font-size:8.5px;line-height:1.6;color:var(--footer)}
+.g-note b{color:#C4D9E6;font-weight:600}
+
+.d-foot{margin-top:10px;padding-top:9px;border-top:.5px solid var(--sep);display:flex;align-items:center;gap:6px;
+  font-size:8.5px;color:var(--footer);line-height:1.5}
+.d-foot i{width:5px;height:5px;border-radius:50%;background:var(--accent);flex:none;box-shadow:0 0 6px rgba(159,216,245,.5)}
+.d-hint{margin-top:7px;font-size:8.5px;line-height:1.6;color:#7F9BAD}
+.d-hint b{color:#C4D9E6;font-weight:600}
+
+/* ---------- 说明区 ---------- */
+.section{margin-top:56px}
+.section-head{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.section-head h2{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em;color:#EDF9FF}
+.section-head p{margin:0;font-size:12px;line-height:1.65;color:#8FB0C4;max-width:960px}
+.section-head .rule{flex:1;height:1px;background:linear-gradient(90deg,rgba(201,184,255,.22),rgba(201,184,255,0))}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:1080px){.grid2,.grid3{grid-template-columns:1fr}.stage{grid-template-columns:1fr}}
+.panel{position:relative;border-radius:14px;padding:18px;background:rgba(6,16,30,.55);border:.5px solid rgba(255,255,255,.1);
+  box-shadow:inset 0 0 30px rgba(1,7,15,.4)}
+.panel h3{margin:0 0 8px;font-size:13px;font-weight:600;color:#E9F8FF;display:flex;align-items:center;gap:7px}
+.panel h3 i{width:6px;height:6px;border-radius:1.6px;flex:none}
+.panel p{margin:0;font-size:12px;line-height:1.7;color:#93B3C6}
+.panel p+p{margin-top:6px}
+.panel .note{margin-top:10px;font-size:10.5px;line-height:1.65;color:#7899AD}
+.panel .note b{color:#BBDCEA;font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:11.5px}
+th,td{text-align:left;padding:8px 10px;border-bottom:.5px solid rgba(255,255,255,.08);vertical-align:top}
+th{font:600 9px/1 var(--mono);letter-spacing:.1em;color:#7F9BAD;text-transform:uppercase}
+td{color:#B4CDDB;line-height:1.6}
+td b{color:#E6F6FF;font-weight:600}
+td code{font:10.5px var(--mono);color:#C9B8FF;background:rgba(201,184,255,.08);padding:1px 5px;border-radius:3px}
+.swatch{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:middle}
+pre{margin:0;padding:12px 13px;border-radius:9px;background:rgba(2,8,18,.62);border:.5px solid rgba(255,255,255,.09);
+  font:10.5px/1.65 var(--mono);color:#C9DCEA;overflow-x:auto;white-space:pre}
+pre .k{color:#C9B8FF} pre .s{color:#A9E3B8} pre .c{color:#6E8CA0}
+.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media(max-width:1080px){.flow{grid-template-columns:1fr 1fr}}
+.step{position:relative;padding:14px;border-radius:12px;background:rgba(6,16,30,.5);border:.5px solid rgba(255,255,255,.09)}
+.step b{display:block;font-size:11.5px;color:#E9F8FF;margin-bottom:5px}
+.step span{font:600 8.5px/1 var(--mono);color:var(--accent);letter-spacing:.08em}
+.step p{margin:6px 0 0;font-size:11px;line-height:1.65;color:#93B3C6}
+.step .ms{margin-top:8px;font:600 9px/1 var(--mono);color:#FFD9A8}
+.risk{display:flex;gap:9px;padding:11px 12px;border-radius:10px;background:rgba(255,176,32,.06);border:.5px solid rgba(255,176,32,.22);margin-bottom:9px}
+.risk b{display:block;font-size:11px;color:#FFD9A8;margin-bottom:4px}
+.risk p{margin:0;font-size:11px;line-height:1.65;color:#A8C1D0}
+.risk i{width:6px;height:6px;border-radius:1.6px;background:var(--amber);flex:none;margin-top:4px;box-shadow:0 0 7px rgba(255,176,32,.6)}
+.footer{margin-top:44px;padding-top:18px;border-top:.5px solid rgba(255,255,255,.08);display:flex;gap:14px;flex-wrap:wrap;
+  font:10px/1.6 var(--mono);color:#6E8CA0}
+.footer b{color:#9FB8C8;font-weight:600}
+</style>
+</head>
+<body>
+<div class="wallpaper"></div>
+<div class="grain"></div>
+
+<div class="demo">
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark"></span>DESKBOARD<small>DISK · 05</small></div>
+    <div class="top-title">磁盘空间分析 · 第 5 块桌面组件 · 交互 Demo</div>
+    <div class="top-status">
+      <span class="chip">尺寸 <b>272 × 188</b></span>
+      <span class="chip">范围 <b>全盘</b></span>
+      <span class="chip ok">只读 <b>不删除</b></span>
+      <span class="chip warn">权限受限 <b>407</b></span>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage">
+      <div class="scene-label"><i></i>SCENE · 桌面真实效果（1:1）</div>
+
+      <!-- 左：解说 + 场景控制 -->
+      <div>
+        <aside class="story">
+          <div class="story-kicker"><span>DISK ADVISOR</span><span>第 5 块组件</span></div>
+          <h1>把「磁盘满了」变成一张可读的账本</h1>
+          <p>全盘扫描后，模型把每一块占用分成 <b>可直接清理 / 需确认 / 勿动</b> 三档，并且<b>用大白话讲给你听</b>——不讲「runtime」「cache」这种行话，只说「这是什么、占多大、你要不要管」。还能倒着问一句：<b>今天突然多了 15 GB，都加在哪儿了？</b>全程只读，组件一个字节都不会替你删。</p>
+          <div class="story-metrics">
+            <div class="story-metric"><label>全盘已用（df 口径）</label><b>194.9<em>GB</em></b></div>
+            <div class="story-metric"><label>今日净增长</label><b style="color:#BFF3D2">+15.2<em>GB</em></b></div>
+            <div class="story-metric"><label>模型判定可清理</label><b>27.4<em>GB</em></b></div>
+            <div class="story-metric"><label>实测全盘扫描耗时</label><b>2:04</b></div>
+          </div>
+          <div class="story-foot"><i></i>数字来自本机实测（2026-11-25 · /System/Volumes/Data）</div>
+        </aside>
+
+        <div class="deck">
+          <div class="deck-head"><b>场景</b><span>SCENARIO</span></div>
+          <div class="scenario-list" id="scenarios">
+            <button class="scenario-btn active" data-sc="idle"><kbd>1</kbd><em>空闲态</em></button>
+            <button class="scenario-btn" data-sc="scanning"><kbd>2</kbd><em>扫描中</em></button>
+            <button class="scenario-btn" data-sc="ai"><kbd>3</kbd><em>模型分类中</em></button>
+            <button class="scenario-btn" data-sc="restricted"><kbd>4</kbd><em>权限受限</em></button>
+            <button class="scenario-btn" data-sc="first"><kbd>5</kbd><em>首次运行</em></button>
+          </div>
+          <p class="deck-note">按 <b>1–5</b> 切换场景。<b>点卡面上的三档图例</b> 可筛选右侧明细；浮层顶上 <b>「现在占多少 / 最近多了什么」</b> 切换两个问题。</p>
+        </div>
+      </div>
+
+      <!-- 右：组件 + 明细浮层 -->
+      <div class="showcase">
+        <div class="widget-wrap">
+          <div class="size-tag">272 × 188 · MacGlass 烟熏</div>
+          <div class="widget" id="widget">
+            <div class="w-head">
+              <div class="w-vol">
+                <span class="w-dot"></span>
+                <div>
+                  <div class="w-name" id="wName">Macintosh HD</div>
+                  <div class="w-sub" id="wSub">已用 194.9 GB · 共 460.4 GB</div>
+                </div>
+              </div>
+              <div class="w-pct">
+                <b id="wPct">42%</b>
+                <em id="wPctLabel">占用</em>
+              </div>
+            </div>
+
+            <div class="w-bar">
+              <i id="wBarUsed" style="width:42%"></i>
+              <u id="wBarPurge" style="left:42%;width:6%"></u>
+            </div>
+
+            <div class="w-tier">
+              <i class="t-clean" id="tClean" style="width:16.5%"></i>
+              <i class="t-confirm" id="tConfirm" style="width:22.4%"></i>
+              <i class="t-keep" id="tKeep" style="width:61.1%"></i>
+            </div>
+
+            <div class="w-legend">
+              <span class="leg clean" data-filter="clean"><i></i><span>可清理 <b id="lgClean">27.4 GB</b></span></span>
+              <span class="leg confirm" data-filter="confirm"><i></i><span>需确认 <b id="lgConfirm">37.3 GB</b></span></span>
+              <span class="leg keep" data-filter="keep"><i></i><span>勿动 <b id="lgKeep">101.5 GB</b></span></span>
+              <span class="leg" id="lgCell4" style="display:none"><i></i><span id="lgCell4Text">—</span></span>
+            </div>
+
+            <div class="w-list" id="wList"></div>
+
+            <div class="w-foot">
+              <span class="st" id="wStatus"><i></i><em id="wStatusText">上次扫描 今天 13:42</em></span>
+              <span class="w-prog" id="wProgWrap" style="display:none"><i id="wProg" style="width:62%"></i></span>
+              <span class="rt" id="wRight">共 166.2 GB · 12 卷</span>
+            </div>
+          </div>
+        </div>
+
+        <aside class="detail" id="detail">
+          <div class="d-head">
+            <b>占用明细</b>
+            <div class="d-mode">
+              <button class="on" data-mode="plain">说人话</button>
+              <button data-mode="tech">看技术</button>
+            </div>
+          </div>
+          <div class="d-tabs" id="dTabs">
+            <button class="on" data-tab="now">现在占多少</button>
+            <button data-tab="growth">最近多了什么</button>
+          </div>
+          <span class="d-note" id="dHeadNote">模型用白话讲给你听</span>
+          <div class="d-sum" id="dSum">
+            <label>一句话总结</label>
+            <p id="dSumText"></p>
+          </div>
+          <div class="d-banner" id="dBanner">
+            <i></i><span>407 处路径因缺少「完全磁盘访问权限」未统计</span><button>去授权</button>
+          </div>
+          <div class="d-scroll" id="dScroll"></div>
+          <div class="d-foot"><i></i>本组件只报告，不会删除任何文件</div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 三档口径 -->
+    <section class="section">
+      <div class="section-head">
+        <h2>三档口径</h2>
+        <p>模型分类与本地兜底规则共用这一把尺。判定写进 system prompt，界面上就是三个色点。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid3">
+        <div class="panel">
+          <h3><i style="background:#A9E3B8"></i>可直接清理</h3>
+          <p>可再生成的缓存、日志、临时文件、旧安装包与磁盘镜像、废弃构建产物、旧模拟器 runtime、废纸篓。</p>
+          <p class="note">示例 <b>iOS_22G86 · 18.8 GB</b>（旧 iOS 模拟器 runtime，Xcode 可重新下载）</p>
+        </div>
+        <div class="panel">
+          <h3><i style="background:#F2CB86"></i>需确认</h3>
+          <p>个人文件与下载物、源码依赖（node_modules / Pods）、大体积归档、虚拟机磁盘、用途不明的大目录。</p>
+          <p class="note">示例 <b>~/Downloads · 17.8 GB</b>（下载物，含安装包与素材）</p>
+        </div>
+        <div class="panel">
+          <h3><i style="background:rgba(210,224,242,.44)"></i>勿动</h3>
+          <p>系统与 App 本体、框架库、凭据与密钥、正在使用的数据库、/System、/private/var/db。</p>
+          <p class="note">示例 <b>/Applications · 23.0 GB</b>（已安装应用本体）</p>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:16px">
+        <h3><i style="background:#C9B8FF"></i>判定表</h3>
+        <table>
+          <thead><tr><th>档位</th><th>判定标准</th><th>本机示例</th><th>体量</th><th>界面色</th></tr></thead>
+          <tbody>
+            <tr><td><b>可直接清理</b></td><td>删掉能自己长回来，或确定是废弃产物</td><td><code>~/Library/Caches</code> <code>CoreSimulator/iOS_22G86</code></td><td>27.4 GB</td><td><span class="swatch" style="background:#A9E3B8"></span>#A9E3B8</td></tr>
+            <tr><td><b>需确认</b></td><td>可能有价值，或删掉后需要重新下载/重建</td><td><code>~/Downloads</code> <code>~/Movies</code></td><td>37.3 GB</td><td><span class="swatch" style="background:#F2CB86"></span>#F2CB86</td></tr>
+            <tr><td><b>勿动</b></td><td>系统本体、应用本体、凭据与在用数据</td><td><code>/System</code> <code>/Applications</code></td><td>101.5 GB</td><td><span class="swatch" style="background:rgba(210,224,242,.44)"></span>unknown</td></tr>
+            <tr><td><b>未知</b></td><td>模型没给结论或校验不过 → 回落规则，仍判不出就标「需人工确认」</td><td>—</td><td>—</td><td>—</td></tr>
+          </tbody>
+        </table>
+        <p class="note">合计 <b>166.2 GB</b> = du 口径的全盘统计值。df 口径「已用 194.9 GB」，差额 <b>28.7 GB</b> 是受限目录 + 系统快照，界面上两个口径分开写，不混算。</p>
+      </div>
+    </section>
+
+    <!-- 扫描流水线 -->
+    <section class="section">
+      <div class="section-head">
+        <h2>扫描流水线</h2>
+        <p>全盘扫描是分钟级的，所以分四段推进：每一段结束都往卡面上填一行，界面永远有东西看，且随时可取消。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="flow">
+        <div class="step"><span>P0 · 骨架</span><b>列卷 + 容量</b><p>枚举挂载卷、顶层目录清单、df 容量三件套（总量/可用/可回收）。</p><p class="ms">&lt; 1 秒</p></div>
+        <div class="step"><span>P1 · 一级汇总</span><b>并发 du</b><p>每个顶层目录一个 <code>du -x -s -k</code> 子进程，并发上限 3，谁先完成谁先更新那一行。</p><p class="ms">2–5 分钟</p></div>
+        <div class="step"><span>P2 · 下钻</span><b>只看大块</b><p>只对占比 &gt; 2% 的目录再下一层，够人看懂就停，不做全树遍历。</p><p class="ms">30 秒–2 分</p></div>
+        <div class="step"><span>P3 · 分类</span><b>模型分批</b><p>候选集分批送模型（每批 30 条、串行防 429），校验通过才落 verdict 缓存。</p><p class="ms">30 秒–2 分</p></div>
+      </div>
+      <div class="grid2" style="margin-top:16px">
+        <div class="panel">
+          <h3><i style="background:#9FD8F5"></i>为什么用 du 而不是逐文件 stat</h3>
+          <p>一次 <code>du -x -d 1 -k /System/Volumes/Data</code> 实测 <b>2 分 04 秒</b>，扫出 166.2 GB，并回报 407 条权限拒绝。</p>
+          <p>逐文件 stat 走 ObjC 侧会是同样量级但慢一个数量级；du 是 C 实现，一次进程调用拿到整棵子树的占用，还顺带给出「哪些路径没权限」。</p>
+          <p class="note">口径提醒：du 统计的是<b>实际占用</b>（硬链接去重、APFS 克隆按实算），与 Finder「已用」基本对齐。</p>
+        </div>
+        <div class="panel">
+          <h3><i style="background:#FFB020"></i>为什么要单独枚举挂载卷</h3>
+          <p><code>du -x</code> 不跨文件系统。本机的 iOS 22G 模拟器 runtime（<b>18.8 GB</b>）与 SimRuntimeBundle（<b>8.6 GB</b>）是挂在 <code>/Library</code> 下的独立卷，<code>-x</code> 会直接跳过。</p>
+          <p>不单独枚举，最典型的「可清理」大头就永远看不见。</p>
+          <p class="note">同时过滤掉 <code>/System/Volumes/Data/home</code> 这类 firmlink 重复项，以及只读系统卷与网络卷。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 变化检测 -->
+    <section class="section">
+      <div class="section-head">
+        <h2>最近多了什么</h2>
+        <p>回答的是另一个问题：<b>不是「现在占了多少」，而是「这两天多出来的是什么」。</b>靠快照差集实现——两次扫描各存一份，第二次跟第一次比。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="flow">
+        <div class="step"><span>1 · 存快照</span><b>留两次的数</b><p>每次扫描完落一份：关注目录的体积 + 大文件清单 + 卷容量。只存「值得盯的」那些，别把全盘几百万条塞进去。</p><p class="ms">几十 KB / 份</p></div>
+        <div class="step"><span>2 · 做差</span><b>逐项相减</b><p>同一个路径两次的体积一减，得到净增长；负数就是变小了（你删过东西）。</p><p class="ms">毫秒级</p></div>
+        <div class="step"><span>3 · 往下钻</span><b>找到具体文件</b><p>只对增长最大的几个目录再扫一层，比出<b>新增了哪些文件</b>——不然「涨了 12 GB」你还是不知道是什么。</p><p class="ms">30 秒–1 分</p></div>
+        <div class="step"><span>4 · 讲人话</span><b>模型解说</b><p>把「+12.4 GB / 新增 3 个安装包 + 1 个 4.1 GB 镜像」讲成一句人话，附在条目上。</p><p class="ms">1 批模型调用</p></div>
+      </div>
+      <div class="grid2" style="margin-top:16px">
+        <div class="panel">
+          <h3><i style="background:#A9E3B8"></i>净增长 ≠ 新增，这两件事必须分开</h3>
+          <p>目录体积的差是<b>净</b>的：新增减删除。你今天删了 5 GB 又下了 20 GB，净增 15 GB。</p>
+          <p>所以增长视图里同时给两样东西：<b>净增长大数字</b>（今天 +15.2 GB）+ <b>逐条归因</b>（下载文件夹 +12.4 GB，其中新增 3 个安装包；同时废纸篓 -3.1 GB）。</p>
+          <p class="note">只报一个净数，用户按它去找那 15 GB 会找错地方。</p>
+        </div>
+        <div class="panel">
+          <h3><i style="background:#9FD8F5"></i>基线怎么选</h3>
+          <p><b>默认：跟最近一次扫描比</b>（哪怕是 10 分钟前），最贴近「我刚才那会儿下载了个大文件，怎么突然满了」这种真实场景。</p>
+          <p>另外两个口径：<b>今日</b>（跟今天零点前最后一次扫描比）与<b>近 7 天</b>（每天零点留一份，看趋势）。</p>
+          <p class="note">首次使用没有基线 → 如实说「需要两次扫描才能对比」，不编一个数出来。</p>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:16px">
+        <h3><i style="background:#FFB020"></i>三个必须说清的边界</h3>
+        <table>
+          <thead><tr><th>边界</th><th>具体表现</th><th>界面上怎么处理</th></tr></thead>
+          <tbody>
+            <tr><td><b>不是实时监控</b></td><td>它是两次扫描之间的差。你 10 分钟内下完的 15 GB，只有下次扫描后才知道</td><td>增长视图顶部固定写「两次扫描之间的差 · 不是实时监控」，并标出基线时间</td></tr>
+            <tr><td><b>两个口径对不上</b></td><td>df 说今天多了 15.2 GB，du 逐项相加只有 13.8 GB</td><td>两个数分开写，差值归因到「受限目录 + 系统快照 + 回收站」，不硬凑</td></tr>
+            <tr><td><b>扫描自己也会占地方</b></td><td>两次扫描之间系统自己写的日志、缓存几百 MB很正常</td><td>低于阈值的波动折叠成一行「日常涨落，不用管」，不逐条刷屏</td></tr>
+          </tbody>
+        </table>
+        <p class="note">快照只保留最近 14 天，每天零点留一份做趋势；更早的自动删掉。</p>
+      </div>
+    </section>
+
+    <!-- 模型协议 -->
+    <section class="section">
+      <div class="section-head">
+        <h2>模型协议</h2>
+        <p>模型主导分类，但每一条输出都要过硬校验——路径必须在候选集里，档位必须在枚举里。校验不过就整批丢弃，绝不采纳。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid2">
+        <div class="panel">
+          <h3><i style="background:#C9B8FF"></i>输入（每批 30 条 · 串行发送）</h3>
+          <pre><span class="c">// 只给元信息，不含文件内容</span>
+[{<span class="s">"path"</span>:<span class="s">"~/Downloads"</span>, <span class="s">"size_gb"</span>:<span class="s">17.8</span>,
+  <span class="s">"kind"</span>:<span class="s">"dir"</span>, <span class="s">"mtime_days"</span>:<span class="s">3</span>, <span class="s">"ext"</span>:<span class="s">""</span>},
+ {<span class="s">"path"</span>:<span class="s">"~/Library/Caches"</span>, <span class="s">"size_gb"</span>:<span class="s">6.1</span>,
+  <span class="s">"kind"</span>:<span class="s">"dir"</span>, <span class="s">"mtime_days"</span>:<span class="s">0</span>, <span class="s">"ext"</span>:<span class="s">""</span>}]</pre>
+          <p class="note">家目录默认替换成 <b>~</b> 再发；可切「完全本地（不调模型）」。Key 只从 <code>DeskModelConfig.activeRoute</code> 取，只走 <code>DeskModelClient</code>。</p>
+        </div>
+        <div class="panel">
+          <h3><i style="background:#A9E3B8"></i>输出（严格 JSON）</h3>
+          <pre>{<span class="s">"summary"</span>:<span class="s">"你的盘用了 194.9 GB。其中大概 27 GB 是……"</span>,
+ <span class="s">"items"</span>:[
+  {<span class="s">"path"</span>:<span class="s">"~/Downloads"</span>, <span class="s">"name"</span>:<span class="s">"下载文件夹"</span>,
+   <span class="s">"level"</span>:<span class="s">"confirm"</span>,
+   <span class="s">"plain"</span>:<span class="s">"这是你「下载」文件夹里堆着的东西，17.8 GB……"</span>,
+   <span class="s">"tech"</span>:<span class="s">"下载物，含安装包与素材"</span>},
+  {<span class="s">"path"</span>:<span class="s">"~/Library/Caches"</span>, <span class="s">"name"</span>:<span class="s">"临时缓存"</span>,
+   <span class="s">"level"</span>:<span class="s">"clean"</span>,
+   <span class="s">"plain"</span>:<span class="s">"系统和各种应用临时存放「读过的资料」的地方……"</span>,
+   <span class="s">"tech"</span>:<span class="s">"系统与应用缓存，清掉会自己重建"</span>}]}</pre>
+          <p class="note">校验：<b>path 必须在输入集合</b>（防幻觉/防路径注入）· <b>level ∈ 三档</b> · <b>name 给中文名</b> · <b>plain 必填且非空</b> · 数量对不上 → 整批丢弃并回落本地规则。</p>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:16px">
+        <h3><i style="background:#F2CB86"></i>system prompt 里的「说人话」硬规矩</h3>
+        <table>
+          <thead><tr><th>规矩</th><th>例子</th><th>为什么</th></tr></thead>
+          <tbody>
+            <tr><td><b>不许出现行话与英文缩写</b></td><td>不说「runtime / cache / dependency」，说「一整套系统文件 / 临时存放资料的地方 / 第三方零件」</td><td>用户不是技术岗，名词一旦听不懂，解说就等于没说</td></tr>
+            <tr><td><b>顺序固定：这是什么 → 占多大 → 你该怎么办</b></td><td>「以前下的一整套 iPhone 模拟器，用不上了，删了不影响现在的项目。」</td><td>先有画面，才有体积，最后才是行动</td></tr>
+            <tr><td><b>不许替用户做决定</b></td><td>「你自己挑挑」「你自己拿主意」，而不是「建议删除」</td><td>组件是只读的，结论不该带命令口吻</td></tr>
+            <tr><td><b>不许承诺「删了绝对没事」</b></td><td>只有「可再生缓存」才允许说「删掉没有任何损失」</td><td>模型会误判；承诺一旦说错，用户照着删就真出事了</td></tr>
+            <tr><td><b>每条 ≤ 30 字，先给结论再给原因</b></td><td>「删了不影响现在的项目」，不是「这是你以前为了在电脑上试跑 iPhone 软件下载的一整套系统文件…」</td><td>长句在窄栏里会变成三四行，读的人会跳过</td></tr>
+            <tr><td><b>整张账本再给一句话总览</b></td><td>「27 GB 可以放心清，37 GB 得你自己看一眼，剩下 101 GB 是系统，动不了。」</td><td>用户先要一个结论，再看细节</td></tr>
+          </tbody>
+        </table>
+        <p class="note">技术备注 <code>tech</code> 与白话 <code>plain</code> <b>同时返回</b>：默认显示白话，想看路径依据时切「看技术」。两者都进 verdict 缓存，第二次扫描零 token。</p>
+      </div>
+      <div class="panel" style="margin-top:16px">
+        <h3><i style="background:#9FD8F5"></i>降级链（任何一环断了组件都有内容）</h3>
+        <table>
+          <thead><tr><th>顺序</th><th>来源</th><th>说明</th><th>结果标记</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td><b>模型判定</b></td><td>分批请求，硬校验通过才采用</td><td><code>模型</code></td></tr>
+            <tr><td>2</td><td><b>本地规则兜底</b></td><td>模型不可用 / 429 / JSON 畸形 / 校验不过时接管</td><td><code>规则</code></td></tr>
+            <tr><td>3</td><td><b>人工确认</b></td><td>规则也判不出的杂项路径 → 标「未知 · 需人工确认」，<b>绝不静默判成可清理</b></td><td><code>未知</code></td></tr>
+            <tr><td>—</td><td><b>白话缺失</b></td><td>模型回了档位但 <code>plain</code> 为空 → 该条退回「看技术」视图，<b>不拿半截话糊弄</b></td><td><code>技术视图</code></td></tr>
+          </tbody>
+        </table>
+        <p class="note">verdict 缓存落在 <code>DeskBoard/Disk/verdicts.json</code>，键 = 路径 + 体积桶 → <b>第二次扫描零 token 调用</b>。</p>
+      </div>
+    </section>
+
+    <!-- 只读边界 -->
+    <section class="section">
+      <div class="section-head">
+        <h2>只读边界</h2>
+        <p>这一块组件不碰删除，只做「看」。误判的风险由边界兜住——标签只是建议，动手永远是用户的事。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="grid3">
+        <div class="panel"><h3><i style="background:#A9E3B8"></i>会做</h3><p>扫描 · 统计 · 模型分类 · 在 Finder 中定位 · 复制路径 · 打开缓存目录 · 直达系统设置授权。</p></div>
+        <div class="panel"><h3><i style="background:#F7A39B"></i>不会做</h3><p>删除 · 清空废纸篓 · 改系统设置 · 改任何被扫描的目录 · 后台定时偷偷删。</p></div>
+        <div class="panel"><h3><i style="background:#9FD8F5"></i>明细浮层里有什么</h3><p>中文名 · 体积 · <b>大白话解说</b> · 「在 Finder 中显示」·「复制路径」；想看路径依据就切「看技术」。<b>没有删除按钮</b>，连废纸篓清空都不提供。</p></div>
+      </div>
+    </section>
+
+    <!-- 落地常量 -->
+    <section class="section">
+      <div class="section-head">
+        <h2>落地常量</h2>
+        <p>Demo 与 AppKit 常数必须同步：色值直接取 <code>DeskPaletteFor(DeskStyleMacGlass, …)</code>，字号与间距照这张表写死。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="panel">
+        <table>
+          <thead><tr><th>项目</th><th>取值</th><th>来源</th></tr></thead>
+          <tbody>
+            <tr><td>组件尺寸</td><td><b>272 × 188</b>（与其余组件同宽 272）</td><td><code>kDiskViewWidth / kDiskViewHeight</code></td></tr>
+            <tr><td>内边距</td><td>上 14 · 下 12 · 左右 16</td><td>与 <code>pay_view</code>（272×164）对齐</td></tr>
+            <tr><td>圆角 / 描边</td><td>16px 圆角 · 发丝边 <code>rgba(255,255,255,.14)</code></td><td><code>p.border</code></td></tr>
+            <tr><td>可清理 / 需确认 / 勿动</td><td><code>#A9E3B8</code> · <code>#F2CB86</code> · <code>rgba(210,224,242,.44)</code></td><td><code>p.down / p.high / p.unknown</code></td></tr>
+            <tr><td>标题 / 主数 / 页脚文字</td><td><code>rgba(243,247,253,.94)</code> · <code>rgba(228,238,250,.66)</code> · <code>rgba(210,224,242,.44)</code></td><td><code>p.primary / p.label / p.footer</code></td></tr>
+            <tr><td>占用条 / 三档条高度</td><td>6px · 7px，圆角满高</td><td>—</td></tr>
+            <tr><td>字号阶梯</td><td>卷名 12.5 · 大百分比 19 · 副标 9 · 明细 10.5 · 页脚 8.5</td><td>—</td></tr>
+            <tr><td>刷新节奏</td><td>10 秒一拍（与系统指标同频）</td><td><code>kDeskCPUWindowSeconds</code></td></tr>
+            <tr><td>并发 du</td><td>≤ 3 · nice 降优先级 · 结束即停</td><td>防止重演 39% CPU 那次</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 风险 -->
+    <section class="section">
+      <div class="section-head">
+        <h2>已知边界</h2>
+        <p>三件必须提前说清楚的事。</p>
+        <div class="rule"></div>
+      </div>
+      <div class="panel">
+        <div class="risk"><i></i><div><b>没有「完全磁盘访问权限」，全盘扫描天然残缺</b><p>本机实测 407 个路径被系统拒绝（桌面/文稿/下载/废纸篓/TCC 数据库…）。组件必须如实显示受限处数并给一个去授权入口，绝不假装扫全了。</p></div></div>
+        <div class="risk"><i></i><div><b>全盘扫描是分钟级的，且吃 I/O</b><p>2 分 04 秒实测摆在那儿。因此：后台队列、可取消、并发 ≤3、启动先用缓存出画面，扫描期间不重绘整卡。</p></div></div>
+        <div class="risk"><i></i><div><b>模型可能误判重要文件，白话也会跟着说错</b><p>「可清理」只是模型给的标签，大白话也是模型写的——它可能把重要文件说得像缓存。所以白话不许承诺「删了绝对没事」，理由逐条显示、路径可核对，用户能自己判断；组件不提供删除，风险止于误导。</p></div></div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span><b>DeskBoard</b> · 磁盘空间分析</span>
+      <span>第 5 块组件 · 272×188</span>
+      <span>数据来源：本机实测 2026-11-25</span>
+      <span>只报告 · 不删除</span>
+    </footer>
+  </main>
+</div>
+
+<script>
+(function(){
+  // —— 明细数据（分组：档位） ——
+  var TAG = {clean:'可清理', confirm:'需确认', keep:'勿动'};
+  var GROUPS = {
+    clean: {label:'可直接清理', total:'27.4 GB', note:'模型判定 · 可再生成', items:[
+      {nm:'iOS_22G86', cn:'旧 iPhone 模拟器', path:'~/Library/Developer/CoreSimulator/Volumes/iOS_22G86', sz:'18.8 GB',
+       why:'旧 iOS 模拟器 runtime，Xcode 里可重新下载',
+       plain:'以前下的一整套 iPhone 模拟器，用不上了，删了不影响现在的项目。'},
+      {nm:'Caches', cn:'临时缓存', path:'~/Library/Caches', sz:'6.1 GB', why:'系统与应用缓存，清掉会自己重建',
+       plain:'系统和应用临时存资料的地方，删掉会自己长回来。'},
+      {nm:'.Trash', cn:'废纸篓', path:'~/.Trash', sz:'2.1 GB', why:'废纸篓内容',
+       plain:'扔进废纸篓还没清的东西，清空就真没了。'},
+      {nm:'Logs', cn:'运行日志', path:'~/Library/Logs', sz:'0.4 GB', why:'历史日志',
+       plain:'程序以前留下的流水账，平时没人看。'}]},
+    confirm: {label:'需确认', total:'37.3 GB', note:'模型判定 · 可能有价值', items:[
+      {nm:'Downloads', cn:'下载文件夹', path:'~/Downloads', sz:'17.8 GB', why:'下载物，含安装包与素材',
+       plain:'下载堆在那儿的东西，多半是装完就没理的安装包，自己挑挑。'},
+      {nm:'Movies', cn:'影片文件夹', path:'~/Movies', sz:'11.4 GB', why:'影视文件，删除前请自行确认',
+       plain:'你的影视文件，删了就没了，你自己拿主意。'},
+      {nm:'node_modules', cn:'项目依赖包', path:'~/projects/node_modules', sz:'8.1 GB', why:'依赖目录，重装可恢复',
+       plain:'项目自动下载的零件包，删了下次做项目重装就有。'}]},
+    keep: {label:'勿动', total:'101.5 GB', note:'模型判定 · 系统与应用本体', items:[
+      {nm:'Applications', cn:'已安装的软件', path:'/Applications', sz:'23.0 GB', why:'已安装应用本体',
+       plain:'你装的软件本体，想腾地方就卸载不用的软件。'},
+      {nm:'System', cn:'macOS 系统', path:'/System', sz:'20.6 GB', why:'系统文件',
+       plain:'系统自己的部分，你动不了，也不用管。'},
+      {nm:'private', cn:'系统临时文件', path:'/private', sz:'10.5 GB', why:'系统缓存与交换数据',
+       plain:'系统的草稿纸和便签，删了可能不稳。'},
+      {nm:'Library', cn:'软件公共库', path:'/Library', sz:'8.8 GB', why:'系统级共享库',
+       plain:'所有软件共用的零件，动一个会连累一片。'},
+      {nm:'Users 及其他', cn:'你自己的文件', path:'~/Users 及其他', sz:'30.7 GB', why:'个人文件为主',
+       plain:'你的文档照片项目这些，值不值得留只能你看。'}]}
+  };
+
+  // 最近多了什么：两次扫描之间的差（净增长 + 新增/删除分列）
+  var GROWTH = {
+    delta:'15.2', deltaLabel:'今日净增长',
+    since:'昨天 13:42 那次扫描',
+    plain:'比昨天多出来的 15.2 GB，主要在下载文件夹——新下了 3 个安装包和一个 4.1 GB 的镜像文件。影片文件夹多了 2 个视频。',
+    items:[
+      {nm:'下载文件夹', path:'~/Downloads', dl:'+12.4 GB', dir:'up', k:'confirm',
+       plain:'新下了 3 个安装包和一个 4.1 GB 的镜像文件，装的是什么得你自己认。'},
+      {nm:'影片文件夹', path:'~/Movies', dl:'+2.1 GB', dir:'up', k:'confirm',
+       plain:'多了 2 个视频文件，一共 2.1 GB。'},
+      {nm:'临时缓存', path:'~/Library/Caches', dl:'+0.7 GB', dir:'up', k:'clean',
+       plain:'日常涨落，不用管。'},
+      {nm:'废纸篓', path:'~/.Trash', dl:'-3.1 GB', dir:'down', k:'clean',
+       plain:'你清空过废纸篓，这一块反而小了 3.1 GB。'}
+    ]
+  };
+
+  // 一句话总览：模型用白话把整张账本讲一遍
+  var SUMMARY = '<b style="color:#A9E3B8">27 GB</b> 可以放心清，<b style="color:#F2CB86">37 GB</b> 得你自己看一眼，'+
+                '剩下 <b style="color:rgba(210,224,242,.72)">101 GB</b> 是系统，动不了。';
+
+  var TOP3_IDLE = [
+    {nm:'Applications', cn:'已安装的软件', sz:'23.0 GB', k:'keep'},
+    {nm:'iOS_22G86',    cn:'旧 iPhone 模拟器', sz:'18.8 GB', k:'clean'},
+    {nm:'Downloads',   cn:'下载文件夹', sz:'17.8 GB', k:'confirm'}
+  ];
+
+  // —— 场景 ——
+  var SC = {
+    idle: {
+      name:'Macintosh HD', sub:'已用 194.9 GB · 共 460.4 GB', pct:'42%', pctLabel:'占用',
+      barUsed:'42%', barPurge:'left:42%;width:6%',
+      tiers:['16.5%','22.4%','61.1%'],
+      legend:['27.4 GB','37.3 GB','101.5 GB'], cell4:{k:'warn', t:'受限 <b>407 处</b>'},
+      top3:TOP3_IDLE,
+      warn:false, delta:'今日 +15.2 GB',
+      status:'上次扫描 13:42', running:false, prog:null, right:'166.2 GB · 12 卷',
+      dnote:'按档位分组 · 模型判定', groups:GROUPS
+    },
+    scanning: {
+      name:'Macintosh HD', sub:'已用 194.9 GB · 共 460.4 GB', pct:'31%', pctLabel:'扫描中',
+      barUsed:'31%', barPurge:'left:31%;width:4%',
+      tiers:['0%','0%','48.2%'],
+      legend:['—','—','80.1 GB'], cell4:{k:'pend', t:'待分类 <b>86.1 GB</b>'},
+      top3:[{nm:'Users', cn:'你的用户目录', sz:'…', k:'pend'},{nm:'Applications', cn:'已安装的软件', sz:'23.0 GB', k:'keep'},{nm:'System', cn:'macOS 系统', sz:'20.6 GB', k:'keep'}],
+      warn:true,
+      status:'扫描中 8/12 卷', running:true, prog:'62%', right:'受限 407 处',
+      dnote:'扫描进行中 · 明细待模型分类', groups:null
+    },
+    ai: {
+      name:'Macintosh HD', sub:'已用 194.9 GB · 共 460.4 GB', pct:'42%', pctLabel:'占用',
+      barUsed:'42%', barPurge:'left:42%;width:6%',
+      tiers:['16.5%','22.4%','22.2%'],
+      legend:['27.4 GB','37.3 GB','36.8 GB'], cell4:{k:'pend', t:'待分类 <b>64.7 GB</b>'}, delta:'今日 +15.2 GB',
+      top3:TOP3_IDLE,
+      warn:false,
+      status:'模型分类 3/5 批', running:true, prog:'58%', right:'已分类 84/146',
+      dnote:'部分条目已判定 · 其余待分类', groups:GROUPS
+    },
+    restricted: {
+      name:'Macintosh HD', sub:'已用 194.9 GB · 共 460.4 GB', pct:'42%', pctLabel:'占用',
+      barUsed:'42%', barPurge:'left:42%;width:6%',
+      tiers:['16.5%','22.4%','61.1%'],
+      legend:['27.4 GB','37.3 GB','101.5 GB'], cell4:{k:'warn', t:'受限 <b>407 处</b>'},
+      top3:TOP3_IDLE,
+      warn:true,
+      status:'上次扫描 13:42', running:false, prog:null, right:'166.2 GB · 12 卷',
+      dnote:'按档位分组 · 407 处未统计', groups:GROUPS
+    },
+    first: {
+      name:'Macintosh HD', sub:'尚未扫描', pct:'—', pctLabel:'待扫描',
+      barUsed:'0%', barPurge:'left:0%;width:0%',
+      tiers:['0%','0%','0%'],
+      legend:['—','—','—'], cell4:null,
+      top3:null,
+      warn:false,
+      status:'还没扫过', running:false, prog:null, right:'点击菜单「立即扫描」',
+      dnote:null, groups:null
+    }
+  };
+
+  var $ = function(id){return document.getElementById(id);};
+  var cur = 'idle', filter = null, mode = 'plain', tab = 'now';
+
+  function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+
+  function renderLegend(){
+    var s = SC[cur];
+    $('lgClean').textContent = s.legend[0];
+    $('lgConfirm').textContent = s.legend[1];
+    $('lgKeep').textContent = s.legend[2];
+    var c4 = $('lgCell4');
+    c4.style.display = s.cell4 ? 'flex' : 'none';
+    c4.className = 'leg' + (s.cell4 ? ' ' + s.cell4.k : '');
+    $('lgCell4Text').innerHTML = s.cell4 ? s.cell4.t : '—';
+  }
+
+  function renderList(){
+    var s = SC[cur], host = $('wList');
+    if(!s.top3){
+      host.innerHTML = '<div class="w-empty">还没有扫描结果。<br>菜单里点「立即扫描」，全盘约 2 分钟。</div>';
+      return;
+    }
+    host.innerHTML = s.top3.map(function(r){
+      return '<div class="w-row k-'+r.k+'"><span class="nm">'+esc(r.cn||r.nm)+'</span>'+
+             '<span class="sz">'+esc(r.sz)+'</span></div>';
+    }).join('');
+  }
+
+  function renderDetail(){
+    var s = SC[cur], host = $('dScroll');
+    $('dBanner').classList.toggle('on', !!s.warn);
+    if(tab==='growth'){ renderGrowth(); return; }
+    if(!s.groups){
+      $('dSum').classList.remove('on');
+      $('dHeadNote').textContent = '扫描进行中';
+      host.innerHTML = '<div class="d-hint">' +
+        (cur==='first'
+          ? '还没有任何条目。扫描完成后，模型会把每一块占用判成 <b>可直接清理 / 需确认 / 勿动</b> 三档，并用大白话讲给你听。'
+          : '扫描尚未完成，条目会随 du 子进程逐个补进来。') + '</div>';
+      return;
+    }
+    $('dHeadNote').textContent = mode==='plain' ? '模型用白话讲给你听' : '按档位分组 · 技术视图';
+    if(mode==='plain'){ $('dSum').classList.add('on'); $('dSumText').innerHTML = SUMMARY; }
+    else $('dSum').classList.remove('on');
+
+    host.innerHTML = Object.keys(GROUPS).map(function(k){
+      var g = GROUPS[k];
+      if(filter && filter!==k) return '';
+      return '<div class="d-group" data-k="'+k+'">'+
+        '<div class="d-gtitle '+k+'"><i></i>'+g.label+'<em>'+g.total+'</em></div>'+
+        g.items.map(function(it){
+          var title = mode==='plain' ? (it.cn||it.nm) : it.nm;
+          return '<div class="d-item">'+
+            '<div class="d-i1"><span class="nm">'+esc(title)+'</span>'+
+              '<span class="d-tag '+k+'">'+TAG[k]+'</span>'+
+              '<span class="sz">'+esc(it.sz)+'</span></div>'+
+            (mode==='plain'
+              ? '<div class="d-plain">'+esc(it.plain)+'</div>'
+              : '<div class="d-tech">'+esc(it.path)+'</div><div class="d-why">'+esc(it.why)+'</div>')+
+            '<div class="d-act"><button>在 Finder 中显示</button><button>复制路径</button></div>'+
+          '</div>';
+        }).join('')+'</div>';
+    }).join('');
+  }
+
+  // 增长视图：净增长 + 逐条归因
+  function renderGrowth(){
+    var host = $('dScroll');
+    $('dSum').classList.remove('on');
+    $('dHeadNote').textContent = '两次扫描之间的差 · 不是实时监控';
+    host.innerHTML =
+      '<div class="g-hero"><label>'+GROWTH.deltaLabel+'</label>'+
+        '<b>+'+GROWTH.delta+'<em>GB</em></b>'+
+        '<p>'+esc(GROWTH.plain)+'</p></div>'+
+      GROWTH.items.map(function(it){
+        return '<div class="g-row '+(it.dir==='up'?'grow':'shrink')+'">'+
+          '<div class="g-i1"><span class="nm">'+esc(it.cn||it.nm)+'</span>'+
+            '<span class="dl '+(it.dir==='up'?'up':'down')+'">'+esc(it.dl)+'</span></div>'+
+          '<div class="g-plain">'+esc(it.plain)+'</div></div>';
+      }).join('')+
+      '<div class="g-note">跟 <b>'+esc(GROWTH.since)+'</b> 比。上面是净增长（新增减删除）；'+
+      '要看具体多出了哪些文件，点条目里的「在 Finder 中显示」按体积排序。</div>';
+  }
+
+  function render(){
+    var s = SC[cur];
+    $('wName').textContent = s.name;
+    $('wSub').textContent = s.sub;
+    $('wPct').textContent = s.pct;
+    $('wPctLabel').textContent = s.delta || s.pctLabel;
+    $('wPctLabel').classList.toggle('up', !!s.delta);
+    $('wBarUsed').style.width = s.barUsed;
+    $('wBarPurge').style.cssText = s.barPurge;
+    $('tClean').style.width = s.tiers[0];
+    $('tConfirm').style.width = s.tiers[1];
+    $('tKeep').style.width = s.tiers[2];
+    $('wStatus').classList.toggle('run', !!s.running);
+    $('wStatusText').textContent = s.status;
+    $('wProgWrap').style.display = s.prog ? 'block' : 'none';
+    if(s.prog) $('wProg').style.width = s.prog;
+    $('wRight').textContent = s.right;
+    renderLegend(); renderList(); renderDetail();
+  }
+
+  // 场景切换
+  function setScenario(sc, fromHash){
+    if(!SC[sc]) return;
+    cur = sc;
+    Array.prototype.forEach.call(document.querySelectorAll('.scenario-btn'), function(x){
+      x.classList.toggle('active', x.getAttribute('data-sc')===sc);
+    });
+    if(!fromHash && location.hash.slice(1)!==sc) location.hash = sc;
+    render();
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.scenario-btn'), function(b){
+    b.addEventListener('click', function(){ setScenario(b.getAttribute('data-sc')); });
+  });
+
+  // 现在 / 最近多了什么
+  Array.prototype.forEach.call(document.querySelectorAll('.d-tabs button'), function(b){
+    b.addEventListener('click', function(){
+      Array.prototype.forEach.call(document.querySelectorAll('.d-tabs button'), function(x){x.classList.remove('on');});
+      b.classList.add('on');
+      tab = b.getAttribute('data-tab');
+      renderDetail();
+    });
+  });
+
+  // 说人话 / 看技术
+  Array.prototype.forEach.call(document.querySelectorAll('.d-mode button'), function(b){
+    b.addEventListener('click', function(){
+      Array.prototype.forEach.call(document.querySelectorAll('.d-mode button'), function(x){x.classList.remove('on');});
+      b.classList.add('on');
+      mode = b.getAttribute('data-mode');
+      renderDetail();
+    });
+  });
+
+  // 图例筛选
+  Array.prototype.forEach.call(document.querySelectorAll('.leg[data-filter]'), function(el){
+    el.addEventListener('click', function(){
+      var f = el.getAttribute('data-filter');
+      filter = (filter===f) ? null : f;
+      Array.prototype.forEach.call(document.querySelectorAll('.leg[data-filter]'), function(x){
+        x.style.opacity = (filter && x.getAttribute('data-filter')!==filter) ? '.38' : '1';
+      });
+      renderDetail();
+    });
+  });
+
+  // 明细里的动作按钮：不真删，只提示
+  $('dScroll').addEventListener('click', function(e){
+    var b = e.target.closest('button'); if(!b) return;
+    b.textContent = b.textContent.indexOf('Finder')>=0 ? '已定位' : '已复制';
+    setTimeout(function(){ b.textContent = b.textContent.indexOf('已')===0 ? (b.textContent==='已定位'?'在 Finder 中显示':'复制路径') : b.textContent; }, 1400);
+  });
+
+  document.addEventListener('keydown', function(e){
+    var keys = {'1':'idle','2':'scanning','3':'ai','4':'restricted','5':'first'};
+    if(!keys[e.key]) return;
+    var b = document.querySelector('.scenario-btn[data-sc="'+keys[e.key]+'"]');
+    if(b) b.click();
+  });
+
+  window.addEventListener('hashchange', function(){ setScenario(location.hash.slice(1)||'idle', true); });
+
+  setScenario(location.hash.slice(1)||'idle', true);
+})();
+</script>
+</body>
+</html>

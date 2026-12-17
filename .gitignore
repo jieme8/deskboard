@@ -9,6 +9,16 @@ deskboard-stage/
 .DS_Store
 tools/__pycache__/
 *.pyc
-.docs
-.design
-.workbuddy
+
+# 开发期临时产物 / 设计稿 / 文档：不进版本库
+.old-bundles/
+.perf-tmp/
+.playwright-cli/
+.screenshots/
+.superpowers/
+.trae-html-share-packages/
+.workbuddy/
+design/
+docs/
+output/
+alert/

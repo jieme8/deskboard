@@ -108,8 +108,27 @@ BOOL DeskModelProviderThinkingMandatory(DeskModelProvider p, NSString *model) {
     return [model isEqualToString:@"MiniMax-M3.1-Flash"];
 }
 
-NSArray<NSNumber *> *DeskModelProviderOutputLevels(DeskModelProvider p, NSString *model) {
-    NSInteger max = DeskModelProviderMaxOutputTokens(p, model);
+// 服务端联网搜索（web_search Server Tool）：目前只有 MiniMax 支持，
+// 走 Anthropic Messages 通道（/anthropic/v1/messages），同一把 Key、不用额外申请。
+// LongCat 的接入点没验证过这个能力，一律按不支持处理 —— 调用方会退到本地直抓兜底，
+// 不会出现「拼出个不存在的 URL 然后 404」的情况。
+BOOL DeskModelProviderSupportsServerWebSearch(DeskModelProvider p) {
+    return p == DeskModelProviderMiniMax;
+}
+
+BOOL DeskModelRouteSupportsServerWebSearch(DeskModelRoute *route) {
+    if (!route) return NO;
+    for (NSInteger i = 0; i < DeskModelProviderCount(); i++) {
+        DeskModelProvider p = (DeskModelProvider)i;
+        if (!DeskModelProviderValid(p)) continue;
+        if ([DeskModelProviderID(p) isEqualToString:route.providerID]) {
+            return DeskModelProviderSupportsServerWebSearch(p);
+        }
+    }
+    return NO;
+}
+
+NSArray<NSNumber *> *DeskModelProviderOutputLevels(DeskModelProvider p, NSString *model) {    NSInteger max = DeskModelProviderMaxOutputTokens(p, model);
     // 给几档常用的：上限、128K、64K、16K、8K。去重、保序、只留 ≤ 上限的。
     NSMutableArray<NSNumber *> *levels = [NSMutableArray array];
     NSArray<NSNumber *> *candidates = @[ @(max), @(131072), @(65536), @(16384), @(8192) ];

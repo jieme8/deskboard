@@ -1,7 +1,6 @@
 #import "backdrop.h"
 #import <CoreImage/CoreImage.h>
 
-static const CGFloat kBlurPoints = 13.0;   // 模糊半径按点算，换算到图片像素
 static const CGFloat kReuseSlack = 24.0;   // 位置变化小于这个量就复用上一张
 
 @implementation DeskBackdrop {
@@ -11,7 +10,6 @@ static const CGFloat kReuseSlack = 24.0;   // 位置变化小于这个量就复�
     CIContext *_ctx;
     NSImage *_image;
     NSRect _imageRect;
-    BOOL _imageDark;
     CGFloat _blur, _sat, _bri;
 }
 
@@ -81,11 +79,6 @@ static const CGFloat kReuseSlack = 24.0;   // 位置变化小于这个量就复�
     _mtime = mtime;
     [self invalidate];
     return YES;
-}
-
-- (NSImage *)imageForRect:(NSRect)rect dark:(BOOL)dark {
-    return [self imageForRect:rect blur:kBlurPoints saturation:1.75
-                   brightness:(dark ? -0.05 : 0.05)];
 }
 
 - (NSImage *)imageForRect:(NSRect)rect blur:(CGFloat)blur saturation:(CGFloat)sat brightness:(CGFloat)bri {

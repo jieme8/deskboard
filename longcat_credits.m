@@ -6,7 +6,6 @@ static NSString *const kLongCatUsageURL =
     @"https://longcat.chat/platform/usage?tab=token";
 static NSString *const kLongCatSummaryURL =
     @"https://longcat.chat/api/pay/quota/metering/token-packs/summary";
-static const NSTimeInterval kLongCatRefreshInterval = 15 * 60;
 
 static id LCObject(id value, Class cls) {
     return [value isKindOfClass:cls] ? value : nil;
@@ -265,7 +264,7 @@ NSString *DeskLongCatFormatTokens(double value) {
 BOOL DeskLongCatShouldRefresh(DeskLongCatSnapshot *snapshot, NSTimeInterval now) {
     if (!snapshot.hasSession || snapshot.refreshing || snapshot.authorizing ||
         snapshot.phase == DeskLongCatPhaseNeedsAuth) return NO;
-    return snapshot.lastSyncAt <= 0 || now - snapshot.lastSyncAt >= kLongCatRefreshInterval;
+    return DeskCreditsRefreshDue(snapshot.lastSyncAt, now, DeskCreditsPlatformLongCat);
 }
 
 BOOL DeskLongCatCookieAllowed(NSHTTPCookie *cookie) {

@@ -134,13 +134,11 @@ int main(int argc, const char *argv[]) {
                                                                defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindMonitor)];
         DeskPlaceStore *cstore = [[DeskPlaceStore alloc] initWithDictionary:PrefDict(@"DeskBoardCreditsPlaces")
                                                                defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindCredits)];
-        DeskPlaceStore *dstore = [[DeskPlaceStore alloc] initWithDictionary:PrefDict(@"DeskBoardDiskPlaces")
-                                                                defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindDisk)];
         DeskPlaceStore *pstore = [[DeskPlaceStore alloc] initWithDictionary:PrefDict(@"DeskBoardPayPlaces")
                                                                defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindPay)];
-        printf("配置：位置存档 监视器 %lu 档 / 签到 %lu 档 / 金钱 %lu 档 / 磁盘 %lu 档（按屏 × 点分辨率分键）\n",
+        printf("配置：位置存档 监视器 %lu 档 / 签到 %lu 档 / 金钱 %lu 档（按屏 × 点分辨率分键）\n",
                (unsigned long)mstore.count, (unsigned long)cstore.count,
-               (unsigned long)pstore.count, (unsigned long)dstore.count);
+               (unsigned long)pstore.count);
 
         NSArray<NSDictionary *> *mine;
         if (expectHidden) {
@@ -195,22 +193,23 @@ int main(int argc, const char *argv[]) {
             return 1;
         }
 
-        // 监视器 560（简略 272；竖排 288×570，带 GPU 榜 288×699）。
+        // 监视器尺寸（含卡尾 50pt 磁盘子卡）：完整 560×458，简略 272×200，
+        // 竖排 288×530，竖排带 GPU 288×634，竖排简略 272×326。
+        // 与 monitor_view.m 的 kMonitorView* 常量同源；改那边必须同步这里。
         BOOL monitorCompact = [Pref(@"DeskBoardMonitorCompact") boolValue];
         BOOL monitorVertical = [Pref(@"DeskBoardMonitorVertical") boolValue];
         id monitorGPUPref = Pref(@"DeskBoardMonitorGPU");
         BOOL monitorGPU = monitorGPUPref ? [monitorGPUPref boolValue] : YES;
         NSSize kMonitorSize;
         if (monitorCompact) {
-            kMonitorSize = monitorVertical ? (NSSize){ 272.0, 268.0 } : (NSSize){ 272.0, 142.0 };
+            kMonitorSize = monitorVertical ? (NSSize){ 272.0, 326.0 } : (NSSize){ 272.0, 200.0 };
         } else if (monitorVertical) {
-            kMonitorSize = (NSSize){ 288.0, (monitorGPU ? 699.0 : 570.0) };
+            kMonitorSize = (NSSize){ 288.0, (monitorGPU ? 634.0 : 530.0) };
         } else {
-            kMonitorSize = (NSSize){ 560.0, 398.0 };
+            kMonitorSize = (NSSize){ 560.0, 458.0 };
         }
         const NSSize kCreditsSize = { 868.0, 132.0 };
-        const NSSize kPaySize = { 272.0, 164.0 };
-        const NSSize kDiskSize = { 272.0, 164.0 };
+        const NSSize kPaySize = { 272.0, 190.0 };
         const double kWarpPad = 60.0;
 
         NSScreen *(^hostOf)(NSRect) = ^NSScreen *(NSRect b) {
@@ -241,10 +240,22 @@ int main(int argc, const char *argv[]) {
         NSMutableArray *credits = [NSMutableArray array];
         NSMutableArray *mons = [NSMutableArray array];
         NSMutableArray *pays = [NSMutableArray array];
-        NSMutableArray *disks = [NSMutableArray array];
+        NSMutableArray *usages = [NSMutableArray array];
         for (NSDictionary *d in mine) {
             NSRect r = RectOf(d[@"kCGWindowBounds"]);
             double w = r.size.width;
+            // Token 常驻卡 272×192：与金钱计数器同宽，先按窗口名摘出，避免落进 272 那一路被误判。
+            NSString *wn0 = d[@"kCGWindowName"];
+            if ([wn0 isKindOfClass:[NSString class]] && [wn0 containsString:@"DeskBoard Token"]) {
+                [usages addObject:d];
+                continue;
+            }
+            // 签到中心宽度会随隐藏槽数变化（5 槽 868 / 现 3 槽 698），
+            // 按窗口名识别，别再用写死的 868 宽度 —— 否则隐藏槽后 dump 报"检出 0"。
+            if ([wn0 isKindOfClass:[NSString class]] && [wn0 containsString:@"DeskBoard 签到"]) {
+                [credits addObject:d];
+                continue;
+            }
             BOOL monitorDistinct = fabs(kMonitorSize.width - 272.0) > 2.0;
             BOOL monitorSized = fabs(w - kMonitorSize.width) <= 2.0
                              || fabs(w - (kMonitorSize.width + kWarpPad * 2)) <= 2.0;
@@ -256,18 +267,14 @@ int main(int argc, const char *argv[]) {
                 NSString *wn = d[@"kCGWindowName"];
                 BOOL isMonitor = [wn isKindOfClass:[NSString class]] && [wn containsString:@"活动监视器"];
                 BOOL isPay = [wn isKindOfClass:[NSString class]] && [wn containsString:@"金钱计数器"];
-                BOOL isDisk = [wn isKindOfClass:[NSString class]] && [wn containsString:@"磁盘空间"];
                 NSScreen *host = hostOf(r);
-                if (!isMonitor && !isPay && !isDisk && host) {
+                if (!isMonitor && !isPay && host) {
                     double dm = distToPlace(mstore, kMonitorSize, r, host);
                     double dp = distToPlace(pstore, kPaySize, r, host);
-                    double dd = distToPlace(dstore, kDiskSize, r, host);
-                    if (dp + 1.0 < MIN(dm, dd)) isPay = YES;
-                    else if (dd + 1.0 < MIN(dm, dp)) isDisk = YES;
-                    else if (dm + 1.0 < MIN(dp, dd)) isMonitor = YES;
+                    if (dp + 1.0 < dm) isPay = YES;
+                    else if (dm + 1.0 < dp) isMonitor = YES;
                 }
-                if (isDisk) [disks addObject:d];
-                else if (isPay) [pays addObject:d];
+                if (isPay) [pays addObject:d];
                 else if (isMonitor) [mons addObject:d];
                 else printf("⚠ 无法识别的 272pt 桌面层窗口 %.0fx%.0f\n", w, r.size.height);
             } else {
@@ -323,7 +330,12 @@ int main(int argc, const char *argv[]) {
         } else {
             Say(credits.count == screens.count, @"每屏一个签到窗口：检出 %lu / 屏幕 %lu",
                 (unsigned long)credits.count, (unsigned long)screens.count);
-            for (NSDictionary *d in credits) checkWidget(@"签到", cstore, d, kCreditsSize, NO, NO);
+            for (NSDictionary *d in credits) {
+                // 隐藏槽后板宽会缩（5 槽 868 → 3 槽 698），用实测宽度做本体断言，
+                // 不写死 868 —— 否则合法隐藏态被误报成"本体尺寸不对"。
+                NSSize actual = RectOf(d[@"kCGWindowBounds"]).size;
+                checkWidget(@"签到", cstore, d, actual, NO, NO);
+            }
         }
 
         if ([Pref(@"DeskBoardPayHidden") boolValue]) {
@@ -334,12 +346,20 @@ int main(int argc, const char *argv[]) {
             for (NSDictionary *d in pays) checkWidget(@"金钱计数器", pstore, d, kPaySize, NO, NO);
         }
 
-        if ([Pref(@"DeskBoardDiskHidden") boolValue]) {
-            printf("⚠ 磁盘空间用户已隐藏，跳过位置校验\n");
+        // Token 常驻卡：只断言每屏一个 + 本体 272×192（宽度与金钱计数器一致，2026-12-10 精简行版，
+        // 和 verify_usage_card.m 的 kUsageViewHeight 断言同一口径；位置锚点由 verify_usage 覆盖）。
+        if ([Pref(@"DeskBoardUsageHidden") boolValue]) {
+            printf("⚠ Token 计数卡用户已隐藏，跳过校验\n");
         } else {
-            Say(disks.count == screens.count, @"每屏一个磁盘空间窗口：检出 %lu / 屏幕 %lu",
-                (unsigned long)disks.count, (unsigned long)screens.count);
-            for (NSDictionary *d in disks) checkWidget(@"磁盘空间", dstore, d, kDiskSize, NO, NO);
+            Say(usages.count == screens.count, @"每屏一个 Token 卡窗口：检出 %lu / 屏幕 %lu",
+                (unsigned long)usages.count, (unsigned long)screens.count);
+            const NSSize kUsageSize = { 272.0, 192.0 };
+            for (NSDictionary *d in usages) {
+                NSRect b = RectOf(d[@"kCGWindowBounds"]);
+                Say(fabs(b.size.width - kUsageSize.width) <= 2.0 &&
+                    fabs(b.size.height - kUsageSize.height) <= 2.0,
+                    @"Token 卡本体 %.0fx%.0fpt（期望 272x192）", b.size.width, b.size.height);
+            }
         }
 
         printf("\n%d 项通过，%d 项失败\n", gPass, gFail);

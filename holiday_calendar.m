@@ -124,24 +124,30 @@ static DeskHoliday *H(NSString *name, NSInteger start, NSInteger end) {
 }
 
 DeskHolidayCalendar *DeskHolidayBuiltinCalendar(NSInteger year) {
-    if (year == 2026) {
-        return [[DeskHolidayCalendar alloc] initWithYear:2026 holidays:@[
+    // 内置表对象完全不可变（全 readonly 属性 + init 内建私有集合，查询方法纯读）。
+    // 缓存为单例：悬停浮层 0.3s 轮询会反复调用本函数，原来每次都 alloc + 排序 + 展开日期键建 NSSet。
+    // 语义等价——所有调用方（activeCalendarForYear / 缓存校验 / 模型校验）只读，不改内容。
+    static DeskHolidayCalendar *s2026 = nil;
+    static DeskHolidayCalendar *s2027 = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        s2026 = [[DeskHolidayCalendar alloc] initWithYear:2026 holidays:@[
             H(@"元旦", 20260101, 20260103), H(@"春节", 20260215, 20260223),
             H(@"清明节", 20260404, 20260406), H(@"劳动节", 20260501, 20260505),
             H(@"端午节", 20260619, 20260621), H(@"中秋节", 20260925, 20260927),
             H(@"国庆节", 20261001, 20261007),
         ] swapWorkdayKeys:@[@20260104, @20260214, @20260228, @20260509, @20260920, @20261010]
             source:@"builtin" syncedAt:nil];
-    }
-    if (year == 2027) {
-        return [[DeskHolidayCalendar alloc] initWithYear:2027 holidays:@[
+        s2027 = [[DeskHolidayCalendar alloc] initWithYear:2027 holidays:@[
             H(@"元旦", 20270101, 20270103), H(@"春节", 20270205, 20270213),
             H(@"清明节", 20270403, 20270405), H(@"劳动节", 20270501, 20270505),
             H(@"端午节", 20270609, 20270609), H(@"中秋节", 20270915, 20270915),
             H(@"国庆节", 20271001, 20271007),
         ] swapWorkdayKeys:@[@20270131, @20270214, @20270508, @20270926, @20271009]
             source:@"builtin" syncedAt:nil];
-    }
+    });
+    if (year == 2026) return s2026;
+    if (year == 2027) return s2027;
     return nil;
 }
 
@@ -419,6 +425,7 @@ DeskHolidayCalendar *DeskHolidayLoadCache(NSInteger year, NSString *dir) {
     // 思考型模型（如 MiniMax-M3.1-Flash）会把大量 token 花在推理上，2048 常返回空正文
     // （finish_reason=length → 「响应缺少 message.content」）。留足推理+JSON 输出头量。
     [DeskModelClient chatWithRoute:route messages:DeskHolidayMessages(year) maxTokens:8192
+                            source:@"节假日同步"
                          completion:^(NSString *text, NSError *err) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;

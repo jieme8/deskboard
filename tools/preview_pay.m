@@ -12,7 +12,7 @@ static NSRect StandIn(NSSize card) {
 }
 
 static void DrawDesktopBehind(NSRect standIn, NSRect dst) {
-    NSImage *wp = [[DeskBackdrop shared] imageForRect:standIn dark:NO];
+    NSImage *wp = [[DeskBackdrop shared] imageForRect:standIn blur:13.0 saturation:1.75 brightness:0.05];
     if (wp) {
         [wp drawInRect:dst fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
     } else {
@@ -37,7 +37,7 @@ static NSImage *Render(DeskPayView *v, NSInteger scale, NSRect standIn) {
 
 static void WritePNG(NSImage *img, NSString *path) {
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithData:[img TIFFRepresentation]];
-    [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+    [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path options:0 error:NULL];
 }
 
 // 悬停明细单独一张：260×98（无日历基准；有日历走 sizeForCalendar 动态高度），
@@ -98,18 +98,16 @@ int main(int argc, const char *argv[]) {
         df.timeZone = [NSTimeZone localTimeZone];
         df.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         NSArray<NSString *> *times = @[
-            @"2026-11-18 07:20:00",   // 未上班
+            @"2026-12-04 10:00:00",   // 预览基准时刻：与「还有 6 天」对齐
             @"2026-11-18 14:32:07",   // 工作中
             @"2026-11-18 11:15:00",   // 午休
             @"2026-11-18 18:10:00",   // 已下班
             @"2026-11-21 12:00:00",   // 休息日
-            @"2026-10-01 10:00:00",   // 法定假日（国庆，带薪逐秒）
+            @"2026-10-01 10:00:00",   // 法定假日（国庆，不进账）
             @"2026-10-10 10:00:00",   // 调休上班（周六）
         ];
         NSArray<NSString *> *phaseNames = @[@"1-before", @"2-working", @"3-break",
                                             @"4-after", @"5-offday", @"6-holiday", @"7-swap"];
-        DeskStyle styles[] = { DeskStylePlate, DeskStyleFeather, DeskStyleBare, DeskStyleHUD, DeskStyleMacGlass };
-        const char *styleNames[] = { "plate", "feather", "bare", "hud", "macglass" };
         NSSize card = NSMakeSize(kPayViewWidth, kPayViewHeight);
         NSRect standIn = StandIn(card);
 
@@ -128,29 +126,33 @@ int main(int argc, const char *argv[]) {
             hv.perSecond = snap.perSecond;
             hv.phase = snap.phase;
             hv.calendar = hc;
+            hv.wage = DeskWageBuiltin();
+            // 油价样本：现行 7.98（11-26 生效），上一次 8.33 → 跌 0.35；
+            // 方向用模型实测给出的「持平 · 布伦特周跌 2.6%」。
+            hv.oil = [[DeskOilPrice alloc] initWithPrice92:7.98 previousPrice92:8.33
+                                                effectiveKey:20261126 syncedAt:[NSDate date]
+                                                  source:@"model"
+                                                docNumber:@"沪发改价管〔2026〕49号"
+                                                sourceURL:@"https://fgw.sh.gov.cn/fgw_jggl/20261126/3291edd514cd447a84c05750b46d1f58.html"
+                                                   trend:DeskOilTrendFlat
+                                              trendReason:@"持平 · 原油周跌4%易搁浅"
+                                          trendSourceURL:@"https://news.qq.com/rain/a/20261204A0788000"];
             hv.todayKey = snap.year * 10000 + snap.month * 100 + snap.day;
             hv.calendarStatusText = @"内置表（官方核对）";
             NSString *hoverFile = [NSString stringWithFormat:@"6-hover-%@.png", phaseNames[i]];
             NSString *hoverPath = [out stringByAppendingPathComponent:hoverFile];
             WritePNG(RenderHover(hv, scale, standIn), hoverPath);
             printf("  %s\n", hoverPath.UTF8String);
-            for (int k = 0; k < 5; k++) {
-                DeskPayView *v = [[DeskPayView alloc] initWithFrame:NSMakeRect(0, 0, card.width, card.height)];
-                v.style = styles[k];
-                [v setStandInScreenRect:standIn];
-                [v updateSnapshot:snap];
-                NSString *file = [NSString stringWithFormat:@"%@-%s.png",
-                                  phaseNames[i], styleNames[k]];
-                NSString *p = [out stringByAppendingPathComponent:file];
-                WritePNG(Render(v, scale, standIn), p);
-                printf("  %s\n", p.UTF8String);
-                if (styles[k] == DeskStyleHUD) {
-                    NSString *pair = [out stringByAppendingPathComponent:
-                        [NSString stringWithFormat:@"%@-hud-hover-pair.png", phaseNames[i]]];
-                    WritePNG(RenderPair(v, hv, scale, standIn), pair);
-                    printf("  %s\n", pair.UTF8String);
-                }
-            }
+            DeskPayView *v = [[DeskPayView alloc] initWithFrame:NSMakeRect(0, 0, card.width, card.height)];
+            [v updateSnapshot:snap];
+            NSString *p = [out stringByAppendingPathComponent:
+                           [NSString stringWithFormat:@"%@-hud.png", phaseNames[i]]];
+            WritePNG(Render(v, scale, standIn), p);
+            printf("  %s\n", p.UTF8String);
+            NSString *pair = [out stringByAppendingPathComponent:
+                [NSString stringWithFormat:@"%@-hud-hover-pair.png", phaseNames[i]]];
+            WritePNG(RenderPair(v, hv, scale, standIn), pair);
+            printf("  %s\n", pair.UTF8String);
             printf("%s → %s / 本月 ¥ %s / 今日 ¥ %s\n", times[i].UTF8String,
                    DeskPayPhaseText(snap).UTF8String,
                    DeskPayMoneyText(snap.totalEarned).UTF8String,

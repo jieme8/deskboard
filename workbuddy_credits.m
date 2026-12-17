@@ -1039,7 +1039,8 @@ NSDictionary *DeskWorkbuddyLocalSession(NSError **err) {
     NSString *today = DeskCreditsDayKey(now);
     BOOL dayChanged = ![s.dayKey isEqualToString:today];
     if (!s.hasStatus || dayChanged || s.phase == DeskWorkbuddyPhaseError
-        || s.phase == DeskWorkbuddyPhaseNeedsAuth || now - s.lastSyncAt > 600) {
+        || s.phase == DeskWorkbuddyPhaseNeedsAuth
+        || DeskCreditsRefreshDue(s.lastSyncAt, now, DeskCreditsPlatformWorkBuddy)) {
         [self refreshSyncWithBalance:YES error:NULL];
         s = [self.snapshot copy];
     }

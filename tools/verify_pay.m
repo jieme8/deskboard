@@ -6,6 +6,8 @@
 #import "payclock.h"
 #import "pay_view.h"
 #import "holiday_calendar.h"
+#import "wage_benchmark.h"
+#import "model_client.h"
 
 static int gFail = 0;
 static int gPass = 0;
@@ -116,12 +118,6 @@ int main(int argc, const char *argv[]) {
             CheckNear(s.todayProgress, Num(v, @"today_progress"), @"today_progress", when);
             CheckNear(s.monthProgress, Num(v, @"month_progress"), @"month_progress", when);
             CheckNear(s.perSecond, Num(v, @"per_second"), @"per_second", when);
-            Check(s.totalPaidDays == [v[@"total_paid_days"] integerValue],
-                  @"%@ total_paid_days: %ld != %ld", when,
-                  (long)s.totalPaidDays, (long)[v[@"total_paid_days"] integerValue]);
-            Check(s.paidDaysDone == [v[@"paid_days_done"] integerValue],
-                  @"%@ paid_days_done: %ld != %ld", when,
-                  (long)s.paidDaysDone, (long)[v[@"paid_days_done"] integerValue]);
             Check(s.holidaysDone == [v[@"holidays_done"] integerValue],
                   @"%@ holidays_done: %ld != %ld", when,
                   (long)s.holidaysDone, (long)[v[@"holidays_done"] integerValue]);
@@ -199,7 +195,7 @@ int main(int argc, const char *argv[]) {
                   @"%@ elapsed 越界：%.3f", when, s.elapsedSeconds);
             CheckNear(s.todayEarned, s.dailyPay * s.elapsedSeconds / 28800.0,
                       @"不变量 today", when);
-            CheckNear(s.totalEarned, s.paidDaysDone * s.dailyPay + s.todayEarned,
+            CheckNear(s.totalEarned, s.workdaysDone * s.dailyPay + s.todayEarned,
                       @"不变量 total", when);
             NSDateComponents *mc = [cal components:NSCalendarUnitMonth fromDate:now];
             double expectYear = (double)(mc.month - 1) * salary + s.totalEarned;
@@ -207,10 +203,20 @@ int main(int argc, const char *argv[]) {
             if (s.phase == DeskPayPhaseBreak) {
                 Check(s.perSecond == 0.0, @"%@ 午休时 perSecond 必须为 0", when);
             }
-            BOOL paidToday = (s.weekday >= 2 && s.weekday <= 6) || s.isSwapWorkday;
-            if (!paidToday) {
-                Check(s.elapsedSeconds == 0.0, @"%@ 非计薪日 elapsed 必须为 0", when);
+            // 出勤口径：只有出勤日（周一~五非假日 + 调休补班）进账，其余日子一分不进
+            if (!s.isWorkday) {
+                Check(s.elapsedSeconds == 0.0, @"%@ 非出勤日 elapsed 必须为 0", when);
+                Check(s.todayEarned == 0.0, @"%@ 非出勤日 todayEarned 必须为 0", when);
+                Check(s.perSecond == 0.0, @"%@ 非出勤日 perSecond 必须为 0", when);
             }
+            // 法定假日负向对照：不论落在周几，一律不进账
+            if (s.isHoliday) {
+                Check(s.todayEarned == 0.0, @"%@ 法定假日 todayEarned 必须为 0", when);
+                Check(s.elapsedSeconds == 0.0, @"%@ 法定假日 elapsed 必须为 0", when);
+                Check(s.perSecond == 0.0, @"%@ 法定假日 perSecond 必须为 0", when);
+            }
+            // 月底总额 = 月薪：出勤日 × 日薪必须等于月薪
+            CheckNear(s.totalWorkdays * s.dailyPay, salary, @"不变量 月底总额=月薪", when);
         }
 
         // 格式化
@@ -272,7 +278,7 @@ int main(int argc, const char *argv[]) {
         [view setAmountHidden:NO];
         [view updateSnapshot:maskSnap];
         NSString *realAmount = [view currentPrimaryTextForVerify];
-        NSString *realYear = [view yearTextForVerify];
+        NSString *realRoll12 = [view roll12TextForVerify];
         NSString *realToday = [view todayTextForVerify];
         NSString *realTodayPct = [view todayPctTextForVerify];
         NSString *realMonthWorkday = [view monthWorkdayTextForVerify];
@@ -292,7 +298,7 @@ int main(int argc, const char *argv[]) {
               @"隐藏态：今日金额为等宽掩码 %@", [view currentTodayTextForVerify]);
         Check([[view todayTextForVerify] isEqualToString:realToday],
               @"隐藏态：今日原始快照文本不变");
-        Check([[view yearTextForVerify] isEqualToString:realYear], @"隐藏态：今年金额不变");
+        Check([[view roll12TextForVerify] isEqualToString:realRoll12], @"隐藏态：近12月金额不变");
         Check([[view todayPctTextForVerify] isEqualToString:realTodayPct], @"隐藏态：今日百分比不变");
         Check([[view monthWorkdayTextForVerify] isEqualToString:realMonthWorkday],
               @"隐藏态：本月工作日行不变");
@@ -312,12 +318,12 @@ int main(int argc, const char *argv[]) {
               @"切回显示态：今日金额恢复 %@", [view currentTodayTextForVerify]);
 
         // 悬停明细：日薪/时薪/每秒不上卡面，四行与工时口径在这里对账
-        Check(kDeskPayHoverSize.width == 260.0 && kDeskPayHoverSize.height == 98.0,
-              @"无日历明细尺寸 260×98");
-        Check([DeskPayHoverView sizeForCalendar:nil].height == 98.0, @"sizeForCalendar nil=98");
+        Check(kDeskPayHoverSize.width == 260.0 && kDeskPayHoverSize.height == 245.0,
+              @"无日历明细尺寸 260×245（费率 + 工资基准 + 轨迹 + 底留白，油价三行已移除）");
+        Check([DeskPayHoverView sizeForCalendar:nil].height == 245.0, @"sizeForCalendar nil=245");
         DeskHolidayCalendar *hc26 = DeskHolidayBuiltinCalendar(2026);
         NSSize hs26 = [DeskPayHoverView sizeForCalendar:hc26];
-        Check(hs26.width == 260.0 && hs26.height == 235.0, @"2026 明细尺寸 260×235");
+        Check(hs26.width == 260.0 && hs26.height == 376.0, @"2026 明细尺寸 260×376");
         DeskPayHoverView *hvCal = [[DeskPayHoverView alloc]
             initWithFrame:NSMakeRect(0, 0, hs26.width, hs26.height)];
         hvCal.calendar = hc26;
@@ -330,6 +336,232 @@ int main(int argc, const char *argv[]) {
         Check([[hvCal swapLine] isEqualToString:@"1/4、2/14、2/28、5/9、9/20、10/10"],
               @"调休行文案：%@", [hvCal swapLine]);
         Check([[hvCal calendarFooter] isEqualToString:@"内置表（官方核对）"], @"日历脚注");
+
+        // 工资基准：内置值、硬校验、模型解析、视图文案
+        DeskWageBenchmark *bw = DeskWageBuiltin();
+        NSError *werr = nil;
+        Check(DeskWageBenchmarkValid(bw, &werr), @"内置工资基准过校验：%@", werr.localizedDescription);
+        Check(bw.minWageMonthly == 2740 && bw.minWageHourly == 25 &&
+              bw.socialAverage == 12577 && bw.socBaseLow == 7546 && bw.socBaseHigh == 37731,
+              @"内置工资基准数值");
+        Check(bw.socialAverageYear == 2025, @"内置工资基准适用年度：%ld", (long)bw.socialAverageYear);
+
+        // 官方口径闸的负向对照：2026-12-04 那次同步把 12634/7580/37902 写进了缓存
+        // （官方是 12577/7546/37731），因为模型返回的数自洽（0.6/3.0 比例成立）
+        // 且偏差只有 0.45%，旧的 ±5% 锚点闸与比例闸都放行。现在必须被官方口径闸拦下。
+        DeskWageBenchmark *hallucinated = [[DeskWageBenchmark alloc]
+            initWithMinWageMonthly:2740 minWageHourly:25 socialAverage:12634
+                       socBaseLow:7580 socBaseHigh:37902 socialAverageYear:2025
+                       publishedYear:0 source:@"cache"
+                              note:@"来源：上海市人力资源和社会保障局2026年官方发布"
+                         syncedAt:[NSDate date]
+                         syncModel:nil promptTokens:0 completionTokens:0
+                     syncDuration:0 validationNote:nil];
+        Check(!DeskWageOfficialAcceptable(hallucinated, &werr),
+              @"自洽但对不上官方公布值的社平被官方口径闸拦下：%@", werr.localizedDescription);
+        Check(DeskWageBenchmarkValid(hallucinated, &werr),
+              @"同一个错值能过数量级闸（说明单靠比例闸拦不住它）：%@", werr.localizedDescription);
+
+        // 同年度逐项核对：社平对但上下限不对，也必须拦下。
+        DeskWageBenchmark *halfRight = [[DeskWageBenchmark alloc]
+            initWithMinWageMonthly:2740 minWageHourly:25 socialAverage:12577
+                       socBaseLow:7580 socBaseHigh:37902 socialAverageYear:2025
+                       publishedYear:0 source:@"cache" note:@"2025年度"
+                         syncedAt:[NSDate date] syncModel:nil promptTokens:0
+                     completionTokens:0 syncDuration:0 validationNote:nil];
+        Check(!DeskWageOfficialAcceptable(halfRight, &werr),
+              @"社平对但基数上下限错被拦下：%@", werr.localizedDescription);
+
+        // 上一年度官方值：数值本身是对的，但年度已过时，不该被采纳。
+        DeskWageBenchmark *lastYear = [[DeskWageBenchmark alloc]
+            initWithMinWageMonthly:2740 minWageHourly:25 socialAverage:12434
+                       socBaseLow:7460 socBaseHigh:37302 socialAverageYear:2024
+                       publishedYear:0 source:@"cache" note:@"2024年度"
+                         syncedAt:[NSDate date] syncModel:nil promptTokens:0
+                     completionTokens:0 syncDuration:0 validationNote:nil];
+        Check(!DeskWageOfficialAcceptable(lastYear, &werr),
+              @"上一年度社平值被年度闸拦下：%@", werr.localizedDescription);
+
+        // 预测值：上海在次年公布本年度值，所以当年-1 之外的年度都还没公布。
+        DeskWageBenchmark *predicted = [[DeskWageBenchmark alloc]
+            initWithMinWageMonthly:2740 minWageHourly:25 socialAverage:13000
+                       socBaseLow:7800 socBaseHigh:39000 socialAverageYear:2026
+                       publishedYear:2026 source:@"cache" note:@"预测值"
+                         syncedAt:[NSDate date] syncModel:nil promptTokens:0
+                     completionTokens:0 syncDuration:0 validationNote:nil];
+        Check(!DeskWageOfficialAcceptableForYear(predicted, 2026, &werr),
+              @"未公布的未来年度社平被拦下：%@", werr.localizedDescription);
+
+        // 表外新年度（官方表尚未收录）：走「新发布」分支，要求自报公布年份 + 基数与社平自洽。
+        DeskWageBenchmark *nextYear = [[DeskWageBenchmark alloc]
+            initWithMinWageMonthly:2740 minWageHourly:25 socialAverage:12700
+                       socBaseLow:7620 socBaseHigh:38100 socialAverageYear:2026
+                       publishedYear:2027 source:@"cache" note:@"适用2026年度"
+                         syncedAt:[NSDate date] syncModel:nil promptTokens:0
+                     completionTokens:0 syncDuration:0 validationNote:nil];
+        Check(DeskWageOfficialAcceptableForYear(nextYear, 2027, &werr),
+              @"表外新年度的官方发布值被放行：%@", werr.localizedDescription);
+        DeskWageBenchmark *nextYearNoPub = [[DeskWageBenchmark alloc]
+            initWithMinWageMonthly:2740 minWageHourly:25 socialAverage:12700
+                       socBaseLow:7620 socBaseHigh:38100 socialAverageYear:2026
+                       publishedYear:0 source:@"cache" note:@"适用2026年度"
+                         syncedAt:[NSDate date] syncModel:nil promptTokens:0
+                     completionTokens:0 syncDuration:0 validationNote:nil];
+        Check(!DeskWageOfficialAcceptableForYear(nextYearNoPub, 2027, &werr),
+              @"表外新年度但没公布年份被拦下：%@", werr.localizedDescription);
+        DeskWageBenchmark *nextYearBadRatio = [[DeskWageBenchmark alloc]
+            initWithMinWageMonthly:2740 minWageHourly:25 socialAverage:12700
+                       socBaseLow:7700 socBaseHigh:38100 socialAverageYear:2026
+                       publishedYear:2027 source:@"cache" note:@"适用2026年度"
+                         syncedAt:[NSDate date] syncModel:nil promptTokens:0
+                     completionTokens:0 syncDuration:0 validationNote:nil];
+        Check(!DeskWageOfficialAcceptableForYear(nextYearBadRatio, 2027, &werr),
+              @"表外新年度但基数与社平不自洽被拦下：%@", werr.localizedDescription);
+
+        // 最低工资回落也拦下。
+        DeskWageBenchmark *lowMin = [[DeskWageBenchmark alloc]
+            initWithMinWageMonthly:2690 minWageHourly:24 socialAverage:12577
+                       socBaseLow:7546 socBaseHigh:37731 socialAverageYear:2025
+                       publishedYear:0 source:@"cache" note:@"2025年度"
+                         syncedAt:[NSDate date] syncModel:nil promptTokens:0
+                     completionTokens:0 syncDuration:0 validationNote:nil];
+        Check(!DeskWageOfficialAcceptable(lowMin, &werr),
+              @"低于官方现行值的最低工资被拦下：%@", werr.localizedDescription);
+        // 但解析层会先把过时的最低工资修回现值，不让它连累同一次响应里正确的社平：
+        // 人社部最低工资与上海人社局社平是两套独立口径，各自按自己的节奏发布。
+        NSString *wstaleMinOnly = @"{\"minWageMonthly\":2690,\"minWageHourly\":24,"
+                                  @"\"socialAverage\":12577,\"socialAverageYear\":2025,"
+                                  @"\"socBaseLow\":7546,\"socBaseHigh\":37731,"
+                                  @"\"note\":\"上海市人社局2026年8月公布，适用2025年度全口径\"}";
+        DeskWageBenchmark *repaired = DeskWageParseModelText(wstaleMinOnly, &werr);
+        Check(repaired != nil && repaired.minWageMonthly == 2740 && repaired.minWageHourly == 25 &&
+              repaired.socialAverage == 12577,
+              @"过时的最低工资被修回现值且不连累社平：%@", werr.localizedDescription);
+        // 比人社部现行值高（同年度）＝模型在编，必须直接拒。
+        NSString *wminTooHigh = @"{\"minWageMonthly\":3200,\"minWageHourly\":28,"
+                                @"\"socialAverage\":12577,\"socialAverageYear\":2025,"
+                                @"\"socBaseLow\":7546,\"socBaseHigh\":37731,"
+                                @"\"note\":\"上海市人社局2026年8月公布，适用2025年度全口径\"}";
+        Check(DeskWageParseModelText(wminTooHigh, &werr) == nil,
+              @"同年度虚高的最低工资被拒：%@", werr.localizedDescription);
+
+        // 模型正文解析：走同一道官方口径闸。
+        NSString *wmock = @"结果如下：{\"minWageMonthly\":2740,\"minWageHourly\":25,"
+                          @"\"socialAverage\":12577,\"socialAverageYear\":2025,"
+                          @"\"socBaseLow\":7546,\"socBaseHigh\":37731,"
+                          @"\"note\":\"上海市人社局2026年8月公布，适用2025年度全口径\"} 以上。";
+        DeskWageBenchmark *pm = DeskWageParseModelText(wmock, &werr);
+        Check(pm != nil && pm.minWageMonthly == 2740 && pm.socialAverageYear == 2025 &&
+              [pm.source isEqualToString:@"model"],
+              @"模型正文解析工资基准：%@", werr.localizedDescription);
+        NSString *wbad = @"{\"minWageMonthly\":900000,\"minWageHourly\":25,"
+                         @"\"socialAverage\":12577,\"socBaseLow\":7546,\"socBaseHigh\":37731,"
+                         @"\"socialAverageYear\":2025}";
+        Check(DeskWageParseModelText(wbad, &werr) == nil, @"离谱工资被硬校验拒绝");
+        // 同年度但数值对不上官方公布值：模型幻觉，必须被拒。
+        NSString *whallucinated = @"{\"minWageMonthly\":2740,\"minWageHourly\":25,"
+                                   @"\"socialAverage\":12634,\"socBaseLow\":7580,"
+                                   @"\"socBaseHigh\":37902,\"socialAverageYear\":2025,"
+                                   @"\"note\":\"上海市人社局2026年官方发布，适用2025年度\"}";
+        Check(DeskWageParseModelText(whallucinated, &werr) == nil,
+              @"模型返回的对不上官方值的社平被拒：%@", werr.localizedDescription);
+        // 过时的 2023 旧标准（2690/24）必须被拒，不能进缓存。
+        NSString *wstale = @"{\"minWageMonthly\":2690,\"minWageHourly\":24,"
+                           @"\"socialAverage\":12307,\"socBaseLow\":7384,\"socBaseHigh\":36921,"
+                           @"\"socialAverageYear\":2023,"
+                           @"\"note\":\"上海人社局2024年6月公布，适用2023年度\"}";
+        Check(DeskWageParseModelText(wstale, &werr) == nil, @"过时的 2023 年度数据被新鲜度闸拒绝");
+        // 不带适用年度：无法核对新鲜度，必须被拒。
+        NSString *wnoyear = @"{\"minWageMonthly\":2740,\"minWageHourly\":25,"
+                            @"\"socialAverage\":12577,\"socBaseLow\":7546,\"socBaseHigh\":37731,"
+                            @"\"note\":\"官方数据\"}";
+        Check(DeskWageParseModelText(wnoyear, &werr) == nil, @"未标适用年度的回复被拒绝");
+        // 只给了公布年份：按上海惯例（Y 年度值在 Y+1 年公布）反推适用年度。
+        NSString *wpubonly = @"{\"minWageMonthly\":2740,\"minWageHourly\":25,"
+                             @"\"socialAverage\":12577,\"socBaseLow\":7546,\"socBaseHigh\":37731,"
+                             @"\"publishedYear\":2026,\"note\":\"上海市人社局2026年公布\"}";
+        DeskWageBenchmark *pmo = DeskWageParseModelText(wpubonly, &werr);
+        Check(pmo != nil && pmo.socialAverageYear == 2025,
+              @"只有公布年份时能反推适用年度：%@", werr.localizedDescription);
+        // 缓存也要过官方口径闸：旧缓存 2690/24（2024 年度）必须被拦，不能显示过时值。
+        DeskWageBenchmark *staleCache = [[DeskWageBenchmark alloc]
+            initWithMinWageMonthly:2690 minWageHourly:24 socialAverage:12897
+                       socBaseLow:7738 socBaseHigh:38691 socialAverageYear:2024
+                       publishedYear:0 source:@"cache"
+                              note:@"2024年度" syncedAt:[NSDate date]
+                         syncModel:nil promptTokens:0 completionTokens:0
+                     syncDuration:0 validationNote:nil];
+        Check(!DeskWageOfficialAcceptable(staleCache, &werr), @"过时的 2024 年度缓存不通过官方口径闸");
+        // 线上那笔毒缓存（2026-12-04 写入的 12634）必须被拦下。
+        DeskWageBenchmark *livePoison = [[DeskWageBenchmark alloc]
+            initWithMinWageMonthly:2740 minWageHourly:25 socialAverage:12634
+                       socBaseLow:7580 socBaseHigh:37902 socialAverageYear:2025
+                       publishedYear:0 source:@"cache"
+                              note:@"来源：上海市人社局2026年官方发布" syncedAt:[NSDate date]
+                         syncModel:nil promptTokens:0 completionTokens:0
+                     syncDuration:0 validationNote:nil];
+        Check(!DeskWageOfficialAcceptable(livePoison, &werr),
+              @"线上毒缓存被官方口径闸拦下：%@", werr.localizedDescription);
+        hvCal.wage = bw;
+        Check([[hvCal wageMinLine] isEqualToString:@"¥ 2,740"], @"工资基准最低行：%@", [hvCal wageMinLine]);
+        Check([[hvCal wageAvgLine] isEqualToString:@"¥ 12,577"], @"工资基准社平行：%@", [hvCal wageAvgLine]);
+        Check([[hvCal wageHourlyLine] isEqualToString:@"¥ 25 / 小时"], @"小时工资行");
+        Check([[hvCal wageSocialYearLine] isEqualToString:@"2025 年度全口径"],
+              @"社平年度口径行：%@", [hvCal wageSocialYearLine]);
+        Check([[hvCal wageBaseRangeLine] isEqualToString:@"社保基数 7,546–37,731"],
+              @"社保基数区间行：%@", [hvCal wageBaseRangeLine]);
+        Check([[hvCal wageHourlyRatioLine] hasSuffix:@"×"], @"时薪倍数行");
+        Check([[hvCal wageMonthlyRatioLine] hasSuffix:@"×"], @"月薪倍数行");
+        Check([[hvCal wageFooterLine] containsString:@"内置"], @"工资基准脚注来源");
+        // 缓存往返：适用年度与公布年份必须原样存回，否则每次启动都会把缓存判成无法解析而丢弃。
+        NSString *wcacheDir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"wage-roundtrip"];
+        [[NSFileManager defaultManager] removeItemAtPath:wcacheDir error:NULL];
+        DeskWageBenchmark *toSave = [[DeskWageBenchmark alloc]
+            initWithMinWageMonthly:2740 minWageHourly:25 socialAverage:12577
+                       socBaseLow:7546 socBaseHigh:37731 socialAverageYear:2025
+                       publishedYear:0 source:@"cache" note:@"官方公布值"
+                         syncedAt:[NSDate date] syncModel:nil promptTokens:0
+                     completionTokens:0 syncDuration:0 validationNote:nil];
+        Check(DeskWageSaveCache(toSave, wcacheDir, &werr), @"工资基准缓存写入：%@", werr.localizedDescription);
+        DeskWageBenchmark *readBack = DeskWageLoadCache(wcacheDir);
+        Check(readBack != nil && readBack.socialAverageYear == 2025 &&
+              readBack.socialAverage == 12577 && readBack.socBaseLow == 7546 &&
+              readBack.socBaseHigh == 37731 && readBack.minWageMonthly == 2740,
+              @"工资基准缓存能原样读回（年度与数值都在）：%@", readBack.description);
+        Check(readBack && DeskWageOfficialAcceptable(readBack, &werr),
+              @"读回的缓存过官方口径闸：%@", werr.localizedDescription);
+        [[NSFileManager defaultManager] removeItemAtPath:wcacheDir error:NULL];
+        // 「本月已问过但没过闸」的月份标记：没有它看门狗每 30 分钟就会再问一次模型。
+        // 这里验证标记在时不会重复问（用空目录 + 预置标记，onLog 里不该出现「开始同步」）。
+        NSString *wmarkDir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"wage-mark"];
+        [[NSFileManager defaultManager] removeItemAtPath:wmarkDir error:NULL];
+        [[NSFileManager defaultManager] createDirectoryAtPath:wmarkDir
+                                  withIntermediateDirectories:YES attributes:nil error:NULL];
+        NSDateComponents *mk = [[NSCalendar currentCalendar]
+            components:(NSCalendarUnitYear | NSCalendarUnitMonth) fromDate:[NSDate date]];
+        NSString *monthKey = [NSString stringWithFormat:@"%04ld%02ld", (long)mk.year, (long)mk.month];
+        [[NSUserDefaults standardUserDefaults] setObject:monthKey
+                                                  forKey:@"DeskBoardWageLastAttemptMonth"];
+        __block NSInteger syncs = 0;
+        __block NSError *syncErr = nil;
+        DeskWageSync *marked = [[DeskWageSync alloc] initWithCacheDir:wmarkDir];
+        marked.onLog = ^(NSString *m) { (void)m; };
+        marked.onSyncDone = ^(DeskWageBenchmark *active, NSError *err) {
+            (void)active; syncErr = err; syncs++;
+        };
+        [marked checkMonthlyIfNeededWithRoute:nil];
+        // 跳过的路径回调 error 为 nil；真去问模型的路径（无 Key）会带错误回来。
+        Check(syncs == 1 && syncErr == nil,
+              @"本月已向模型核对过就不重复问（回调 %ld 次，err=%@）", (long)syncs, syncErr);
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"DeskBoardWageLastAttemptMonth"];
+        [[NSFileManager defaultManager] removeItemAtPath:wmarkDir error:NULL];
+        NSRect syncRect = [hvCal syncButtonRectForVerify];
+        Check(syncRect.size.width == 20.0 && syncRect.size.height == 20.0 &&
+              NSMaxX(syncRect) <= hs26.width - 8.0 &&
+              NSMinY(syncRect) >= 0 && NSMaxY(syncRect) <= 30.0,
+              @"浮层同步按钮为正圆 20×20 且在标题行右侧：%@", NSStringFromRect(syncRect));
+        hvCal.syncing = YES;
+        Check(hvCal.syncing, @"同步中状态可置位（禁重复点击）");
         DeskPaySnapshot holSnap;
         memset(&holSnap, 0, sizeof holSnap);
         holSnap.isHoliday = YES;
@@ -376,7 +608,7 @@ int main(int argc, const char *argv[]) {
             Check(!DeskPayParseSalaryInput(bad, &parsed, &perr) && perr != nil,
                   @"月薪非法输入应拒绝并带原因：「%@」", bad);
         }
-        // 自定义月薪：2026-11 计薪 21 天，日薪 = 20000/21；总额按新基数缩放
+        // 自定义月薪：2026-11 出勤 21 天，日薪 = 20000/21；总额按新基数缩放
         NSDate *salDate = [df dateFromString:@"2026-11-18 10:00:00"];
         DeskPaySnapshot def = DeskPayComputeWithHolidays(salDate, kDeskPayMonthlySalary, cal, nil);
         DeskPaySnapshot custom = DeskPayComputeWithHolidays(salDate, 20000.0, cal, nil);
@@ -532,10 +764,10 @@ int main(int argc, const char *argv[]) {
               !DeskPayParseTimeText(@"12:60", &parsedTime),
               @"单时间解析拒绝非 HH:mm 或越界值");
         Check([DeskPayScheduleBasisText(customSchedule)
-               isEqualToString:@"09:00–19:00 · 12:00–13:00 冻结 · 9 小时 · 假日带薪"],
+               isEqualToString:@"09:00–19:00 · 12:00–13:00 冻结 · 9 小时 · 假日不计薪"],
               @"自定义悬停口径错误：%@", DeskPayScheduleBasisText(customSchedule));
         Check([DeskPayScheduleBasisText(noLunchSchedule)
-               isEqualToString:@"09:00–18:00 · 无午休 · 9 小时 · 假日带薪"],
+               isEqualToString:@"09:00–18:00 · 无午休 · 9 小时 · 假日不计薪"],
               @"无午休悬停口径错误：%@", DeskPayScheduleBasisText(noLunchSchedule));
         hover.schedule = customSchedule;
         Check([[hover basisLine] isEqualToString:DeskPayScheduleBasisText(customSchedule)],
@@ -560,6 +792,63 @@ int main(int argc, const char *argv[]) {
         [holidayView updateSnapshot:holidayAfter];
         Check(holidayView.redrawMarks == marksBefore + 1,
               @"法定假日午休结束，即使文本相同也必须请求重画冻结色");
+
+        // 2026-12-02 最近 12 个月滚动窗口（含当月）展示领取态；大字仍按今年累计口径，不受窗口影响。
+        // 掩码 bit i = 距当前月 i 个月；index 11 = 当前月，index 0 = 11 个月前。
+        DeskPayView *claimView = [[DeskPayView alloc]
+            initWithFrame:NSMakeRect(0, 0, kPayViewWidth, kPayViewHeight)];
+        DeskPaySnapshot cs;
+        memset(&cs, 0, sizeof cs);
+        cs.year = 2026; cs.month = 3; cs.day = 20;
+        cs.yearEarned = 9000.0;
+        cs.totalEarned = 3000.0;
+        cs.isWorkday = YES;
+        cs.phase = DeskPayPhaseWorking;
+        [claimView updateClaimMask:0 monthly:3000.0];
+        [claimView updateSnapshot:cs];
+        Check([[claimView currentPrimaryTextForVerify] isEqualToString:@"¥ 9,000.00"],
+              @"未领过：大字 = 今年累计 9000，实测 %@", [claimView currentPrimaryTextForVerify]);
+        Check([claimView claimedMonthCountForVerify] == 0, @"未领过：已领月数 0");
+        Check(fabs([claimView claimedDeductionForVerify]) < 1e-6, @"未领过：扣除 0");
+        Check([claimView roll12TextForVerify].length > 0, @"右侧参考行存在");
+        Check([[claimView claimWindowRangeForVerify] isEqualToString:@"2025.04 — 2026.03"],
+              @"窗口区间 2025.04—2026.03（含当月），实测 %@", [claimView claimWindowRangeForVerify]);
+        Check([claimView claimIndexAbsForVerify:11] == 2026 * 12 + 2, @"index 11 = 当前月 2026.03");
+        Check([claimView claimIndexAbsForVerify:0] == 2026 * 12 + 2 - 11, @"index 0 = 11 个月前 2025.04");
+
+        [claimView updateClaimMask:(1UL << 1) monthly:3000.0];   // 领上一月（index 10）
+        Check([[claimView currentPrimaryTextForVerify] isEqualToString:@"¥ 6,000.00"],
+              @"领 1 月：大字 = 9000−3000 = 6000，实测 %@", [claimView currentPrimaryTextForVerify]);
+        Check([claimView claimedMonthCountForVerify] == 1, @"领 1 月：已领月数 1");
+        Check(fabs([claimView claimedDeductionForVerify] - 3000.0) < 1e-6, @"领 1 月：扣除 3000");
+
+        [claimView updateClaimMask:0xFFF monthly:3000.0];        // 全领 12 格
+        Check([[claimView currentPrimaryTextForVerify] isEqualToString:@"¥ 0.00"],
+              @"全领：大字 = 0，实测 %@", [claimView currentPrimaryTextForVerify]);
+        Check([claimView claimedMonthCountForVerify] == 12, @"全领：已领月数 12");
+
+        [claimView updateClaimMask:0 monthly:3000.0];            // 撤销全部
+        Check([[claimView currentPrimaryTextForVerify] isEqualToString:@"¥ 9,000.00"],
+              @"撤销全部：大字恢复 9000");
+
+        // 窗口滚动纯函数：已领态随月份平移，滑出窗口的丢弃。
+        Check(DeskPayRollClaimMask(0xFFF, 24314, 24315) == 0xFFE, @"前进 1 月：最早月滑出");
+        Check(DeskPayRollClaimMask(1, 24314, 24315) == 0x2, @"当前月已领 → 上一月已领");
+        Check(DeskPayRollClaimMask(1, 24314, 24315 + 12) == 0, @"前进 12 月：窗口完全滚出");
+        Check(DeskPayRollClaimMask(1, 24314, 24313) == 0, @"回拨 1 月：最新月滑出");
+        Check(DeskPayRollClaimMask(0x7FF, 24314, 24315) == 0xFFE, @"前进 1 月：其余已领态保留");
+
+        // 药丸几何：12 格等宽等距、在卡面内、间距一致（index 0…11 旧→新）
+        NSRect p1 = [claimView claimPillRectForVerify:0];
+        NSRect p2 = [claimView claimPillRectForVerify:1];
+        NSRect p12 = [claimView claimPillRectForVerify:11];
+        Check(p1.origin.x >= 0 && NSMaxX(p12) <= kPayViewWidth,
+              @"药丸条在卡面内：index0 x=%.1f, index11 右缘=%.1f", NSMinX(p1), NSMaxX(p12));
+        Check(fabs((p2.origin.x - NSMaxX(p1)) - 3.0) < 0.6,
+              @"药丸间距 3pt，实测 %.2f", p2.origin.x - NSMaxX(p1));
+        Check(fabs(p1.origin.y - kPayClaimTrackTop) < 0.1 && fabs(NSHeight(p1) - kPayClaimPillH) < 0.1,
+              @"节点槽位于底部 top=%.0f 高=%.0f", p1.origin.y, NSHeight(p1));
+        Check(fabs(NSWidth(p1) - NSWidth(p12)) < 0.1, @"12 格等宽");
 
         printf("verify_pay: %d 通过, %d 失败（%lu 个时刻）\n",
                gPass, gFail, (unsigned long)vectors.count);

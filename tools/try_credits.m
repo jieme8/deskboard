@@ -92,7 +92,7 @@ static int RunSelftest(void) {
     CHECK([DeskCreditsFormatPoints(-1) isEqualToString:@"—"], "未知余额不印假 0");
     CHECK([DeskCreditsFormatSignedPoints(400) isEqualToString:@"+400"], "奖励带符号");
     CHECK([DeskCreditsDayKey(1793030400) isEqualToString:@"2026-10-27"], "UTC+8 日界");
-    CHECK(DeskCreditsAutoClaimWindowOpen(1793066700), "10:05 自动签到窗口");
+    CHECK(DeskCreditsAutoClaimWindowOpen(1793061000), "08:30 自动签到窗口");
     CHECK([DeskCreditsPKCEChallenge(@"abc")
            isEqualToString:@"ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0"], "PKCE S256 向量");
 

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # 金钱计数器金标准向量生成器：独立实现节假日计薪口径，与 ObjC payclock 对账。
 # 用法：python3 tools/gen_pay_vectors.py  → 重写 mock/pay_vectors.json
-# 口径：计薪日 = 周一~五 ∪ 调休班（假日落在工作日照薪，落在周末不计）；
-#       日薪 = 月薪 / 当月计薪天数；totalEarned = 已过去计薪天数 × 日薪 + todayEarned。
+# 口径：出勤日 = 周一~五 − 法定假日 + 调休班；日薪 = 月薪 / 当月出勤天数；
+#       只有出勤日逐秒进账（法定假日落工作日或周末一律不计）；
+#       totalEarned = 已过去出勤天数 × 日薪 + todayEarned。
 import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -47,18 +48,15 @@ def compute(now, use_cal):
 
     def flags(dt):
         h, sw, wd = dt in hmap, dt in swaps, dt.weekday() < 5
-        return h, sw, (sw or (wd and not h)), (wd or sw)  # 假日, 调休, 出勤, 计薪
+        return h, sw, (sw or (wd and not h))   # 假日, 调休, 出勤
 
-    h, sw, work, paid = flags(now.date())
-    tw = dn = tp = pdn = hd = 0
+    h, sw, work = flags(now.date())
+    tw = dn = hd = 0
     for dd in range(1, dim(y, m) + 1):
-        hh, ss, aa, pp = flags(date(y, m, dd))
+        hh, ss, aa = flags(date(y, m, dd))
         if aa:
             tw += 1
             if dd < day: dn += 1
-        if pp:
-            tp += 1
-            if dd < day: pdn += 1
         if hh and dd < day: hd += 1
     ytw = ydn = 0
     for mm in range(1, 13):
@@ -66,8 +64,8 @@ def compute(now, use_cal):
             if flags(date(y, mm, dd))[2]:
                 ytw += 1
                 if mm < m or (mm == m and dd < day): ydn += 1
-    tw, tp, ytw = max(tw, 1), max(tp, 1), max(ytw, 1)
-    daily = SALARY / tp
+    tw, ytw = max(tw, 1), max(ytw, 1)
+    daily = SALARY / tw
 
     if h: phase = 5
     elif not work: phase = 0
@@ -77,7 +75,7 @@ def compute(now, use_cal):
     elif sod < DAY_END: phase = 2
     else: phase = 4
 
-    accrues = paid and (work or h)
+    accrues = work
     if not accrues or sod <= DAY_START: elapsed = 0.0
     elif sod >= DAY_END: elapsed = float(EFFECTIVE)
     elif sod < BREAK_START: elapsed = float(sod - DAY_START)
@@ -86,8 +84,8 @@ def compute(now, use_cal):
     elapsed = min(max(elapsed, 0.0), float(EFFECTIVE))
     progress = elapsed / EFFECTIVE
     today = daily * progress
-    total = pdn * daily + today
-    paused = phase == 3 or (h and BREAK_START <= sod < BREAK_END)
+    total = dn * daily + today
+    paused = BREAK_START <= sod < BREAK_END
     per = daily / EFFECTIVE if (not paused and 0 < elapsed < EFFECTIVE) else 0.0
     return {
         "now": now.strftime("%Y-%m-%d %H:%M:%S"),
@@ -96,7 +94,7 @@ def compute(now, use_cal):
         "workday_index": dn + 1 if work else 0,
         "is_workday": work, "is_holiday": h, "is_swap_workday": sw,
         "holiday_index": hmap.get(now.date(), -1) if h else -1,
-        "total_paid_days": tp, "paid_days_done": pdn, "holidays_done": hd,
+        "holidays_done": hd,
         "year_total_workdays": ytw, "year_workdays_done": ydn,
         "year_workday_index": ydn + 1 if work else ydn,
         "daily_pay": daily, "hourly_pay": daily / 8.0,
@@ -114,7 +112,9 @@ TIMES = [
     ("2026-11-18 18:10:00", False), ("2026-11-21 12:00:00", False),
     # 内置日历：无假日月份与历史口径一致
     ("2026-11-18 10:00:00", True),
-    # 国庆：假日逐秒/假日午休/周末假日不计/假日收尾/假后首日/调休周六/调休周日
+    # 无日历口径：识别不出假日，10/1 仍按周一~五算（照常进账，不是不进账）
+    ("2026-10-01 10:00:00", False),
+    # 国庆：工作日假日不进账/假日午休/周末假日不计/假日收尾/假后首日/调休周六/调休周日
     ("2026-10-01 09:00:00", True), ("2026-10-01 11:15:00", True), ("2026-10-03 12:00:00", True),
     ("2026-10-07 16:59:59", True), ("2026-10-08 08:30:00", True), ("2026-10-10 10:00:00", True),
     ("2026-09-20 10:00:00", True),
@@ -125,7 +125,7 @@ TIMES = [
     ("2027-01-01 00:00:00", True), ("2027-01-01 10:00:00", True), ("2027-01-04 08:30:00", True),
     ("2027-01-31 10:00:00", True), ("2027-02-05 10:00:00", True), ("2027-02-13 16:00:00", True),
     ("2027-06-09 12:00:00", True), ("2027-10-09 10:00:00", True),
-    # 闰年：2028 无内置官方表，none 口径（2/29 周二，2 月 21 个计薪日）
+    # 闰年：2028 无内置官方表，none 口径（2/29 周二，2 月 21 个出勤日）
     ("2028-02-29 10:00:00", False),
 ]
 

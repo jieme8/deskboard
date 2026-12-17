@@ -6,27 +6,34 @@
 
 #pragma mark - 提示词
 
-// system prompt：把「说人话」和「不许复述读数」的规矩写死在这里。
+// system prompt：把「说人话」「不许复述读数」「不许替用户动手」三条规矩写死在这里。
 // 模型不听提示就当校验不过 —— 半截话、空话、带数字的话都退回本地结论。
+//
+// 注意：**动作不交给模型**。本地规则已经给了「打开看 / 记下时间 / 先放着」这一套，
+// 模型再给一遍就可能夹带「退出它」「关掉进程」—— 那是产品明确不做的事。
 static NSString *const kAlertAISystemPrompt =
-    @"你是系统性能诊断助手，服务对象是不懂技术的普通用户。请说明这次告警到底出了什么问题，并给出你能负责的建议。\n"
+    @"你是系统性能诊断助手，服务对象是不懂技术的普通用户。请说明这次告警到底出了什么问题。\n"
     @"\n"
     @"硬规矩（必须遵守）：\n"
     @"  1. 不许出现行话与英文缩写。不要说 kernel_task / runtime / XPC / daemon / RSS / swap，\n"
     @"     要说「系统自带的看门狗」「一直开着的后台程序」「某个软件的辅助进程」。\n"
-    @"  2. 顺序固定：这是什么 → 占多大 → 你该怎么办。\n"
-    @"  3. 不许替用户做决定，不许承诺「关掉绝对没事」，只说「可以先…」「值得先看看…」。\n"
-    @"  4. **headline / plain / advice 里一个字都不能出现数字、百分号或单位**。\n"
+    @"  2. 顺序固定：这是什么 → 占多大 → 接下来会怎样。\n"
+    @"  3. 不许替用户做决定，不许承诺「关掉绝对没事」，也不许建议结束进程或退出应用 ——\n"
+    @"     你只负责解释，要做什么由界面上的按钮决定。\n"
+    @"  4. **headline / plain 里一个字都不能出现数字、百分号或单位**。\n"
     @"     当前值、占比、温度、瓦数一律不许写 —— 界面上已经写着，重复就是啰嗦；\n"
     @"     也不许换算单位，不许把 GiB 说成「吉字节」。要指代大小就说「吃掉了大半」「占了主要部分」。\n"
     @"  5. 不许编造输入里没有的原因。不确定就直说判断不了，不要硬凑。\n"
-    @"  6. headline 不超过 20 个字；plain 不超过 60 个字，一段话；advice 给 2~3 条，每条不超过 24 个字。\n"
-    @"  7. 如果输入里明说「贡献很分散 / 无法指向单个程序」，confidence 必须给 unk，\n"
+    @"  6. headline 不超过 20 个字；plain 不超过 60 个字，一段话。\n"
+    @"  7. 输入里的「判定」是本地规则算出来的，你**不许改档**。\n"
+    @"     判定是「可以放着」就写「先放着」，是「正在变糟」就写「还在涨」，\n"
+    @"     是「值得处理」就写「该看看了」。\n"
+    @"  8. 如果输入里明说「贡献很分散 / 无法指向单个程序」，confidence 必须给 unk，\n"
     @"     并且 plain 要说清楚「判断不出是哪一个造成的」，不许硬指定一个程序当元凶。\n"
     @"\n"
     @"只输出 JSON，不要任何解释文字。格式：\n"
-    @"{ \"headline\": \"一句话结论\", \"plain\": \"大白话解释\", \"advice\": [\"建议1\", \"建议2\"], \"confidence\": \"ok|warn|unk\" }\n"
-    @"confidence：ok=证据充分（能明确指向某个进程或某个原因）；warn=推测（有苗头但没实锤）；unk=无法判断（数据不足以归因）。";
+    @"{ \"headline\": \"一句话结论\", \"plain\": \"大白话解释\", \"confidence\": \"ok|warn|unk\" }\n"
+    @"confidence：ok=证据充分（能明确指向某个程序或某个原因）；warn=推测（有苗头但没实锤）；unk=无法判断（数据不足以归因）。";
 
 // 模型输出的上限。超了就丢 —— 界面放不下，也不该由模型决定界面版式。
 static const NSUInteger kAlertAIHeadlineMax = 40;
@@ -82,13 +89,29 @@ NSString *DeskAlertAIPayloadText(DeskAlertSnapshot *snap) {
     double high = snap.highThreshold > 0 ? snap.highThreshold : t.high;
     double crit = snap.criticalThreshold > 0 ? snap.criticalThreshold : t.crit;
     [out appendFormat:@"阈值: 过高 %.0f%% / 很高 %.0f%%\n", high, crit];
+    // 判定是本地规则算的，模型不许改档 —— 这句先进载荷，prompt 里才有东西可依。
+    [out appendFormat:@"判定: %@\n", DeskAlertMeaningText(DeskAlertMeaningFor(snap))];
     if (snap.cpuTemp >= 0) [out appendFormat:@"CPU 温度: %.1f°C\n", snap.cpuTemp];
+    if (snap.thermal >= NSProcessInfoThermalStateSerious) [out appendString:@"热状态: 已降频\n"];
+    if (snap.swapUsed > 0) [out appendFormat:@"交换: 已用 %.1f GiB\n", snap.swapUsed / 1073741824.0];
     if (snap.topNames.count) {
         [out appendString:@"主要贡献进程:\n"];
         for (NSUInteger i = 0; i < snap.topNames.count; i++) {
             NSString *v = (i < snap.topValues.count) ? snap.topValues[i] : @"";
             [out appendFormat:@"  %@ %@\n", snap.topNames[i], v];
         }
+    }
+    // App 归因：模型该说「它」的时候，说的是这个 App，不是榜首那一个进程。
+    if (snap.appName.length && !snap.appSpreadOut) {
+        [out appendFormat:@"归因: %@（榜上 %lu 个进程）占 %.0f%%\n",
+         snap.appName, (unsigned long)snap.appProcCount, snap.appShare];
+    } else {
+        [out appendString:@"归因: 贡献很分散，无法指向单个程序。\n"];
+    }
+    NSArray<NSString *> *why = DeskAlertWhyLines(snap);
+    if (why.count) {
+        [out appendString:@"依据:\n"];
+        for (NSString *line in why) [out appendFormat:@"  %@\n", line];
     }
     if (snap.spreadOut) {
         [out appendString:@"说明: 榜首只占全部可读进程的一小部分，贡献很分散。\n"];
@@ -126,7 +149,7 @@ NSString *_Nullable DeskAlertAIExtractJSON(NSString *text) {
 
 NSString *DeskAlertAIConfidence(NSString *modelConfidence, DeskAlertSnapshot *snap) {
     // 本地复核优先：归因不成立时，模型说什么都不算数。
-    if (snap.spreadOut) return @"unk";
+    if (snap.spreadOut || snap.appSpreadOut) return @"unk";
     NSString *c = [modelConfidence lowercaseString];
     if ([c isEqualToString:@"ok"] || [c isEqualToString:@"warn"] || [c isEqualToString:@"unk"]) return c;
     return @"warn";   // 认不出来就按「推测」算，不给它「证据充分」
@@ -164,6 +187,8 @@ DeskAlertAIVerdict *_Nullable DeskAlertAIParseResponse(NSString *text,
         if (errOut) *errOut = @"模型的话太长";
         return nil;
     }
+    // 建议**不再要求**，也不交给界面：动作由本地规则给（只含查看 / 打开 / 忽略）。
+    // 模型要是硬给了，这里只做长度把关，界面上仍然用本地的。
     NSMutableArray<NSString *> *advice = [NSMutableArray array];
     for (id a in advRaw) {
         if (![a isKindOfClass:[NSString class]]) continue;
@@ -175,7 +200,7 @@ DeskAlertAIVerdict *_Nullable DeskAlertAIParseResponse(NSString *text,
         }
         [advice addObject:s];
     }
-    if (advice.count == 0 || advice.count > kAlertAIAdviceCountMax) {
+    if (advice.count > kAlertAIAdviceCountMax) {
         if (errOut) *errOut = @"模型的建议条数不对";
         return nil;
     }
@@ -203,7 +228,7 @@ DeskAlertAIVerdict *_Nullable DeskAlertAIParseResponse(NSString *text,
     DeskAlertAIVerdict *v = [[DeskAlertAIVerdict alloc] init];
     v.headline = headline;
     v.plain = plain;
-    v.advice = advice;
+    v.advice = advice;   // 界面不采用（本地规则优先），留着只给校验看
     v.confidence = DeskAlertAIConfidence(conf, snap);
     return v;
 }
@@ -236,6 +261,7 @@ DeskAlertAIVerdict *_Nullable DeskAlertAIParseResponse(NSString *text,
                     snap.metricName ?: @"指标", (unsigned long)DeskAlertAIPayloadText(snap).length]);
     }
     [DeskModelClient chatWithRoute:route messages:msgs maxTokens:kAlertAIMaxTokens timeout:kAlertAITimeout
+                            source:@"告警解读"
                          completion:^(NSString *text, NSError *err) {
         if (err) {
             if (self.onLog) self.onLog([NSString stringWithFormat:@"解读失败：%@", err.localizedDescription]);

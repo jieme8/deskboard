@@ -7,6 +7,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@class DeskModelRoute;   // 下面有按 route 反查能力的函数，先前向声明
+
 typedef NS_ENUM(NSInteger, DeskModelProvider) {
     DeskModelProviderMiniMax = 0,
     DeskModelProviderLongCat = 1,
@@ -50,6 +52,12 @@ NSString *DeskModelThinkingLevelLabel(DeskModelProvider p, NSString *model, Desk
 NSInteger DeskModelProviderThinkingBudget(DeskModelProvider p, NSString *model, DeskModelThinking level);
 // 该模型/供应商是否强制开启思考（关不掉 → 菜单不给「关闭」选项）。
 BOOL DeskModelProviderThinkingMandatory(DeskModelProvider p, NSString *model);
+// 该供应商是否支持服务端联网搜索（MiniMax 的 web_search Server Tool）。
+// MiniMax：支持，走 Anthropic Messages 通道，同一把 Key、不用额外申请。
+// LongCat：暂未确认可用，按不可用处理 —— 依赖联网的功能会自动退到本地直抓兜底。
+BOOL DeskModelProviderSupportsServerWebSearch(DeskModelProvider p);
+// 按 route.providerID 反查供应商能力（providerID 认不出来一律按不支持处理）。
+BOOL DeskModelRouteSupportsServerWebSearch(DeskModelRoute *route);
 // 档位化的最大输出候选（按模型上限往下切的几档），供菜单勾选。
 NSArray<NSNumber *> *DeskModelProviderOutputLevels(DeskModelProvider p, NSString *model);
 

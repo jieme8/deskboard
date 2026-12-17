@@ -13,6 +13,14 @@ static void FeedPreviewNetwork(DeskMonitorView *v) {
     v.netIsWiFi = YES;
 }
 
+// 卡尾子卡预览值：正常 312/512G；传 veryHigh=YES 给告警图喂 96% 红区。
+static void FeedPreviewDisk(DeskMonitorView *v, BOOL veryHigh) {
+    v.diskTotalBytes = 512e9;
+    v.diskUsedBytes = veryHigh ? 492e9 : 312e9;
+    v.diskReadRate = 1.2e6;
+    v.diskWriteRate = 0.8e6;
+}
+
 static NSRect StandIn(NSSize card) {
     NSScreen *sc = [NSScreen mainScreen];
     NSRect vf = sc.visibleFrame;
@@ -21,7 +29,7 @@ static NSRect StandIn(NSSize card) {
 
 // 无底那两档没有底板，直接出图是透明底；先把组件位置的真实壁纸铺在下面
 static void DrawDesktopBehind(NSRect standIn, NSRect dst) {
-    NSImage *wp = [[DeskBackdrop shared] imageForRect:standIn dark:NO];
+    NSImage *wp = [[DeskBackdrop shared] imageForRect:standIn blur:13.0 saturation:1.75 brightness:0.05];
     if (wp) {
         [wp drawInRect:dst fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
     } else {
@@ -72,7 +80,7 @@ int main(int argc, const char *argv[]) {
         NSSize card = [DeskMonitorView cardSizeCompact:compact vertical:vertical gpu:gpu];
         printf("版面：%s（卡片 %.0fx%.0f，每榜 %ld 名%s）\n",
                (mode.length ? mode : @"horizontal").UTF8String, card.width, card.height,
-               (long)(compact ? 1 : (vertical ? 2 : 4)), gpu ? "，含 GPU 榜" : "");
+               (long)(compact ? 1 : (vertical ? 1 : 4)), gpu ? "，含 GPU 榜" : "");
         [[NSFileManager defaultManager] createDirectoryAtPath:out
                                   withIntermediateDirectories:YES attributes:nil error:NULL];
         NSApplicationLoad();
@@ -90,9 +98,8 @@ int main(int argc, const char *argv[]) {
                 DeskMonitorView *v = [[DeskMonitorView alloc] initWithRows:rows];
                 v.vertical = YES;
                 v.showGPU = YES;
-                v.style = DeskStylePlate;
                 FeedPreviewNetwork(v);
-                [v setStandInScreenRect:StandIn(card)];
+                FeedPreviewDisk(v, i == 0);   // 峰值那张走红区，验证子卡告警灯
                 v.totalCPU = (i == 0) ? 82 : 30;
                 v.cpuTemp = (i == 0) ? 68.4 : 42.0;
                 v.totalMemUsed = 10e9; v.totalMemPhys = 24e9;
@@ -114,9 +121,8 @@ int main(int argc, const char *argv[]) {
             return 0;
         }
 
-        DeskStyle styles[] = { DeskStylePlate, DeskStyleFeather, DeskStyleBare, DeskStyleHUD, DeskStyleMacGlass };
-        const char *names[] = { "1-plate", "2-feather", "3-bare", "4-hud", "5-macglass" };
-        for (int i = 0; i < 5; i++) {
+        const char *names[] = { "1-hud", "2-hud-hover" };
+        for (int i = 0; i < 2; i++) {
             DeskMonitorView *v = [[DeskMonitorView alloc] initWithRows:rows];
             v.compact = compact;
             v.vertical = vertical;
@@ -124,9 +130,8 @@ int main(int argc, const char *argv[]) {
             v.totalGPU = 65;
             v.gpuName = @"Apple M4 Pro";
             v.gpuCores = 16;
-            v.style = styles[i];
             FeedPreviewNetwork(v);
-            [v setStandInScreenRect:StandIn(card)];
+            FeedPreviewDisk(v, NO);
             v.totalCPU = 34;
             v.cpuTemp = 52.6;
             v.totalMemUsed = 16.4 * 1073741824.0; v.totalMemPhys = 24.0 * 1073741824.0;
@@ -155,8 +160,8 @@ int main(int argc, const char *argv[]) {
             // 简略模式的条长和名字宽度都依赖 totals，必须在喂完总量后再排一次
             [v updateRows:rows];
             for (int k = 0; k < 60; k++) [v tick:1.0 / 60.0];   // 让条子先长到位
-            // 悬停态要跟着出厂那档（Bare）出一张：这一档的悬停不再藏指标条，得肉眼过一遍
-            BOOL hoverThis = (i == 0 || i == 2);
+            // 悬停态单独出一张：悬停不再藏指标条，得肉眼过一遍
+            BOOL hoverThis = (i == 1);
             [v applyPreviewHover:(hoverThis ? 0 : -1) row:(hoverThis ? (compact ? 0 : 1) : -1)];
             NSString *file = [NSString stringWithFormat:@"%s%@.png", names[i], suf];
             NSString *p = [out stringByAppendingPathComponent:file];
@@ -180,10 +185,8 @@ int main(int argc, const char *argv[]) {
                 v.totalGPU = 65;
                 v.gpuName = @"Apple M4 Pro";
                 v.gpuCores = 16;
-                v.style = DeskStylePlate;
                 FeedPreviewNetwork(v);
                 v.showTotals = YES;
-                [v setStandInScreenRect:StandIn(card)];
                 v.totalCPU = states[i].cpu;
                 v.cpuTemp = states[i].cpu < 0 ? -1 : 52.6;
                 v.totalMemUsed = states[i].memGiB < 0 ? 0 : states[i].memGiB * 1073741824.0;
@@ -211,9 +214,8 @@ int main(int argc, const char *argv[]) {
         empty.totalGPU = 65;
         empty.gpuName = @"Apple M4 Pro";
         empty.gpuCores = 16;
-        empty.style = DeskStylePlate;
         FeedPreviewNetwork(empty);
-        [empty setStandInScreenRect:StandIn(card)];
+        FeedPreviewDisk(empty, NO);
         for (int k = 0; k < 60; k++) [empty tick:1.0 / 60.0];
         NSString *emptyName = [NSString stringWithFormat:@"5-empty%@.png", suf];
         WritePNG(Render(empty, scale, StandIn(card)), [out stringByAppendingPathComponent:emptyName]);

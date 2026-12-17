@@ -7,7 +7,8 @@ DeskPlace DeskPlaceDefaultForKind(DeskPlaceKind kind) {
     if (kind == DeskPlaceKindMonitor) p.corner = 3;  // 活动监视器：右下
     if (kind == DeskPlaceKindCredits) p.corner = 0;  // 签到：左上
     if (kind == DeskPlaceKindPay) p.corner = 2;      // 金钱计数器：左下
-    if (kind == DeskPlaceKindDisk) p.corner = 1;     // 磁盘空间：右上角往下压，避开系统状态卡
+    // Token 计数卡：左上签到卡（高 132）下方，留 12pt 间距 → dy=160。
+    if (kind == DeskPlaceKindUsage) { p.corner = 0; p.dx = 16.0; p.dy = 160.0; }
     return p;
 }
 

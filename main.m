@@ -5,6 +5,16 @@
 #import <fcntl.h>
 #import <unistd.h>
 #import <CoreGraphics/CoreGraphics.h>
+
+// 自检参数：默认全关。正常包靠环境变量（DESKBOARD_SELFTEST / DESKBOARD_DATA_DIR）驱动；
+// 离线自检包用编译期宏烤进去，因为走 LaunchServices 起来的实例拿不到终端环境变量。
+#ifndef DESKBOARD_SELFTEST_MODE
+#define DESKBOARD_SELFTEST_MODE 0
+#endif
+#ifndef DESKBOARD_DATA_DIR_OVERRIDE
+#define DESKBOARD_DATA_DIR_OVERRIDE NULL
+#endif
+
 #import "places.h"
 #import "sysmon.h"
 #import "quad.h"
@@ -16,21 +26,26 @@
 #import "credits.h"
 #import "credits_record.h"
 #import "credits_view.h"
+#import "exec_status.h"
 #import "trae_credits.h"
 #import "qoder_credits.h"
 #import "workbuddy_credits.h"
 #import "longcat_credits.h"
+#import "doubao_credits.h"
+#import "doubao_quota.h"
+#import "doubao_login.h"
 #import "longcat_login.h"
 #import "payclock.h"
 #import "holiday_calendar.h"
+#import "wage_benchmark.h"
+#import "oil_price.h"
 #import "pay_view.h"
 #import "model_config.h"
 #import "model_client.h"
-#import "backdrop.h"
-#import "disk_scan.h"
-#import "disk_ai.h"
-#import "disk_view.h"
-#import "disk_popup.h"
+#import "usage_store.h"
+#import "usage_view.h"
+#import "display_state.h"
+#import "usage_detail.h"
 #import <libproc.h>
 #import <sys/proc_info.h>
 
@@ -106,7 +121,7 @@ static void DeskPayAddScheduleRow(NSView *accessory, NSString *title, NSInteger 
 }
 
 // 菜单栏图标：代码画的芯片（封装 + 核心 + 四边引脚），template 图自动适配深浅色菜单栏。
-// 旧加油机是早期油价组件的遗留，现在四块组件是系统监控 / 签到 / 金钱 / 磁盘，语义已经不符。
+// 旧加油机是早期油价组件的遗留，现在各组件是系统监控 / 签到 / 金钱 / 计数卡，语义已经不符。
 // 18x16 画布内墨迹 y=1.5..14.5（中心 8），x=2.5..15.5（中心 9）—— 两边都居中。
 // 26.5 SDK 的 AppKit 没有 NSBezierPath 的圆弧分类，圆角一律用 bezierPathWithRoundedRect。
 static void DeskDrawStatusGlyph(NSRect r, NSColor *color) {
@@ -156,20 +171,21 @@ static const CGFloat kDeskCoveredShare = 0.25;
 
 @implementation DeskBoardApp {
     NSStatusItem *_statusItem;
-    NSMenu *_styleMenu;
-    NSMenuItem *_lockItem;       // 「全局 › 锁定位置」：四块一起锁，对勾跟着 _layoutLocked 走
-    NSMenuItem *_hideAllItem;    // 「全局 › 全部隐藏」：四块都已隐藏时置灰
-    NSMenuItem *_showAllItem;    // 「全局 › 全部显示」：四块都已显示时置灰
+    NSMenuItem *_lockItem;       // 「全局 › 锁定位置」：各块一起锁，对勾跟着 _layoutLocked 走
+    NSMenuItem *_hideAllItem;    // 「全局 › 全部隐藏」：全部块都已隐藏时置灰
+    NSMenuItem *_showAllItem;    // 「全局 › 全部显示」：全部块都已显示时置灰
     DeskSysMonitor *_sys;
-    NSInteger _style;           // DeskStyle
 
-    BOOL _layoutLocked;         // 全局锁定：四块组件都不能拖，锁定那一刻的摆位即默认位置
+    BOOL _layoutLocked;         // 全局锁定：各组件都不能拖，锁定那一刻的摆位即默认位置
     BOOL _applying;             // 我们自己 setFrame 时别再回读位置，免得和拖拽互相触发
     int _lockFD;
 
     NSTimer *_raiseTimer;         // 桌面层组件定时顶回本层最前
     NSTimer *_widgetTick;        // 动画驱动，只在真有事做的时候挂着
     NSTimer *_widgetWatchdog;    // 空闲停表后的低频看门狗，负责把表叫回来
+    NSTimer *_doubaoBreathTimer; // 豆包未签常驻呼吸：未签期按档位步长推进，空闲 1Hz（不依赖帧表停不停表）
+    NSTimeInterval _lastDoubaoBreathAt; // 上一拍的真实时刻，dt 由它算（定时器会切换节奏）
+    BOOL _doubaoBreathWasOn;     // 上一拍的点亮状态，只在跳变时写日志
     NSDate *_lastWidgetTick;
     DeskStats *_lastStats;        // 最近一次系统指标，活动监视器的榜头读数从这里拿，不再多采一遍
 
@@ -182,7 +198,7 @@ static const CGFloat kDeskCoveredShare = 0.25;
     NSTimeInterval _histLastAt;     // 上一拍的真实时刻，dt 由它算
     BOOL _monitorHidden;
     BOOL _monitorCompact;           // 简略模式：272×142，每榜只留第 1 名
-    BOOL _monitorVertical;          // 竖排模式：四榜 1×4，每榜 2 名
+    BOOL _monitorVertical;          // 竖排模式：四榜 1×4，每榜 1 名（消耗最高）
     BOOL _monitorShowGPU;           // 竖排时是否插 GPU 榜（默认开）
     BOOL _monitorShowTotals;        // 卡面内置总量临界条开关，默认开
     DeskTotalConfig _monitorTotals; // 临界阈值 + 参考分母（菜单可调、存档）
@@ -210,6 +226,7 @@ static const CGFloat kDeskCoveredShare = 0.25;
     id _insightKeyMonitor;          // Esc → 收起来
     DeskInsightPanelView *_insightPanelView;
     NSMutableDictionary<NSNumber *, DeskAlertAIVerdict *> *_insightVerdicts;  // 每个指标最近一次的模型结论
+    NSMutableDictionary<NSNumber *, DeskAlertSnapshot *> *_alertSnapshots;    // 报警那一刻冻结的证据快照
     NSMutableDictionary<NSNumber *, NSNumber *> *_insightVerdictAt;             // 结论是什么时候拿到的
     BOOL _insightEnabled;                 // AI 解读总开关（默认开）
     NSTimeInterval _insightCooldown;      // 同指标冷却秒数（默认 600）
@@ -232,16 +249,41 @@ static const CGFloat kDeskCoveredShare = 0.25;
     // 绝不读写 MiniMax Code 桌面客户端的 ~/.minimax。
     NSMutableArray<NSWindow *> *_creditsWindows;
     DeskPlaceStore *_creditsPlaces;
+
+    // Token 常驻计数卡（第 6 块）：独立于五块组件的摆位/显隐，只有一次建窗 + 一处上报。
+    NSMutableArray<NSWindow *> *_usageWindows;
+    DeskPlaceStore *_usagePlaces;
+    DeskUsageStore *_usageStore;
+    DeskDisplayState *_displayState;   // 显示器亮度读数（Token 卡右上角）
+    BOOL _usageHidden;
+    NSMenuItem *_usageItem;
+    // 今日明细浮层：只读，事件驱动；点卡片（未拖动）弹出，点外部/Esc/关闭按钮收起。
+    NSWindow *_usageDetailWindow;
+    __weak NSWindow *_usageDetailHost;
+    id _usageDetailMouseMonitor;
+    id _usageDetailGlobalMouseMonitor;
+    id _usageDetailKeyMonitor;
     DeskCreditsProvider *_credits;
     DeskTraeCredits *_trae;
     DeskQoderCredits *_qoder;
     DeskWorkbuddyCredits *_workbuddy;
     DeskLongCatCredits *_longcat;
+    DeskDoubaoCredits *_doubao;
+    DeskDoubaoQuotaFetcher *_doubaoFetcher;
+    BOOL _doubaoRemindEnabled;       // 豆包未签提醒开关（默认开，仅卡面脉冲、不弹窗）
     DeskLongCatLoginWindow *_longcatLogin;
+    DeskDoubaoLoginWindow *_doubaoLogin;
     DeskCreditsCenterSnapshot *_creditsCenter;
     DeskCreditsRecordStore *_creditsRecords;
+    // 卡底新增区（执行状态 + 今日 token）的采样器与定时器：10 秒一拍，只在本机文件与进程里读。
+    DeskExecSampler *_execSampler;
+    NSTimer *_execSampleTimer;
+    NSString *_execSignature;          // 上次画出去的内容指纹；没变就不重绘
     BOOL _qoderClaimSeen;
     BOOL _creditsHidden;
+    NSUInteger _creditsHiddenSlots;      // 单卡隐藏位掩码（1 << DeskCreditsPlatform）
+    NSMenuItem *_creditsSlotItems[6];
+    NSMenuItem *_creditsShowAllSlotsItem;
     NSMenuItem *_creditsItem;
     NSMenuItem *_creditsCenterMenuItem;
     NSMenuItem *_creditsMiniMaxMenuItem;
@@ -260,12 +302,17 @@ static const CGFloat kDeskCoveredShare = 0.25;
     NSMenuItem *_creditsLongCatInfoItem;
     NSMenuItem *_creditsLongCatLoginItem;
     NSMenuItem *_creditsLongCatRefreshItem;
+    NSMenuItem *_creditsDoubaoMenuItem;
+    NSMenuItem *_creditsDoubaoInfoItem;
+    NSMenuItem *_creditsDoubaoLoginItem;
+    NSMenuItem *_creditsDoubaoRefreshItem;
+    NSMenuItem *_creditsDoubaoRemindItem;
     NSMenuItem *_creditsMiniMaxInfoItem;
     NSMenuItem *_creditsStatusMenuItem;
     NSMenuItem *_creditsCheckInItem;
     NSMenuItem *_creditsAuthItem;
     NSTimer *_creditsTimer;
-    NSInteger _lastCreditsHourlyHour;
+    NSUInteger _creditsStartedMask;          // 已 start 的平台位掩码；隐藏卡延迟到显示时再 start
 
     // 金钱计数器：第四块组件，272×164，1Hz 只读快照。月薪与工作日作息可经菜单设置。
     NSMutableArray<NSWindow *> *_payWindows;
@@ -277,6 +324,10 @@ static const CGFloat kDeskCoveredShare = 0.25;
     // 纯内存态，不落 plist：跨日自动复位，重启也回到自动规则。
     BOOL _payAmountMaskOverride;
     NSInteger _payAmountMaskDay;
+    // 每月领取：滚动窗口 12 位掩码（bit i = 距当前月 i 个月），锚定绝对月 abs=year*12+(month-1)。
+    NSUInteger _payClaimMask;
+    NSInteger _payClaimAnchorAbs;
+    NSMenuItem *_payClaimStatusItem;
     NSMenuItem *_payItem;
     NSMenuItem *_paySalaryItem;
     NSMenuItem *_paySalaryStatusItem;
@@ -291,25 +342,12 @@ static const CGFloat kDeskCoveredShare = 0.25;
     NSInteger _holidayYear;
     NSMenuItem *_holidaySyncItem;
     NSMenuItem *_holidayStatusItem;
-
-    // 磁盘空间：第五块组件，272×188。全盘扫描 + 模型分档 + 大白话解说。
-    NSMutableArray<NSWindow *> *_diskWindows;
-    DeskPlaceStore *_diskPlaces;
-    BOOL _diskHidden;
-    NSWindow *_diskPopupWindow;
-    __weak NSWindow *_diskPopupHost;
-    id _diskPopupMouseMonitor;
-    id _diskPopupGlobalMouseMonitor;
-    id _diskPopupKeyMonitor;
-    DeskDiskViewModel *_diskModel;
-    DeskDiskScanner *_diskScanner;
-    DeskDiskAI *_diskAI;
-    DeskDiskSnapshot *_diskLastSnapshot;    // 上一次扫描结果（做差用）
-    NSString *_diskBaselineLabel;           // 基线说明（「跟 昨天 13:42 那次扫描 比」）
-    NSTimer *_diskTimer;
-    NSMenuItem *_diskItem;
-    NSMenuItem *_diskScanItem;
-    NSMenuItem *_diskStatusItem;
+    // 上海工资基准：每月 1 号模型同步一次；缓存/内置兜底，失败不打扰
+    DeskWageSync *_wageSync;
+    NSMenuItem *_wageStatusItem;
+    // 上海 92 号汽油：每天更新一次；模型联网取数 + 官网原文复核，缓存/内置兜底
+    DeskOilSync *_oilSync;
+    NSMenuItem *_oilStatusItem;
 
     // 模型配置：全局唯一配置层 + 菜单（不属于任何组件）
     DeskModelConfig *_modelConfig;
@@ -330,8 +368,10 @@ static const CGFloat kDeskCoveredShare = 0.25;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
+    __weak typeof(self) weakSelf = self;   // Token sink 后台回调用，不形成环
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     [self migrateLegacyDefaults];
+    [self purgeRemovedDiskArtifacts];   // 磁盘空间组件已移除：连它的存档与扫描数据一起清
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     // 存档先读，再做迁移。顺序反了会出事：下面的迁移分支会调 saveConfig，
     // 那时若配置还没读进来，_monitorTotals 还是零初始化的结构体，
@@ -368,10 +408,15 @@ static const CGFloat kDeskCoveredShare = 0.25;
             _paySchedule = parsedPaySchedule;
         }
     }
+    // 领取记录按「最近 12 个月」滚动窗口存档：锚点绝对月 + 12 位掩码。
+    // 旧版按年存档（PayClaimYear/PayClaimMask）语义不同：锚点 key 不存在时作废旧掩码。
+    _payClaimAnchorAbs = [ud integerForKey:K(@"PayClaimAnchorAbs")];
+    _payClaimMask = (NSUInteger)[ud integerForKey:K(@"PayClaimMask")];
+    if (_payClaimAnchorAbs == 0) {
+        _payClaimMask = 0;
+        [ud setInteger:(NSInteger)_payClaimMask forKey:K(@"PayClaimMask")];
+    }
     _monitorQuad = DeskQuadOffsetsFromString([ud stringForKey:K(@"MonitorQuad")]);
-    // 外观统一成一份全局档（2026-11-19）：四块组件共用，不再各存各的。
-    // 老存档的 Style / MonitorStyle / CreditsStyle / PayStyle 只读一次做迁移。
-    _style = [self loadGlobalStyle];
 
     [self prepareDataDir];
     if (![self acquireSingleInstanceLock]) exit(0);   // 两个实例会各画一组组件，别靠运气
@@ -404,10 +449,11 @@ static const CGFloat kDeskCoveredShare = 0.25;
         [self saveConfig];
     }
     _creditsHidden = [ud boolForKey:K(@"CreditsHidden")];
+    _doubaoRemindEnabled = [ud objectForKey:K(@"DoubaoRemind")]
+        ? [ud boolForKey:K(@"DoubaoRemind")] : YES;
+    _creditsHiddenSlots = (NSUInteger)[ud integerForKey:K(@"CreditsHiddenSlots")] & 0x3F;
+    if (_creditsHiddenSlots == 0x3F) _creditsHiddenSlots = 0;   // 至少留一张卡
     // 金钱计数器：第四块组件，位置独立一份，默认左下。隐藏独立存档；外观走全局档。
-    _diskPlaces = [[DeskPlaceStore alloc] initWithDictionary:[ud dictionaryForKey:K(@"DiskPlaces")]
-                                                  defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindDisk)];
-    _diskHidden = [ud boolForKey:K(@"DiskHidden")];
     _payPlaces = [[DeskPlaceStore alloc] initWithDictionary:[ud dictionaryForKey:K(@"PayPlaces")]
                                                defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindPay)];
     if (_payPlaces.count == 0) {
@@ -430,6 +476,9 @@ static const CGFloat kDeskCoveredShare = 0.25;
         });
     };
     [_credits load];
+
+    // 卡底新增区（执行状态 + 今日 token）的采样器：只读本机文件与进程，不联网。
+    _execSampler = [DeskExecSampler new];
 
     // Trae：本机 storage.json 登录态。IDE 没运行时剩 <3 天自动续期并写回；
     // IDE 开着绝不碰（续期轮换 refreshToken 会踢 IDE），每次同步重读文件跟上 IDE 换的 token。
@@ -476,6 +525,40 @@ static const CGFloat kDeskCoveredShare = 0.25;
         });
     };
 
+    // 豆包工作：只读额度卡。额度接口带 a_bogus 签名，由隐藏 WKWebView 页面抓取真实响应。
+    _doubao = [[DeskDoubaoCredits alloc] initWithDirectory:
+               [[self dataDir] stringByAppendingPathComponent:@"Credits"]
+               keychainService:@"com.hujie.deskboard.doubao.session"];
+    _doubao.onLog = ^(NSString *m) { DeskLog(@"签到 豆包工作 %@", m); };
+    _doubao.onChange = ^(DeskDoubaoSnapshot *d) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakCredits applyDoubaoSnapshot:d];
+        });
+    };
+    _doubaoFetcher = [DeskDoubaoQuotaFetcher new];
+    __weak typeof(self) weakQuotaSelf = self;
+    _doubao.onQuotaFetch = ^{
+        typeof(self) strongSelf = weakQuotaSelf;
+        if (!strongSelf) return;
+        DeskDoubaoCredits *provider = strongSelf->_doubao;
+        // 从 provider keychain 会话取 Cookie（通过公开 load 后的快照不可拿，走底层导出）。
+        NSArray<NSHTTPCookie *> *cookies = DeskDoubaoLoadCookies(@"com.hujie.deskboard.doubao.session");
+        if (cookies.count == 0) {
+            DeskLog(@"签到 豆包工作 页面抓取跳过：无登录 Cookie");
+            return;
+        }
+        DeskLog(@"签到 豆包工作 页面抓取启动（%lu 个 Cookie）", (unsigned long)cookies.count);
+        [strongSelf->_doubaoFetcher fetchQuotaWithCookies:cookies
+            completion:^(NSDictionary *json, NSError *error) {
+                if (json) {
+                    DeskLog(@"签到 豆包工作 页面抓取成功，已回写真实额度");
+                    [provider applyQuotaJSON:json];
+                } else {
+                    DeskLog(@"签到 豆包工作 页面抓取失败：%@", error.localizedDescription ?: @"未知");
+                }
+            }];
+    };
+
     // 模型配置：全局唯一配置层。Key 只存 Models/models.json（0600），不进 plist、不进日志。
     // 与签到中心的 MiniMax 设备码 OAuth 完全独立，互不复用。
     _modelConfig = [[DeskModelConfig alloc] initWithPath:
@@ -484,10 +567,77 @@ static const CGFloat kDeskCoveredShare = 0.25;
     _modelConfig.onLog = ^(NSString *m) { DeskLog(@"模型配置 %@", m); };
     [_modelConfig load];
 
+    // Token 用量账本：每次模型调用完成记一条。sink 挂在统一出口，业务调用点零改动。
+    _usageStore = [[DeskUsageStore alloc] initWithPath:
+        [[[self dataDir] stringByAppendingPathComponent:@"Usage"]
+         stringByAppendingPathComponent:@"usage.json"]];
+    _usageStore.onLog = ^(NSString *m) { DeskLog(@"Token 账本 %@", m); };
+    [_usageStore load];
+    _usagePlaces = [[DeskPlaceStore alloc] initWithDictionary:
+        [ud dictionaryForKey:K(@"UsagePlaces")]
+                                                defaultPlace:DeskPlaceDefaultForKind(DeskPlaceKindUsage)];
+    _usageHidden = [ud boolForKey:K(@"UsageHidden")];
+    DeskUsageStore *usageStore = _usageStore;   // 局部强引用，避免 block 里 weak ivar 解引用
+    [DeskModelClient setUsageReport:^(NSData *data, NSString *model,
+                                      NSString *provider, NSString *source, BOOL ok) {
+        NSInteger p = 0, c = 0;
+        [DeskUsageStore usageFromJSON:data prompt:&p completion:&c];
+        // 失败响应里的 usage 不作数（没真推理），只记调用次数。
+        if (!ok) { p = 0; c = 0; }
+        NSTimeInterval at = [NSDate date].timeIntervalSince1970;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [usageStore notePrompt:p completion:c source:source
+                             model:model provider:provider ok:ok at:at];
+            [weakSelf refreshUsageCard];
+        });
+    }];
+
+    // 显示器亮度 + 盖子开合：10s 低频采样 + 唤醒即刷（亮度事件回调参数不可靠，见 display_state.m）。
+    // 读数变化才推卡重绘（换字不滚数字），空闲期不惊动卡片。
+    // 合盖压 0（状态语义）：只要合盖且亮于 0 就压到 0 并记原值，开盖恢复 —— 启动时盖着也直接执行。
+    _displayState = [DeskDisplayState new];
+    __weak typeof(self) weakBright = self;
+    __weak DeskDisplayState *weakState = _displayState;
+    __block double lidSavedBrightness = -1;
+    [_displayState startWithHandler:^(double brightness, BOOL lidKnown, BOOL lidClosed) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            DeskDisplayState *state = weakState;
+            double prevSaved = lidSavedBrightness;
+            double newSaved = prevSaved;
+            DeskLidDimAction action = DeskLidDimPolicy(lidKnown, lidClosed,
+                                                       brightness, prevSaved, &newSaved);
+            lidSavedBrightness = newSaved;
+            if (action == DeskLidDimActionDimToZero) {
+                if (DeskSetDisplayBrightness(0)) {
+                    // 写完立刻把缓存同步成 0，并延迟复检：系统在屏幕重配置/唤醒时把亮度
+                    // 恢复成原值的话，下一拍能判成「变化」再次触发压 0，不会卡在 6%。
+                    [state noteBrightnessWritten:0];
+                    [state refreshAfterDelay:0.8];
+                    DeskLog(@"合盖亮度压 0（原 %.0f%%）", brightness * 100);
+                } else {
+                    DeskLog(@"合盖亮度压 0 失败（原 %.0f%%）", brightness * 100);
+                }
+            } else if (action == DeskLidDimActionRestore) {
+                if (DeskSetDisplayBrightness(prevSaved)) {
+                    [state noteBrightnessWritten:prevSaved];
+                    [state refreshAfterDelay:0.8];
+                    DeskLog(@"开盖亮度恢复 %.0f%%", prevSaved * 100);
+                } else {
+                    DeskLog(@"开盖亮度恢复失败（%.0f%%）", prevSaved * 100);
+                }
+            }
+            [weakBright refreshUsageDisplay];
+            DeskLog(@"显示器状态 亮度 %.0f%% 盖子 %@",
+                    brightness >= 0 ? brightness * 100 : -1,
+                    lidKnown ? (lidClosed ? @"合" : @"开") : @"未知");
+        });
+    }];
+
     // 告警解读：AI 只在报警那一拍被叫醒，平时一次请求都不发。
     // 开关默认开 —— 用户要的是「报警时有人告诉我怎么回事」，不是「再点一次菜单才有」。
     _alertTracker = [[DeskAlertTracker alloc] init];
     _insightVerdicts = [NSMutableDictionary dictionary];
+    _alertSnapshots = [NSMutableDictionary dictionary];
     _insightVerdictAt = [NSMutableDictionary dictionary];
     _monitorAI = [[DeskMonitorAI alloc] initWithConfig:_modelConfig];
     _monitorAI.onLog = ^(NSString *m) { DeskLog(@"告警解读 %@", m); };
@@ -514,11 +664,71 @@ static const CGFloat kDeskCoveredShare = 0.25;
     _holidayYear = [[NSCalendar currentCalendar] component:NSCalendarUnitYear fromDate:[NSDate date]];
     [_holidaySync syncYear:_holidayYear route:_modelConfig.activeRoute];
 
+    // 上海工资基准：启动时检查当月是否已同步（每月 1 号首次运行会触发一次）。
+    _wageSync = [[DeskWageSync alloc] initWithCacheDir:
+        [[self dataDir] stringByAppendingPathComponent:@"Holidays"]];
+    _wageSync.onLog = ^(NSString *m) { DeskLog(@"工资基准 %@", m); };
+    __weak typeof(self) weakWage = self;
+    // 进度回写浮层：事件驱动、只在文本变化时重绘，不挂帧表。
+    _wageSync.onProgress = ^(NSString *msg) {
+        __strong typeof(weakWage) strongSelf = weakWage;
+        if (!strongSelf) return;
+        DeskPayHoverView *hv = (DeskPayHoverView *)strongSelf->_payHoverWindow.contentView;
+        hv.syncProgress = msg;
+        [hv setNeedsDisplay:YES];
+        DeskLog(@"工资基准进度 %@", msg);
+    };
+    _wageSync.onSyncDone = ^(DeskWageBenchmark *active, NSError *err) {
+        __strong typeof(weakWage) strongSelf = weakWage;
+        if (!strongSelf) return;
+        DeskPayHoverView *hv = (DeskPayHoverView *)strongSelf->_payHoverWindow.contentView;
+        hv.syncProgress = nil;
+        hv.syncTrace = err ? [NSString stringWithFormat:@"校验未通过：%@", err.localizedDescription]
+                           : [strongSelf wageTraceText:active];
+        [hv setNeedsDisplay:YES];
+        [strongSelf syncMenu];
+        if (strongSelf->_payHoverWindow.isVisible && strongSelf->_payHoverHost) {
+            [strongSelf showPayHover:YES forWindow:strongSelf->_payHoverHost];
+        }
+    };
+    [_wageSync checkMonthlyIfNeededWithRoute:_modelConfig.activeRoute];
+    // 低频看门狗：每 30 分钟检查一次月份变化（跨月时补一次同步），不做逐帧动画。
+    [NSTimer scheduledTimerWithTimeInterval:1800.0 target:self
+                                   selector:@selector(wageMonthlyTick:) userInfo:nil repeats:YES];
+
+    // 上海 92 号汽油：每天更新一次（启动先查一次，之后每天一次）。
+    // 取数走模型联网 + 官网原文复核；失败保留上一次的，并按 2 小时退避，不反复烧请求。
+    _oilSync = [[DeskOilSync alloc] initWithCacheDir:
+        [[self dataDir] stringByAppendingPathComponent:@"Oil"]];
+    _oilSync.onLog = ^(NSString *m) { DeskLog(@"油价 %@", m); };
+    __weak typeof(self) weakOil = self;
+    _oilSync.onSyncDone = ^(DeskOilPrice *active, NSError *err) {
+        __strong typeof(weakOil) strongSelf = weakOil;
+        if (!strongSelf) return;
+        // 同步失败时保留上一次的 active（没有就退内置核对值），别让浮层显示「—」。
+        DeskOilPrice *oil = active ?: [strongSelf->_oilSync activePrice] ?: DeskOilBuiltin();
+        // 不能回读 hv.oil：悬停浮层是懒建的，平时 _payHoverWindow 为 nil，回读拿到 nil 会把 Token 卡打回内置值。
+        DeskPayHoverView *hv = (DeskPayHoverView *)strongSelf->_payHoverWindow.contentView;
+        hv.oil = oil;
+        [hv setNeedsDisplay:YES];
+        // Token 常驻计数卡也吃这份快照（同一份数据，两处显示同口径）。
+        [strongSelf applyUsageOil:oil];
+        [strongSelf syncMenu];
+        if (strongSelf->_payHoverWindow.isVisible && strongSelf->_payHoverHost) {
+            [strongSelf showPayHover:YES forWindow:strongSelf->_payHoverHost];
+        }
+    };
+    [_oilSync checkDailyIfNeededWithRoute:_modelConfig.activeRoute
+                                 calendar:[_holidaySync activeCalendarForYear:[self currentYear]]];
+    // 油价看门狗：同样 30 分钟一拍，跨天才真联网（失败后 2 小时内不重试）。
+    [NSTimer scheduledTimerWithTimeInterval:1800.0 target:self
+                                   selector:@selector(oilDailyTick:) userInfo:nil repeats:YES];
+
     _creditsCenter = [DeskCreditsCenterSnapshot centerWithMiniMax:_credits.snapshot
                                                              trae:_trae.snapshot
                                                             qoder:_qoder.snapshot
                                                         workbuddy:_workbuddy.snapshot
-                                                          longcat:_longcat.snapshot];
+                                                          longcat:_longcat.snapshot doubao:_doubao.snapshot];
     [self applyCreditsRecordsToCenter:_creditsCenter];
     // 一次性布局迁移：老存档里两块的位置是旧的出厂锚点。只在版本号落后时覆盖一次，
     // 之后用户再拖由存档接管，不会再被掰回去。
@@ -535,8 +745,7 @@ static const CGFloat kDeskCoveredShare = 0.25;
     [self rebuildMonitorWindows];
     [self rebuildCreditsWindows];
     [self rebuildPayWindows];
-    [self prepareDisk];
-    [self rebuildDiskWindows];
+    [self rebuildUsageWindows];
     [self startWidgetTicking];
     [self startMonitorSampling];
     [self startCreditsTicking];
@@ -557,11 +766,10 @@ static const CGFloat kDeskCoveredShare = 0.25;
                                                               name:NSWorkspaceDidWakeNotification
                                                             object:nil];
     _screenSig = [self currentScreenSignature];   // 建完窗再记指纹：之后每条"抖动"通知都能认出配置没变
-    DeskLog(@"启动完成 外观档=%ld（四块统一）屏幕指纹=%@ 布局锁定=%d",
-            (long)_style, _screenSig, _layoutLocked);
+    DeskLog(@"启动完成 屏幕指纹=%@ 布局锁定=%d", _screenSig, _layoutLocked);
     DeskLog(@"签到组件：%@，%@", _creditsHidden ? @"已隐藏" : @"已显示",
             _credits.snapshot.authorized ? @"已授权" : @"未授权（菜单 › 签到中心 › MiniMax › 重新授权）");
-    DeskLog(@"签到中心：%ld/5 已接入 · %ld 已办 / %ld 待办 / %ld 异常",
+    DeskLog(@"签到中心：%ld/6 已接入 · %ld 已办 / %ld 待办 / %ld 异常",
             (long)_creditsCenter.connectedCount, (long)_creditsCenter.doneCount,
             (long)_creditsCenter.pendingCount, (long)_creditsCenter.errorCount);
     DeskPaySnapshot pay = [self paySnapshotAt:[NSDate date]];
@@ -585,8 +793,7 @@ static const CGFloat kDeskCoveredShare = 0.25;
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:K(@"MonitorPlaces")]
         || [ud objectForKey:K(@"CreditsPlaces")]
-        || [ud objectForKey:K(@"PayPlaces")]
-        || [ud objectForKey:K(@"DiskPlaces")]) return;  // 迁过了
+        || [ud objectForKey:K(@"PayPlaces")]) return;  // 迁过了
     CFPreferencesAppSynchronize((__bridge CFStringRef)legacy);
     NSArray<NSString *> *keys = @[K(@"MonitorPlaces"),
                                   K(@"Style"), K(@"MonitorQuad"),
@@ -610,6 +817,12 @@ static const CGFloat kDeskCoveredShare = 0.25;
 }
 
 - (NSString *)dataDir {
+    // 自检/隔离跑时用 DESKBOARD_DATA_DIR 指一份独立数据目录：
+    // 否则第二个实例会跟正在跑的那个抢同一个单例锁，直接退出。
+    // 离线自检包用 -DDESKBOARD_DATA_DIR_OVERRIDE 烤死一份，不依赖环境变量。
+    const char *override = getenv("DESKBOARD_DATA_DIR");
+    if (!override || !override[0]) override = DESKBOARD_DATA_DIR_OVERRIDE;
+    if (override && override[0]) return [NSString stringWithUTF8String:override];
     NSString *base = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,
                                                          NSUserDomainMask, YES).firstObject;
     return [base stringByAppendingPathComponent:@"DeskBoard"];
@@ -621,49 +834,34 @@ static const CGFloat kDeskCoveredShare = 0.25;
     [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
 }
 
-// 统一外观：全局只有 GlobalStyle 一份（2026-11-19 起四块组件共用）。
-// 老存档里四块各存各的，只在第一次迁移时读它们：四块完全一致就用那个档；
-// 混搭（历史上各改各的）沿用旧 Style 档；都没有就实底卡。
-// 迁移结果立即写回，之后只认 GlobalStyle，未迁移前绝不覆盖用户选择。
-- (NSInteger)loadGlobalStyle {
+// 磁盘空间组件已整体移除：它自己的位置/显隐存档与全盘扫描快照一并清掉，不留半截。
+// （留着的话这些键就是没人读也没人清的僵尸键；以后若把组件装回来，还会读到旧档，
+//   用户会以为「没删干净」。）
+- (void)purgeRemovedDiskArtifacts {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    if ([ud objectForKey:K(@"GlobalStyle")]) {
-        NSInteger v = [ud integerForKey:K(@"GlobalStyle")];
-        NSInteger clamped = MIN(MAX(v, 0), (NSInteger)DeskStyleMacGlass);
-        if (clamped != v) {
-            // 超出当前档数（历史终端档等）回落写回，之后不再反复夹取
-            [ud setInteger:clamped forKey:K(@"GlobalStyle")];
-            DeskLog(@"外观档 %ld 已回落为 %ld（超出范围）", (long)v, (long)clamped);
-        }
-        return clamped;
-    }
-    NSArray<NSString *> *keys = @[K(@"Style"), K(@"MonitorStyle"),
-                                 K(@"CreditsStyle"), K(@"PayStyle")];
-    NSMutableArray<NSNumber *> *vals = [NSMutableArray array];
-    for (NSString *key in keys) {
-        NSNumber *n = [ud objectForKey:key];
-        if (n) [vals addObject:n];
-    }
-    NSInteger style = (NSInteger)DeskStylePlate;
-    BOOL allSame = vals.count == keys.count;
-    if (allSame) {
-        for (NSNumber *n in vals) {
-            if (n.integerValue != vals.firstObject.integerValue) { allSame = NO; break; }
+    BOOL purged = NO;
+    for (NSString *key in @[K(@"DiskPlaces"), K(@"DiskHidden")]) {
+        if ([ud objectForKey:key]) {
+            [ud removeObjectForKey:key];
+            purged = YES;
         }
     }
-    if (allSame) style = vals.firstObject.integerValue;
-    else if ([ud objectForKey:K(@"Style")]) style = [ud integerForKey:K(@"Style")];
-    style = MIN(MAX(style, 0), (NSInteger)DeskStyleMacGlass);
-    [ud setInteger:style forKey:K(@"GlobalStyle")];
-    DeskLog(@"外观统一：迁移老存档 %@ → 全局档 %ld（四块组件从此共用一份）",
-            vals, (long)style);
-    return style;
+    NSString *dir = [[self dataDir] stringByAppendingPathComponent:@"Disk"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if ([fm fileExistsAtPath:dir]) {
+        NSError *err = nil;
+        if ([fm removeItemAtPath:dir error:&err]) {
+            purged = YES;
+        } else {
+            DeskLog(@"清理旧磁盘数据目录失败：%@", err.localizedDescription ?: @"未知错误");
+        }
+    }
+    if (purged) DeskLog(@"已清理磁盘空间组件的旧存档与扫描数据");
 }
 
 - (void)saveConfig {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [ud setBool:_layoutLocked forKey:K(@"LayoutLocked")];
-    [ud setInteger:_style forKey:K(@"GlobalStyle")];
     [ud setObject:[_monitorPlaces dictionary] forKey:K(@"MonitorPlaces")];
     [ud setBool:_monitorHidden forKey:K(@"MonitorHidden")];
     [ud setBool:_monitorCompact forKey:K(@"MonitorCompact")];
@@ -688,12 +886,15 @@ static const CGFloat kDeskCoveredShare = 0.25;
     [ud setObject:DeskQuadOffsetsString(_monitorQuad) forKey:K(@"MonitorQuad")];
     [ud setObject:[_creditsPlaces dictionary] forKey:K(@"CreditsPlaces")];
     [ud setBool:_creditsHidden forKey:K(@"CreditsHidden")];
+    [ud setInteger:(NSInteger)_creditsHiddenSlots forKey:K(@"CreditsHiddenSlots")];
     [ud setObject:[_payPlaces dictionary] forKey:K(@"PayPlaces")];
     [ud setBool:_payHidden forKey:K(@"PayHidden")];
     [ud setDouble:_paySalary forKey:K(@"PaySalary")];
     [ud setObject:DeskPayScheduleString(_paySchedule) forKey:K(@"PaySchedule")];
-    [ud setObject:[_diskPlaces dictionary] forKey:K(@"DiskPlaces")];
-    [ud setBool:_diskHidden forKey:K(@"DiskHidden")];
+    [ud setInteger:_payClaimAnchorAbs forKey:K(@"PayClaimAnchorAbs")];
+    [ud setInteger:(NSInteger)_payClaimMask forKey:K(@"PayClaimMask")];
+    if (_usagePlaces) [ud setObject:[_usagePlaces dictionary] forKey:K(@"UsagePlaces")];
+    [ud setBool:_usageHidden forKey:K(@"UsageHidden")];
 }
 
 - (BOOL)acquireSingleInstanceLock {
@@ -730,7 +931,6 @@ static const CGFloat kDeskCoveredShare = 0.25;
     [self raiseMonitorAboveSameLayer];
     [self raiseCreditsAboveSameLayer];
     [self raisePayAboveSameLayer];
-    [self raiseDiskAboveSameLayer];
 }
 
 #pragma mark - 桌面层窗口遮挡判定
@@ -889,7 +1089,6 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     if (_lastStats) [v updateSystemStats:_lastStats];
     v.netUsage = _netUsage ? [_netUsage snapshotAt:[NSDate date].timeIntervalSince1970]
                            : (DeskNetUsageSnapshot){0};
-    v.style = (DeskStyle)_style;
     v.showTotals = _monitorShowTotals;
     v.totalConfig = _monitorTotals;
     v.quadOffsets = _monitorQuad;
@@ -916,6 +1115,11 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
         return [_hist totalForPid:pid metric:DeskHistNetwork
                               now:[NSDate date].timeIntervalSince1970
                            window:kDeskHistoryWindow covered:covered];
+    };
+    v.historySystemForMetric = ^double(DeskHistMetric m, double *covered) {
+        if (!_hist) { if (covered) *covered = 0; return 0; }
+        return [_hist averageForSystemMetric:m now:[NSDate date].timeIntervalSince1970
+                                     window:kDeskHistoryWindow covered:covered];
     };
     v.onLog = ^(NSString *message) { DeskLog(@"活动监视器 %@", message); };
     // 条子改成直接落位后，活动监视器不再需要逐帧动画表；卡片仍用 onNeedFrames
@@ -983,9 +1187,12 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
                                    window:kDeskHistoryWindow covered:&cov];
         if (cov > 0 && total > 0) hv.histTotal = total;
     }
-    // 能耗那行报的是占比，分母必须跟组件那一拍算的一样，浮层自己再求一次和就是第二套真相
+    // 能耗那行报的是占比，分母必须跟组件那一拍算的一样，浮层自己再求一次和就是第二套真相。
+    // 12h 那列的分母是另一把尺（整机 12h 平均瓦），不能拿当前这一拍的合计去比 12h 的平均。
     NSView *cv = host.contentView;
-    hv.energyTotal = [cv isKindOfClass:[DeskMonitorView class]] ? ((DeskMonitorView *)cv).energyShareTotal : 0;
+    BOOL isMonitor = [cv isKindOfClass:[DeskMonitorView class]];
+    hv.energyTotal = isMonitor ? ((DeskMonitorView *)cv).energyShareTotal : 0;
+    hv.histEnergyTotal = isMonitor ? ((DeskMonitorView *)cv).energyShareTotal12h : 0;
     _monitorHoverWindow.contentView = hv;
 
     // 浮层跟着鼠标走、放在鼠标左边、夹在可视区里（摆位规则见 monitor_view.h 的 DeskHoverBubbleRect）
@@ -1056,14 +1263,10 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     DeskLog(@"活动监视器 已请求打开原生活动监视器");
 }
 
-// 换外观时窗影也要跟着换：无底那档留着窗影，字后面就全是软影子
 - (void)applyMonitorShadow {
-    // 变形态一律没窗影：那时外框是矩形，窗影会出卖"其实是个斜的四边形"。
-    // 无边玻璃也不要窗影：窗口 alpha 轮廓会被 WindowServer 压成一圈深边。
-    // 终端档有方形玻璃底和发丝描边，和实底卡一样留影。
-    BOOL shadow = ![self monitorQuadActive]
-               && ((DeskStyle)_style != DeskStyleBare)
-               && ((DeskStyle)_style != DeskStyleHUD);
+    // 无边玻璃一律没窗影：窗口 alpha 轮廓会被 WindowServer 压成一圈深边。
+    // 变形态也没有：那时外框是矩形，窗影会出卖"其实是个斜的四边形"。
+    BOOL shadow = ![self monitorQuadActive];
     for (NSWindow *w in _monitorWindows) w.hasShadow = shadow;
     _monitorHoverWindow.hasShadow = shadow;
 }
@@ -1099,7 +1302,8 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     [self syncMenu];
     DeskLog(@"活动监视器竖排模式：%@（每榜 %ld 名，卡片 %.0fx%.0f）",
             _monitorVertical ? @"开" : @"关",
-            (long)(_monitorCompact ? 1 : 2), card.width, card.height);
+            (long)(_monitorCompact ? 1 : (_monitorVertical ? 1 : kMonitorRowsPerQuadrant)),
+            card.width, card.height);
 }
 
 - (void)toggleMonitorGPU:(id)sender {
@@ -1437,11 +1641,6 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     }
     DeskMonitorView *mv = (DeskMonitorView *)cv;
     NSRect f0 = w.frame;
-    // 先报本进程眼里的壁纸：门里那 5 条红是 CLI 进程量的（域/容器都可能不一样），
-    // 组件到底有没有"真模糊底"必须在 App 自己进程里量，别拿 CLI 的结论代替。
-    NSString *wp = [[DeskBackdrop shared] wallpaperPath];
-    NSImage *bd = [[DeskBackdrop shared] imageForRect:f0 dark:YES];   // 未变形时窗口=卡片矩形
-    DeskLog(@"自检 壁纸：路径=%@ 采样=%@", wp.lastPathComponent ?: @"(无)", bd ? @"有底图" : @"无底图");
     // 进来先抄一份档位：每一发拖动都会经 onUserMove 改写存档，跑完要按这份还原
     DeskPlace before = [_monitorPlaces placeForScreen:(w.screen ?: [NSScreen mainScreen])];
     NSTimeInterval ts = [NSDate date].timeIntervalSince1970;
@@ -1556,10 +1755,19 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
 
 #pragma mark - 组件 4：签到 CREDITS
 
-- (NSRect)creditsFrameForScreen:(NSScreen *)screen {
+// 板宽随可见卡数收缩：卡片定宽 160.8pt，左对齐补位，右边缘内收。
+- (CGFloat)creditsBoardWidth {
+    NSInteger visible = 0;
+    for (NSInteger p = 0; p < 6; p++) {
+        if (!(_creditsHiddenSlots & (1u << (NSUInteger)p))) visible++;
+    }
+    return [DeskCreditsView boardWidthForVisibleCount:visible];
+}
+
+- (NSRect)creditsFrameForScreen:(NSScreen *)screen width:(CGFloat)width {
     NSRect vf = screen.visibleFrame;
     DeskPlace p = [_creditsPlaces effectivePlaceForScreen:screen];
-    NSSize card = NSMakeSize(kCreditsViewWidth, kCreditsViewHeight);
+    NSSize card = NSMakeSize(width, kCreditsViewHeight);
     CGFloat x = (p.corner == 1 || p.corner == 3) ? NSMaxX(vf) - card.width - p.dx
                                                   : vf.origin.x + p.dx;
     CGFloat y = (p.corner >= 2) ? vf.origin.y + p.dy : NSMaxY(vf) - card.height - p.dy;
@@ -1577,6 +1785,326 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     return r;
 }
 
+- (NSRect)creditsFrameForScreen:(NSScreen *)screen {
+    return [self creditsFrameForScreen:screen width:[self creditsBoardWidth]];
+}
+
+#pragma mark - Token 常驻计数卡（第 6 块，独立于五块组件）
+
+- (NSRect)usageFrameForScreen:(NSScreen *)screen {
+    NSRect vf = screen.visibleFrame;
+    DeskPlace p = [_usagePlaces effectivePlaceForScreen:screen];
+    NSSize card = NSMakeSize(kUsageViewWidth, kUsageViewHeight);
+    CGFloat x = (p.corner == 1 || p.corner == 3) ? NSMaxX(vf) - card.width - p.dx
+                                                  : vf.origin.x + p.dx;
+    CGFloat y = (p.corner >= 2) ? vf.origin.y + p.dy : NSMaxY(vf) - card.height - p.dy;
+    NSRect r = NSMakeRect(round(x), round(y), card.width, card.height);
+    if (!NSIntersectsRect(r, vf)) {
+        p = _usagePlaces.fallbackPlace;
+        [_usagePlaces setPlace:p forKey:[_usagePlaces keyForScreen:screen]];
+        r = NSMakeRect(vf.origin.x + p.dx,
+                       NSMaxY(vf) - card.height - p.dy, card.width, card.height);
+    }
+    return r;
+}
+
+- (void)saveUsagePlaceInWindow:(NSWindow *)w {
+    if (!w || !w.screen) return;
+    DeskPlace p = DeskPlaceFromFrame(w.frame, w.frame.size, w.screen.visibleFrame);
+    if (NSIntersectsRect(w.frame, w.screen.visibleFrame)) {
+        [_usagePlaces setPlace:p forKey:[_usagePlaces keyForScreen:w.screen]];
+        [self saveConfig];
+        DeskLog(@"Token 卡位置已保存 角 %ld 偏移 %.0f,%.0f", (long)p.corner, p.dx, p.dy);
+    }
+}
+
+- (NSWindow *)makeUsageWindowForScreen:(NSScreen *)screen {
+    NSRect frame = [self usageFrameForScreen:screen];
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:frame
+                                              styleMask:NSWindowStyleMaskBorderless
+                                                backing:NSBackingStoreBuffered defer:NO];
+    [w setBackgroundColor:[NSColor clearColor]];
+    w.opaque = NO;
+    w.hasShadow = NO;   // 无边玻璃不要窗影：窗口 alpha 轮廓会被 WindowServer 压成一圈深边
+    w.level = kCGDesktopIconWindowLevel;
+    w.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces
+                         | NSWindowCollectionBehaviorStationary
+                         | NSWindowCollectionBehaviorIgnoresCycle;
+    w.movableByWindowBackground = NO;
+    w.animationBehavior = NSWindowAnimationBehaviorNone;
+    w.excludedFromWindowsMenu = YES;
+    w.title = @"DeskBoard Token";
+    DeskUsageView *v = [[DeskUsageView alloc] initWithFrame:NSMakeRect(0, 0, kUsageViewWidth, kUsageViewHeight)];
+    v.locked = _layoutLocked;
+    __weak typeof(self) weakSelf = self;
+    __weak NSWindow *weakW = w;
+    v.onUserMove = ^{ [weakSelf saveUsagePlaceInWindow:weakW]; };
+    v.onDetailRequested = ^{ [weakSelf showUsageDetailForWindow:weakW]; };
+    v.onLog = ^(NSString *m) { DeskLog(@"Token 卡 %@", m); };
+    // 建窗时直接落定，不播动画（否则首帧从 0 滚起来）。
+    [v setSnapshotNoAnimation:[_usageStore snapshotAt:[NSDate date].timeIntervalSince1970]];
+    // 油价也先落定一次：宿主拿不到就退内置核对值，卡上不会出现空白块。
+    DeskOilPrice *oil = [_oilSync activePrice] ?: DeskOilBuiltin();
+    NSString *oilWindow = [self oilWindowTextFor:oil];
+    [v updateOil:oil windowText:oilWindow];
+    // 亮度与盖子同样先落定：拿不到读数就画「—」/ 不画图标，不等第一拍采样。
+    [v updateBrightness:_displayState.brightness];
+    [v updateLidState:_displayState.lidKnown ? (_displayState.lidClosed ? 1 : 0) : -1];
+    // 留痕：卡片实际尺寸 + 推进进去的油价。桌面层卡片不截图，靠这行核对几何与数据。
+    DeskLog(@"环境快照 Token：框=(%.0f,%.0f,%.0fx%.0f) 油价=%@ %@ · 窗口=%@",
+            frame.origin.x, frame.origin.y, frame.size.width, frame.size.height,
+            DeskOilPriceText(oil), DeskOilDeltaText(oil), oilWindow);
+    w.contentView = v;
+    return w;
+}
+
+- (void)rebuildUsageWindows {
+    [self closeUsageDetail];   // 宿主窗口会重建，先收起挂在这个窗口上的明细
+    for (NSWindow *w in _usageWindows) [w orderOut:nil];
+    _usageWindows = [NSMutableArray array];
+    for (NSScreen *screen in [NSScreen screens]) {
+        [_usageWindows addObject:[self makeUsageWindowForScreen:screen]];
+    }
+    [self applyUsageVisibility];
+    DeskLog(@"Token 卡建窗 %lu 个（桌面图标层）", (unsigned long)_usageWindows.count);
+}
+
+- (void)applyUsageVisibility {
+    for (NSWindow *w in _usageWindows) {
+        if (_usageHidden) [w orderOut:nil];
+        else [w orderFrontRegardless];
+    }
+}
+
+- (void)refreshUsageCard {
+    DeskUsageSnapshot *snap = [_usageStore snapshotAt:[NSDate date].timeIntervalSince1970];
+    for (NSWindow *w in _usageWindows) {
+        NSView *v = w.contentView;
+        if ([v isKindOfClass:[DeskUsageView class]]) [(DeskUsageView *)v updateSnapshot:snap];
+    }
+}
+
+- (void)refreshUsageDisplay {
+    NSInteger lid = _displayState.lidKnown ? (_displayState.lidClosed ? 1 : 0) : -1;
+    for (NSWindow *w in _usageWindows) {
+        NSView *v = w.contentView;
+        if ([v isKindOfClass:[DeskUsageView class]]) {
+            [(DeskUsageView *)v updateBrightness:_displayState.brightness];
+            [(DeskUsageView *)v updateLidState:lid];
+        }
+    }
+}
+
+#pragma mark - Token 今日明细（只读浮层，零帧表）
+
+- (void)showUsageDetailForWindow:(NSWindow *)host {
+    if (_usageHidden || !host || !host.isVisible) return;
+    if (![host.contentView isKindOfClass:[DeskUsageView class]]) return;
+    if (_usageDetailWindow.isVisible && _usageDetailHost == host) {
+        [self closeUsageDetail];
+        return;                 // 再点一次同一张卡 = 收起
+    }
+    [self closeUsageDetail];
+
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    NSString *day = [DeskUsageStore dayKeyAt:now];
+    // 近 7 天日期条：只有索引、没有数据的日子也画出来（灰显），便于对照。
+    NSMutableArray<NSString *> *dayKeys = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *activeDays = [NSMutableArray array];
+    for (NSInteger i = 6; i >= 0; i--) {
+        NSString *key = [DeskUsageStore dayKeyAt:now - i * 86400.0];
+        [dayKeys addObject:key];
+        if ([_usageStore bucketsForDay:key bySource:YES].count > 0) {
+            [activeDays addObject:@(dayKeys.count - 1)];
+        }
+    }
+
+    NSSize size = [DeskUsageDetailView size];
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
+                                               styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                                                 backing:NSBackingStoreBuffered
+                                                   defer:NO];
+    panel.backgroundColor = [NSColor clearColor];
+    panel.opaque = NO;
+    panel.hasShadow = YES;
+    panel.level = kCGDesktopIconWindowLevel;
+    panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces
+                             | NSWindowCollectionBehaviorStationary
+                             | NSWindowCollectionBehaviorIgnoresCycle;
+    panel.movableByWindowBackground = NO;
+    panel.animationBehavior = NSWindowAnimationBehaviorNone;
+    panel.excludedFromWindowsMenu = YES;
+    panel.ignoresMouseEvents = NO;
+    panel.becomesKeyOnlyIfNeeded = NO;
+    panel.worksWhenModal = YES;
+    panel.hidesOnDeactivate = NO;
+    panel.title = @"DeskBoard Token 调用明细";
+
+    DeskUsageDetailView *view = [[DeskUsageDetailView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
+    view.dayKeys = [dayKeys copy];
+    view.activeDays = [activeDays copy];
+    view.selectedIndex = 6;   // 默认今天
+    [self applyUsageDetailDay:day toView:view];
+    panel.contentView = view;
+    _usageDetailWindow = panel;
+    _usageDetailHost = host;
+
+    __weak typeof(self) weakSelf = self;
+    view.onClose = ^{ [weakSelf closeUsageDetail]; };
+    view.onDateSelected = ^(NSString *key) { [weakSelf refreshUsageDetailForDay:key]; };
+    view.onLog = ^(NSString *m) { DeskLog(@"Token 明细 %@", m); };
+
+    [self layoutUsageDetailForHost:host];
+    [self installUsageDetailMonitors];
+    [panel makeKeyAndOrderFront:nil];
+    DeskLog(@"Token 明细展开：%@ %lu 次 / %ld tokens（近 7 天 %lu 天有调用）", day,
+            (unsigned long)view.events.count, (long)[view totalTokensForVerify],
+            (unsigned long)activeDays.count);
+}
+
+// 取某一天的流水与聚合推给浮层。视图只画，不碰账本；浮层保持打开，不重定位。
+- (void)applyUsageDetailDay:(NSString *)day toView:(DeskUsageDetailView *)view {
+    NSMutableArray<DeskUsageEvent *> *rows = [NSMutableArray array];
+    for (DeskUsageEvent *e in [_usageStore recentEvents:512]) {
+        if ([e.dayKey isEqualToString:day]) [rows addObject:e];
+    }
+    view.dayKey = day;
+    view.events = [rows copy];
+    view.sourceBuckets = [_usageStore bucketsForDay:day bySource:YES];
+    view.modelBuckets = [_usageStore bucketsForDay:day bySource:NO];
+    NSInteger idx = [view.dayKeys indexOfObject:day];
+    if (idx != NSNotFound) view.selectedIndex = idx;
+    [view setNeedsDisplay:YES];
+}
+
+- (void)refreshUsageDetailForDay:(NSString *)day {
+    NSView *v = _usageDetailWindow.contentView;
+    if (![v isKindOfClass:[DeskUsageDetailView class]]) return;
+    DeskUsageDetailView *view = (DeskUsageDetailView *)v;
+    [self applyUsageDetailDay:day toView:view];
+    DeskLog(@"Token 明细切到 %@：%lu 次 / %ld tokens", day,
+            (unsigned long)view.events.count, (long)[view totalTokensForVerify]);
+}
+
+- (void)layoutUsageDetailForHost:(NSWindow *)host {
+    NSRect visible = (host.screen ?: NSScreen.mainScreen).visibleFrame;
+    NSRect r = DeskUsageDetailRectForCard(host.frame, [DeskUsageDetailView size], visible);
+    [_usageDetailWindow setFrame:r display:NO];
+}
+
+- (void)closeUsageDetail {
+    [self removeUsageDetailMonitors];
+    [_usageDetailWindow orderOut:nil];
+    _usageDetailWindow = nil;
+    _usageDetailHost = nil;
+}
+
+- (void)removeUsageDetailMonitors {
+    if (_usageDetailMouseMonitor) {
+        [NSEvent removeMonitor:_usageDetailMouseMonitor];
+        _usageDetailMouseMonitor = nil;
+    }
+    if (_usageDetailGlobalMouseMonitor) {
+        [NSEvent removeMonitor:_usageDetailGlobalMouseMonitor];
+        _usageDetailGlobalMouseMonitor = nil;
+    }
+    if (_usageDetailKeyMonitor) {
+        [NSEvent removeMonitor:_usageDetailKeyMonitor];
+        _usageDetailKeyMonitor = nil;
+    }
+}
+
+- (void)installUsageDetailMonitors {
+    [self removeUsageDetailMonitors];
+    __weak typeof(self) weakSelf = self;
+    _usageDetailMouseMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown)
+                                                                  handler:^NSEvent *(NSEvent *event) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf->_usageDetailWindow.isVisible) return event;
+        NSPoint mouse = [NSEvent mouseLocation];
+        if (NSPointInRect(mouse, strongSelf->_usageDetailWindow.frame)) return event;
+        if (strongSelf->_usageDetailHost && NSPointInRect(mouse, strongSelf->_usageDetailHost.frame)) return event;
+        [strongSelf closeUsageDetail];
+        return event;
+    }];
+    _usageDetailGlobalMouseMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown)
+                                                                          handler:^(NSEvent *event) {
+        (void)event;
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf->_usageDetailWindow.isVisible) return;
+        NSPoint mouse = [NSEvent mouseLocation];
+        if (NSPointInRect(mouse, strongSelf->_usageDetailWindow.frame)) return;
+        if (strongSelf->_usageDetailHost && NSPointInRect(mouse, strongSelf->_usageDetailHost.frame)) return;
+        [strongSelf closeUsageDetail];
+    }];
+    _usageDetailKeyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                                                 handler:^NSEvent *(NSEvent *event) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf->_usageDetailWindow.isVisible) return event;
+        if (event.keyCode == 53) {   // Esc 收起
+            [strongSelf closeUsageDetail];
+            return nil;
+        }
+        return event;
+    }];
+}
+
+// 上海 92 号汽油：调价窗口那一行由宿主算（要排法定假日与调休），
+// 口径走 oil_price.m 的 DeskOilWindowLine，卡里只负责画。
+- (NSString *)oilWindowTextFor:(DeskOilPrice *)oil {
+    DeskHolidayCalendar *cal = [_holidaySync activeCalendarForYear:[self currentYear]];
+    return DeskOilWindowLine(oil, cal, 0);
+}
+
+// 把油价快照推进所有 Token 卡。只重绘，不触发动画。
+- (void)applyUsageOil:(DeskOilPrice *)oil {
+    if (!_usageWindows.count) return;
+    // 推 nil 一律当场解析成当前生效价（activePrice 末级兜底内置值，永不为 nil）：
+    // 这里曾经被回读未建浮层拿到 nil，把卡整块打回「内置 / —」，别再让 nil 流进视图。
+    if (!oil) oil = [_oilSync activePrice];
+    NSString *text = [self oilWindowTextFor:oil];
+    for (NSWindow *w in _usageWindows) {
+        NSView *v = w.contentView;
+        if ([v isKindOfClass:[DeskUsageView class]]) {
+            [(DeskUsageView *)v updateOil:oil windowText:text];
+        }
+    }
+}
+
+- (void)applyUsageLock {
+    for (NSWindow *w in _usageWindows) {
+        NSView *v = w.contentView;
+        if ([v isKindOfClass:[DeskUsageView class]]) ((DeskUsageView *)v).locked = _layoutLocked;
+    }
+}
+
+- (void)setUsageHidden:(BOOL)hidden {
+    if (_usageHidden == hidden) return;
+    _usageHidden = hidden;
+    [self applyUsageVisibility];
+    [self saveConfig];
+    [self syncMenu];
+    DeskLog(@"Token 卡 %@", hidden ? @"已隐藏" : @"已显示");
+}
+
+- (void)toggleUsageHidden:(id)sender {
+    (void)sender;
+    [self setUsageHidden:!_usageHidden];
+}
+
+- (void)resetUsagePlace:(id)sender {
+    (void)sender;
+    if ([self refuseMoveWhenLocked:@"恢复默认位置"]) return;
+    DeskPlace p = DeskPlaceDefaultForKind(DeskPlaceKindUsage);
+    for (NSScreen *screen in [NSScreen screens]) {
+        [_usagePlaces setPlace:p forKey:[_usagePlaces keyForScreen:screen]];
+    }
+    [_usagePlaces discardPending];
+    [self reassertAllFrames];
+    [self saveConfig];
+    DeskLog(@"Token 卡恢复默认摆位（签到下方 16/160）");
+}
+
 - (NSWindow *)makeCreditsWindowForScreen:(NSScreen *)screen {
     NSRect frame = [self creditsFrameForScreen:screen];
     NSWindow *w = [[NSWindow alloc] initWithContentRect:frame
@@ -1585,7 +2113,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
                                                   defer:NO];
     [w setBackgroundColor:[NSColor clearColor]];
     w.opaque = NO;
-    w.hasShadow = ((DeskStyle)_style != DeskStyleHUD);
+    w.hasShadow = NO;   // 无边玻璃不要窗影：窗口 alpha 轮廓会被 WindowServer 压成一圈深边
     w.level = kCGDesktopIconWindowLevel;
     w.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces
                          | NSWindowCollectionBehaviorStationary
@@ -1596,7 +2124,8 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     w.acceptsMouseMovedEvents = YES;   // 让悬停 tooltip 有事件；组件本身仍只画快照
     w.title = @"DeskBoard 签到";
     DeskCreditsView *v = [[DeskCreditsView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(frame), NSHeight(frame))];
-    v.style = (DeskStyle)_style;
+    // 建窗时直接落定可见集：没有窗口可跑帧表，不能播短脉冲（否则窗宽卡在中间插值）。
+    [v setHiddenPlatformMaskNoAnimation:_creditsHiddenSlots];
     v.locked = _layoutLocked;
     __weak typeof(self) weakSelf = self;
     __weak NSWindow *weakW = w;
@@ -1606,12 +2135,13 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
                                                                              trae:_trae.snapshot
                                                                             qoder:_qoder.snapshot
                                                                         workbuddy:_workbuddy.snapshot
-                                                                          longcat:_longcat.snapshot]];
+                                                                          longcat:_longcat.snapshot doubao:_doubao.snapshot]];
     v.onUserMove = ^{ [weakSelf saveCreditsPlaceInWindow:weakW]; };
+    if (_execSampler) v.execMap = [_execSampler allStatuses];
     v.onSlotActivate = ^(DeskCreditsPlatform p) { [weakSelf creditsActivatePlatform:p]; };
     v.onSlotDoubleClick = ^(DeskCreditsPlatform p) { [weakSelf creditsDoubleClickPlatform:p]; };
     v.onSlotCheckNow = ^(DeskCreditsPlatform p) { [weakSelf creditsCheckNowPlatform:p]; };
-    v.onSlotOpenApp = ^(DeskCreditsPlatform p) { [weakSelf creditsOpenApp:p]; };
+    v.onSlotHide = ^(DeskCreditsPlatform p) { [weakSelf hideCreditsSlot:p]; };
     w.contentView = v;
     [self logWindowSnapshot:w tag:@"签到"];
     return w;
@@ -1642,6 +2172,15 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
 // 卡片和活动监视器各自有定时顶回，签到建在它们之后，只在建窗/显隐时排过一次面。
 // 这一层没有「置顶」可设，只能定时顶回去。
 - (void)raiseCreditsAboveSameLayer {
+    // Token 卡与签到同在桌面图标层，一起顶回；拖动中的不抢焦点。
+    // 放在签到 return 之前，签到隐藏时 Token 卡仍能顶回。
+    if (!_usageHidden) {
+        for (NSWindow *w in _usageWindows) {
+            NSView *v = w.contentView;
+            if ([v isKindOfClass:[DeskUsageView class]] && [(DeskUsageView *)v isDragging]) continue;
+            [w orderFrontRegardless];
+        }
+    }
     if (_creditsHidden || _creditsWindows.count == 0) return;
     for (NSWindow *w in _creditsWindows) {
         NSView *v = w.contentView;
@@ -1667,7 +2206,8 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     NSScreen *screen = w.screen ?: [NSScreen mainScreen];
     NSRect vf = screen.visibleFrame;
     NSRect f = w.frame;
-    DeskPlace p = DeskPlaceFromFrame(f, NSMakeSize(kCreditsViewWidth, kCreditsViewHeight), vf);
+    // 板宽随隐藏卡收缩：反算 DeskPlace 必须用窗口实际宽度，不能再用 868 常量。
+    DeskPlace p = DeskPlaceFromFrame(f, f.size, vf);
     if (NSIntersectsRect(f, vf)) {
         NSString *key = [_creditsPlaces keyForScreen:screen];
         [_creditsPlaces setPlace:p forKey:key];
@@ -1691,6 +2231,46 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
 - (void)toggleCreditsHidden:(id)sender {
     (void)sender;
     [self setCreditsHidden:!_creditsHidden];
+}
+
+// 单卡隐藏：改展示掩码，同时停掉该平台的自动拉取。隐藏期间 provider 不 tick、
+// 不 start、不自动签到；恢复显示那一拍补一次拉取，卡面立刻回到最新数据。
+- (void)setCreditsHiddenSlots:(NSUInteger)mask {
+    mask &= 0x3F;
+    if (mask == 0x3F) {
+        DeskLog(@"签到卡片：至少保留一张可见卡，忽略本次隐藏");
+        return;
+    }
+    if (_creditsHiddenSlots == mask) return;
+    NSUInteger oldMask = _creditsHiddenSlots;
+    _creditsHiddenSlots = mask;
+    for (NSWindow *w in _creditsWindows) {
+        NSView *v = w.contentView;
+        if ([v isKindOfClass:[DeskCreditsView class]]) {
+            ((DeskCreditsView *)v).hiddenPlatformMask = mask;
+        }
+    }
+    [self saveConfig];
+    [self syncMenu];
+    // 刚显示回来的卡：未 start 过就 start，已 start 就补一拍，不等下个刷新槽。
+    [self creditsDrivePlatformMask:(oldMask & ~mask)];
+    // 显示回来的卡可能带到期告警：叫醒帧表，让 needsRedraw 自己决定停不停。
+    if (!_creditsHidden) [self resumeWidgetTicking];
+    DeskLog(@"签到卡片可见性已存档，隐藏掩码 0x%lx（0=全显；隐藏平台停止拉取）", (unsigned long)mask);
+}
+
+// 卡面 × 调起：隐藏单个平台，与菜单走同一条存档/动画链路。
+- (void)hideCreditsSlot:(DeskCreditsPlatform)p {
+    [self setCreditsHiddenSlots:_creditsHiddenSlots | (1u << (NSUInteger)p)];
+}
+
+- (void)toggleCreditsSlotHidden:(NSMenuItem *)sender {
+    [self setCreditsHiddenSlots:_creditsHiddenSlots ^ (1u << (NSUInteger)sender.tag)];
+}
+
+- (void)showAllCreditsSlots:(id)sender {
+    (void)sender;
+    [self setCreditsHiddenSlots:0];
 }
 
 - (void)resetCreditsPlace:(id)sender {
@@ -1875,10 +2455,61 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     DeskLog(@"金钱计数器 工作日作息设为 %@ 已存档", DeskPayScheduleSummaryText(_paySchedule));
 }
 
-- (void)syncHolidays:(id)sender {
+// 工资基准同步留痕文案：模型 / token / 耗时 / 校验结论，供浮层底部轨迹行显示。
+- (NSString *)wageTraceText:(DeskWageBenchmark *)w {
+    if (!w.syncModel.length) {
+        NSString *tag = [w.source isEqualToString:@"builtin"] ? @"内置官方核对值"
+                      : [w.source isEqualToString:@"cache"] ? @"本机缓存" : w.source;
+        return [NSString stringWithFormat:@"来源 %@ · 未调用模型（月度同步待触发）", tag];
+    }
+    return [NSString stringWithFormat:@"%@ · %ld/%ld tok · %.1fs · %@",
+            w.syncModel, (long)w.promptTokens, (long)w.completionTokens,
+            w.syncDuration, w.validationNote ?: @"已校验"];
+}
+
+// 统一同步：一个动作刷新所有信息（节假日日历 + 工资基准）。
+// 两条链路各自 async、失败互不影响；按钮同步态由两条 isSyncing 联合决定。
+- (void)syncAllData:(id)sender {
     (void)sender;
     [_holidaySync syncYear:[self currentYear] route:_modelConfig.activeRoute];
+    [_wageSync syncWithRoute:_modelConfig.activeRoute];
+    [_oilSync syncWithRoute:_modelConfig.activeRoute
+                    calendar:[_holidaySync activeCalendarForYear:[self currentYear]]];
+    ((DeskPayHoverView *)_payHoverWindow.contentView).syncing = YES;
+    [_payHoverWindow.contentView setNeedsDisplay:YES];
     [self syncMenu];
+    DeskLog(@"同步全部信息：节假日 + 工资基准 + 油价已发起");
+}
+
+// 工资基准月度看门狗：只在月份变化时触发一次同步，常驻成本近乎为零。
+- (void)wageMonthlyTick:(NSTimer *)t {
+    (void)t;
+    [_wageSync checkMonthlyIfNeededWithRoute:_modelConfig.activeRoute];
+}
+
+// 油价每日看门狗：30 分钟一拍，跨天才真联网（今天失败过且不到 2 小时就不重试）。
+- (void)oilDailyTick:(NSTimer *)t {
+    (void)t;
+    [_oilSync checkDailyIfNeededWithRoute:_modelConfig.activeRoute
+                                 calendar:[_holidaySync activeCalendarForYear:[self currentYear]]];
+}
+
+// 菜单「立即更新油价」：手动强制同步，不受每日退避影响。
+- (void)syncOilNow:(id)sender {
+    (void)sender;
+    [_oilSync syncWithRoute:_modelConfig.activeRoute
+                    calendar:[_holidaySync activeCalendarForYear:[self currentYear]]];
+    [self syncMenu];
+}
+
+// 油价状态行：现价 + 方向 + 三态新鲜度（今日核对 / 缓存 / 内置兜底）。
+// 「MM-DD 更新」有歧义（看着像今天调价），统一走 oil_price.m 的三态口径。
+- (NSString *)oilStatusText {
+    DeskOilPrice *o = [_oilSync activePrice];
+    if (!o) return @"92 号汽油：—";
+    NSString *trend = (o.trend == DeskOilTrendUnknown) ? @"涨跌待定" : o.trendReason;
+    return [NSString stringWithFormat:@"92 号汽油：%.2f 元/升 · %@ %@",
+            o.price92, trend, DeskOilFreshnessMenuText(o)];
 }
 
 - (NSRect)payFrameForScreen:(NSScreen *)screen {
@@ -1925,6 +2556,68 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     DeskLog(@"金钱计数器：本月金额手动%@（当日有效，跨日复位）", next ? @"隐藏" : @"显示");
 }
 
+// 把领取窗口滚动到给定绝对月：已领态随月份平移，滑出窗口的丢弃。
+- (void)advancePayClaimToAbs:(NSInteger)curAbs {
+    if (curAbs <= 0) return;
+    if (_payClaimAnchorAbs <= 0) { _payClaimAnchorAbs = curAbs; return; }
+    if (curAbs == _payClaimAnchorAbs) return;
+    _payClaimMask = DeskPayRollClaimMask(_payClaimMask, _payClaimAnchorAbs, curAbs);
+    _payClaimAnchorAbs = curAbs;
+}
+
+// 底部药丸点击：index 0…11（旧→新，11=当前月），翻转该月领取位并持久化。
+- (void)togglePayClaimIndex:(NSInteger)index {
+    if (index < 0 || index > 11) return;
+    NSUInteger bit = 1UL << (11 - index);
+    if (_payClaimMask & bit) _payClaimMask &= ~bit;
+    else _payClaimMask |= bit;
+    DeskPaySnapshot s = [self paySnapshotAt:[NSDate date]];
+    _payClaimAnchorAbs = (NSInteger)s.year * 12 + ((NSInteger)s.month - 1);
+    [self saveConfig];
+    [self syncPayClaimToViews];
+    DeskLog(@"金钱计数器：近12月第 %ld 格%@，已领 %ld 月",
+            (long)index, (_payClaimMask & bit) ? @"已领取" : @"撤销领取",
+            (long)[self payClaimedCount]);
+}
+
+- (NSInteger)payClaimedCount {
+    NSInteger n = 0;
+    for (NSInteger m = 0; m < 12; m++) if (_payClaimMask & (1UL << m)) n++;
+    return n;
+}
+
+// 把当前领取态推给所有卡片视图；窗口随当前月滚动。
+- (void)syncPayClaimToViews {
+    DeskPaySnapshot s = [self paySnapshotAt:[NSDate date]];
+    NSInteger curAbs = (NSInteger)s.year * 12 + ((NSInteger)s.month - 1);
+    [self advancePayClaimToAbs:curAbs];
+    for (NSWindow *w in _payWindows) {
+        NSView *v = w.contentView;
+        if ([v isKindOfClass:[DeskPayView class]]) {
+            [(DeskPayView *)v updateClaimMask:_payClaimMask monthly:_paySalary];
+        }
+    }
+    if (_payClaimStatusItem) {
+        _payClaimStatusItem.title = [NSString stringWithFormat:@"近12月已领：%ld / 12",
+                                     (long)[self payClaimedCount]];
+    }
+}
+
+// 菜单「重置近12个月领取记录」：二次确认后清空当前窗口掩码。
+- (void)resetPayClaims:(NSMenuItem *)sender {
+    (void)sender;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"重置最近 12 个月领取记录？";
+    alert.informativeText = @"清空当前窗口 12 个月的领取状态，大字恢复为近 12 月累计。月薪基数与作息配置不受影响。";
+    [alert addButtonWithTitle:@"重置"];
+    [alert addButtonWithTitle:@"取消"];
+    if ([alert runModal] != NSAlertFirstButtonReturn) return;
+    _payClaimMask = 0;
+    [self saveConfig];
+    [self syncPayClaimToViews];
+    DeskLog(@"金钱计数器：近 12 个月领取记录已重置");
+}
+
 - (NSWindow *)makePayWindowForScreen:(NSScreen *)screen {
     NSRect frame = [self payFrameForScreen:screen];
     NSWindow *w = [[NSWindow alloc] initWithContentRect:frame
@@ -1933,7 +2626,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
                                                   defer:NO];
     [w setBackgroundColor:[NSColor clearColor]];
     w.opaque = NO;
-    w.hasShadow = ((DeskStyle)_style != DeskStyleHUD);
+    w.hasShadow = NO;   // 无边玻璃不要窗影：窗口 alpha 轮廓会被 WindowServer 压成一圈深边
     w.level = kCGDesktopIconWindowLevel;
     w.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces
                          | NSWindowCollectionBehaviorStationary
@@ -1944,15 +2637,18 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     w.acceptsMouseMovedEvents = YES;   // 悬停明细要跟鼠标走
     w.title = @"DeskBoard 金钱计数器";
     DeskPayView *v = [[DeskPayView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(frame), NSHeight(frame))];
-    v.style = (DeskStyle)_style;
     v.locked = _layoutLocked;
     DeskPaySnapshot snap = [self paySnapshotAt:[NSDate date]];
+    [self advancePayClaimToAbs:(NSInteger)snap.year * 12 + ((NSInteger)snap.month - 1)];
     v.amountHidden = [self payAmountHiddenForSnapshot:snap];
+    [v updateClaimMask:_payClaimMask monthly:_paySalary];
     [v updateSnapshot:snap];
     __weak typeof(self) weakSelf = self;
     __weak NSWindow *weakW = w;
     v.onUserMove = ^{ [weakSelf savePayPlaceInWindow:weakW]; };
     v.onToggleAmountVisibility = ^{ [weakSelf togglePayAmountVisibility]; };
+    v.onToggleClaimIndex = ^(NSInteger index) { [weakSelf togglePayClaimIndex:index]; };
+    v.onNeedFrames = ^{ [weakSelf resumeWidgetTicking]; };
     v.onHover = ^(BOOL inside) { [weakSelf showPayHover:inside forWindow:weakW]; };
     w.contentView = v;
     [self logWindowSnapshot:w tag:@"金钱"];
@@ -1992,6 +2688,9 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     if (!inside || _payHidden || !host || !host.isVisible) {
         [_payHoverWindow orderOut:nil];
         _payHoverHost = nil;
+        if ([host.contentView isKindOfClass:[DeskPayView class]]) {
+            [(DeskPayView *)host.contentView setHoverExtraRect:NSZeroRect];
+        }
         return;
     }
     NSView *cv = host.contentView;
@@ -2018,15 +2717,25 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
         _payHoverWindow.movableByWindowBackground = NO;
         _payHoverWindow.animationBehavior = NSWindowAnimationBehaviorNone;
         _payHoverWindow.excludedFromWindowsMenu = YES;
-        _payHoverWindow.ignoresMouseEvents = YES;   // 指针划过浮层时不要触发卡片的 mouseExited
+        // 浮层内有手动同步按钮，必须可点击；卡片的 hover 判定已把浮层 frame 纳入额外命中区，
+        // 指针移过去不会触发收起（见 DeskPayView hoverExtraRect）。
+        _payHoverWindow.ignoresMouseEvents = NO;
+        _payHoverWindow.acceptsMouseMovedEvents = YES;
         // 名字里不要带「金钱计数器」：dump_window 按标题归类四块组件，
         // 浮层混进去会被当成第二个卡片窗口
         _payHoverWindow.title = @"DeskBoard 费率明细";
         _payHoverWindow.contentView = [[DeskPayHoverView alloc]
             initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
     }
+    // 浮层高度随节假日块数/固定基准块变化；尺寸变了就同步一次（跨年或首次同步时）。
+    if (!NSEqualSizes(_payHoverWindow.contentView.frame.size, size)) {
+        [_payHoverWindow setContentSize:size];
+        [(DeskPayHoverView *)_payHoverWindow.contentView setFrame:NSMakeRect(0, 0, size.width, size.height)];
+    }
     DeskPayHoverView *hv = (DeskPayHoverView *)_payHoverWindow.contentView;
     hv.calendar = hcal;
+    hv.wage = [_wageSync activeBenchmark];
+    hv.oil = [_oilSync activePrice] ?: DeskOilBuiltin();
     NSDateComponents *tc = [[NSCalendar currentCalendar]
         components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:[NSDate date]];
     hv.todayKey = DeskDayKey(tc.year, tc.month, tc.day);
@@ -2038,6 +2747,10 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     hv.phase = s.phase;
     hv.isBreakWindow = s.isBreakWindow;
     hv.schedule = s.schedule;
+    hv.syncing = _holidaySync.isSyncing || _wageSync.isSyncing || _oilSync.isSyncing;
+    if (!hv.syncTrace.length) hv.syncTrace = [self wageTraceText:hv.wage];
+    __weak typeof(self) weakSyncHost = self;
+    hv.onSync = ^{ [weakSyncHost syncAllData:nil]; };
     [hv setNeedsDisplay:YES];
 
     NSScreen *screen = host.screen ?: [NSScreen mainScreen];
@@ -2056,23 +2769,18 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     } else {
         r = DeskHoverBubbleRect([NSEvent mouseLocation], size, vis);
     }
+    // 2026-12-03：浮层整体下移；二轮上移 10pt（净 -90），三轮再下移 2pt → -92。
+    // 卡片仍居中对齐逻辑不变，只在最终落位加偏移；钳制保证不越过屏幕底边。
+    static const CGFloat kPayHoverOffsetY = -92.0;
+    r.origin.y += kPayHoverOffsetY;
     r.origin.y = MAX(NSMinY(vis), MIN(r.origin.y, NSMaxY(vis) - size.height));
     if (!NSEqualRects(r, _payHoverWindow.frame)) {
         [_payHoverWindow setFrame:r display:YES];
     }
     if (!_payHoverWindow.isVisible) [_payHoverWindow orderFrontRegardless];
     _payHoverHost = host;
-}
-
-// 和另外三块一样：访达桌面窗会排到同一层前面，不顶回就会"看得见、点不动"
-- (void)raiseDiskAboveSameLayer {
-    if (_diskHidden || _diskWindows.count == 0) return;
-    for (NSWindow *w in _diskWindows) {
-        NSView *v = w.contentView;
-        if ([v isKindOfClass:[DeskDiskView class]] && [(DeskDiskView *)v isDragging]) return;
-    }
-    for (NSWindow *w in _diskWindows) [w orderFrontRegardless];
-    if (_diskPopupWindow.isVisible) [_diskPopupWindow orderFrontRegardless];
+    // 浮层 frame 交给卡片做额外 hover 命中，指针移过去点同步按钮时浮层保持显示。
+    [(DeskPayView *)cv setHoverExtraRect:r];
 }
 
 - (void)raisePayAboveSameLayer {
@@ -2170,8 +2878,8 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
             after = MIN(MAX(s.secondsToNextPhase, 30.0), 300.0);
             break;
         case DeskPayPhaseHoliday:
-            // 带薪假日逐秒进账：进账中 1Hz；配置的午休窗口按午休档；
-            // 周末假日/假日起止窗外按休息日档拉长，边界仍由 secondsToNextPhase 决定。
+            // 法定假日不计薪：perSecond 恒为 0，直接走休息日档（≤60s），
+            // 边界仍由 secondsToNextPhase 决定。
             if (s.perSecond > 0) {
                 after = 1.0;
             } else if (s.isBreakWindow) {
@@ -2220,6 +2928,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
         DeskPayView *pv = (DeskPayView *)v;
         pv.drawSuppressed = !w.isVisible;
         pv.amountHidden = [self payAmountHiddenForSnapshot:snap];
+        [pv updateClaimMask:_payClaimMask monthly:_paySalary];
         [pv updateSnapshot:snap];
     }
     // 悬停明细开着时跟同一拍刷新，别让「每秒」停在旧拍
@@ -2274,13 +2983,15 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     }
 
     for (DeskCreditsSlot *slot in c.slots) {
-        if (slot.kind == DeskCreditsSlotKindUnconnected || slot.platform == DeskCreditsPlatformLongCat) continue;
+        if (slot.kind == DeskCreditsSlotKindUnconnected || slot.platform == DeskCreditsPlatformLongCat
+            || slot.platform == DeskCreditsPlatformDoubao) continue;
         if (slot.balance >= 0) {
             [_creditsRecords samplePlatform:slot.platform balance:slot.balance at:now];
         }
     }
     for (DeskCreditsSlot *slot in c.slots) {
-        if (slot.kind == DeskCreditsSlotKindUnconnected || slot.platform == DeskCreditsPlatformLongCat) continue;
+        if (slot.kind == DeskCreditsSlotKindUnconnected || slot.platform == DeskCreditsPlatformLongCat
+            || slot.platform == DeskCreditsPlatformDoubao) continue;
         [_creditsRecords applyPlatform:slot.platform toSlot:slot at:now];
     }
 }
@@ -2289,7 +3000,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     _creditsCenter = [DeskCreditsCenterSnapshot centerWithMiniMax:s trae:_trae.snapshot
                                                             qoder:_qoder.snapshot
                                                         workbuddy:_workbuddy.snapshot
-                                                          longcat:_longcat.snapshot];
+                                                          longcat:_longcat.snapshot doubao:_doubao.snapshot];
     [self applyCreditsRecordsToCenter:_creditsCenter];
     for (NSWindow *w in _creditsWindows) {
         NSView *v = w.contentView;
@@ -2304,7 +3015,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     _creditsCenter = [DeskCreditsCenterSnapshot centerWithMiniMax:_credits.snapshot trae:t
                                                             qoder:_qoder.snapshot
                                                         workbuddy:_workbuddy.snapshot
-                                                          longcat:_longcat.snapshot];
+                                                          longcat:_longcat.snapshot doubao:_doubao.snapshot];
     [self applyCreditsRecordsToCenter:_creditsCenter];
     for (NSWindow *w in _creditsWindows) {
         NSView *v = w.contentView;
@@ -2320,7 +3031,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
                                                             trae:_trae.snapshot
                                                            qoder:_qoder.snapshot
                                                        workbuddy:w
-                                                         longcat:_longcat.snapshot];
+                                                         longcat:_longcat.snapshot doubao:_doubao.snapshot];
     [self applyCreditsRecordsToCenter:_creditsCenter];
     for (NSWindow *win in _creditsWindows) {
         NSView *v = win.contentView;
@@ -2344,7 +3055,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
                                                             trae:_trae.snapshot
                                                            qoder:q
                                                        workbuddy:_workbuddy.snapshot
-                                                          longcat:_longcat.snapshot];
+                                                          longcat:_longcat.snapshot doubao:_doubao.snapshot];
     [self applyCreditsRecordsToCenter:_creditsCenter];
     for (NSWindow *w in _creditsWindows) {
         NSView *v = w.contentView;
@@ -2360,7 +3071,7 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
                                                             trae:_trae.snapshot
                                                            qoder:_qoder.snapshot
                                                        workbuddy:_workbuddy.snapshot
-                                                         longcat:l];
+                                                         longcat:l doubao:_doubao.snapshot];
     [self applyCreditsRecordsToCenter:_creditsCenter];
     for (NSWindow *w in _creditsWindows) {
         NSView *v = w.contentView;
@@ -2371,51 +3082,163 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     [self syncMenu];
 }
 
+- (void)applyDoubaoSnapshot:(DeskDoubaoSnapshot *)d {
+    _creditsCenter = [DeskCreditsCenterSnapshot centerWithMiniMax:_credits.snapshot
+                                                            trae:_trae.snapshot
+                                                           qoder:_qoder.snapshot
+                                                       workbuddy:_workbuddy.snapshot
+                                                         longcat:_longcat.snapshot doubao:d];
+    [self applyCreditsRecordsToCenter:_creditsCenter];
+    for (NSWindow *w in _creditsWindows) {
+        NSView *v = w.contentView;
+        if ([v isKindOfClass:[DeskCreditsView class]]) {
+            [(DeskCreditsView *)v updateCenter:_creditsCenter];
+        }
+    }
+    [self syncMenu];
+}
+
+// 平台驱动：mask 里每个平台恰好动作一次 —— 没 start 过的补 start（自带一次拉取），
+// 已 start 的走 tick（内部阈值决定拉不拉）。隐藏卡不进 mask，就不产生任何请求。
+- (void)creditsStartPlatform:(DeskCreditsPlatform)p {
+    NSUInteger bit = 1u << (NSUInteger)p;
+    if (_creditsStartedMask & bit) return;
+    _creditsStartedMask |= bit;
+    switch (p) {
+        case DeskCreditsPlatformMiniMax: [_credits start]; break;
+        case DeskCreditsPlatformTrae: [_trae start]; break;
+        case DeskCreditsPlatformQoder: [_qoder start]; break;
+        case DeskCreditsPlatformWorkBuddy: [_workbuddy start]; break;
+        case DeskCreditsPlatformLongCat: [_longcat start]; break;
+        case DeskCreditsPlatformDoubao: [_doubao start]; break;
+    }
+}
+
+- (void)creditsTickPlatform:(DeskCreditsPlatform)p {
+    switch (p) {
+        case DeskCreditsPlatformMiniMax: [_credits tick]; break;
+        case DeskCreditsPlatformTrae: [_trae tick]; break;
+        case DeskCreditsPlatformQoder: [_qoder tick]; break;
+        case DeskCreditsPlatformWorkBuddy: [_workbuddy tick]; break;
+        case DeskCreditsPlatformLongCat: [_longcat tick]; break;
+        case DeskCreditsPlatformDoubao: [_doubao tick]; break;
+    }
+}
+
+- (void)creditsDrivePlatformMask:(NSUInteger)mask {
+    for (NSUInteger p = 0; p < 6; p++) {
+        NSUInteger bit = 1u << p;
+        if (!(mask & bit)) continue;
+        if (_creditsStartedMask & bit) [self creditsTickPlatform:(DeskCreditsPlatform)p];
+        else [self creditsStartPlatform:(DeskCreditsPlatform)p];
+    }
+}
+
+- (NSUInteger)creditsVisiblePlatformMask {
+    return (~_creditsHiddenSlots) & 0x3F;
+}
+
+#pragma mark - 卡底新增区：执行状态 + 今日 token
+
+// 10 秒一拍：读 MiniMax 今日会话尾部、WorkBuddy 账本、Trae / 豆包的进程与存储 mtime。
+// 内容指纹没变就不重绘；变了也只刷卡底那一条，不拖整块板。
+- (void)startExecSampling {
+    if (_execSampleTimer) return;
+    if (!_execSampler) _execSampler = [DeskExecSampler new];
+    _execSampleTimer = [NSTimer scheduledTimerWithTimeInterval:10.0 target:self
+                                                     selector:@selector(execSampleTick:)
+                                                     userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:_execSampleTimer forMode:NSRunLoopCommonModes];
+    [self execSampleTick:nil];
+}
+
+- (void)execSampleTick:(NSTimer *)timer {
+    if (!_execSampler) _execSampler = [DeskExecSampler new];
+    [_execSampler sampleAt:[NSDate date].timeIntervalSince1970];
+    NSDictionary<NSNumber *, DeskExecStatus *> *map = [_execSampler allStatuses];
+    NSMutableString *sig = [NSMutableString string];
+    for (NSInteger p = 0; p < 6; p++) {
+        DeskExecStatus *e = map[@(p)];
+        [sig appendFormat:@"%ld|%ld|%@|%@|%@|%.0f|%.0f|%d;",
+         (long)(e ? e.evidence : 0), (long)(e ? e.phase : 0),
+         e.text ?: @"", e.detail ?: @"", e.rightText ?: @"",
+         e ? e.todayBurn : -1.0, e ? e.todayCache : -1.0, e ? (int)e.executing : 0];
+    }
+    if ([sig isEqualToString:_execSignature ?: @""]) return;
+    BOOL first = (_execSignature == nil);
+    _execSignature = [sig copy];
+    if (first) {
+        DeskExecStatus *mm = map[@(DeskCreditsPlatformMiniMax)];
+        DeskLog(@"签到 执行区首采：MiniMax %@（今日 %.0f token / 缓存读 %.0f）· Trae %@ · WorkBuddy %@ · 豆包 %@",
+                mm.text ?: @"—", mm.todayBurn, mm.todayCache,
+                [map[@(DeskCreditsPlatformTrae)] text] ?: @"—",
+                [map[@(DeskCreditsPlatformWorkBuddy)] text] ?: @"—",
+                [map[@(DeskCreditsPlatformDoubao)] text] ?: @"—");
+    }
+    for (NSWindow *w in _creditsWindows) {
+        NSView *v = w.contentView;
+        if (![v isKindOfClass:[DeskCreditsView class]]) continue;
+        DeskCreditsView *cv = (DeskCreditsView *)v;
+        cv.execMap = map;
+        // 视图已翻转：卡底在 y 大的一端。新增区占 tile 底部 42pt，整条一次刷。
+        NSRect b = cv.bounds;
+        [cv setNeedsDisplayInRect:NSMakeRect(0, NSHeight(b) - 52.0, NSWidth(b), 52.0)];
+    }
+}
+
 - (void)startCreditsTicking {
     if (_creditsTimer) return;
-    _lastCreditsHourlyHour = -1;
-    // 启动时先补一次；如果启动时已经过了本小时的 :05，就把这一小时记为已检查，
-    // 避免第一次 60s 定时器又重复跑一遍。10:04 启动则保持 -1，10:05 那拍会补上。
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-    if (DeskCreditsHourlyCheckDue(now, -1)) {
-        _lastCreditsHourlyHour = DeskCreditsHourOfDay(now);
-    }
     _creditsTimer = [NSTimer scheduledTimerWithTimeInterval:60.0 target:self
                                                    selector:@selector(creditsTick:)
                                                    userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:_creditsTimer forMode:NSRunLoopCommonModes];
-    [_credits start];
-    [_trae start];
-    [_qoder start];
-    [_workbuddy start];
-    [_longcat start];
-    NSTimeInterval intoDay = now - DeskCreditsDayStart(now);
-    NSInteger hour = DeskCreditsHourOfDay(now);
-    NSInteger minute = (NSInteger)(((long long)intoDay % 3600) / 60);
-    NSInteger nextHour = minute < 5 ? hour : (hour + 1) % 24;
-    DeskLog(@"签到调度：每天 10:05 自动签到，之后每小时 :05 检查一次，未签补签；下次检查 %02ld:05",
-            (long)nextHour);
+    [self startExecSampling];
+    // 隐藏卡不 start：启动时不给隐藏平台发任何请求。
+    [self creditsDrivePlatformMask:[self creditsVisiblePlatformMask]];
+    BOOL quiet = !DeskCreditsAutoRefreshAllowed(now);
+    DeskLog(@"签到调度：北京 08:30–11:00、12:00–22:30 每分钟驱动，各卡按自身阈值刷新（MiniMax 25 分钟 / Trae·Qoder·WorkBuddy 10 分钟 / LongCat·豆包 15 分钟）；11:00–12:00 与 22:30–次日08:30 静默；08:30 自动签到；当前 %02ld:%02ld，%@",
+            (long)DeskCreditsHourOfDay(now), (long)(((long long)now / 60) % 60),
+            quiet ? @"静默，下个允许窗口首拍补刷" : @"正常刷新");
 }
 
+// 兼容旧名字：手动全量检查，显式意图优先，隐藏卡也补齐并 tick。
 - (void)creditsHourlyCheckNow {
-    [_credits tick];
-    [_trae tick];
-    [_qoder tick];
-    [_workbuddy tick];
-    [_longcat tick];
+    [self creditsDrivePlatformMask:0x3F];
 }
 
 - (void)creditsTick:(NSTimer *)t {
     (void)t;
-    // 每小时补签是低频活，但顶回同层得按拍来做：不按时顶，桌面窗排到前面之后
-    // 这块组件就一直点不动（补签那条早退 return 会把顶回一起带走，所以放在最前面）。
+    // 顶回同层得按拍来做：不按时顶，桌面窗排到前面之后这块组件就一直点不动。
+    // 它和刷新解耦——夜间静默也要顶，否则凌晨醒来发现组件点不动。
     [self raiseCreditsAboveSameLayer];
-    [_longcat tick];
+    // 限额倒计时：每分钟重算悬停提示，跳分钟时只局部重绘 MiniMax 槽。
+    // 不联网、不重拉数据、不接 60fps 帧表。必须在刷新判定之前，否则静默窗口会一直旧着。
+    for (NSWindow *w in _creditsWindows) {
+        NSView *v = w.contentView;
+        if ([v isKindOfClass:[DeskCreditsView class]]) [(DeskCreditsView *)v refreshTooltip];
+    }
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-    if (!DeskCreditsHourlyCheckDue(now, _lastCreditsHourlyHour)) return;
-    _lastCreditsHourlyHour = DeskCreditsHourOfDay(now);
-    DeskLog(@"签到 每小时补签检查（%02ld:05 档）", (long)_lastCreditsHourlyHour);
-    [self creditsHourlyCheckNow];
+    // 豆包未签到提醒：每分钟一拍做纯判定（静默窗 / 档位 / 去重全在函数内）。
+    // 命中则只触发豆包槽 3 秒脉冲，不联网、不弹窗、不动其余五卡。
+    if ([self creditsDoubaoReminderEnabled] && [_doubao hasSession]) {
+        DeskDoubaoRemindStage hit = [_doubao checkReminderNow];
+        if (hit != DeskDoubaoRemindStageNone) {
+            for (NSWindow *w in _creditsWindows) {
+                NSView *v = w.contentView;
+                if ([v isKindOfClass:[DeskCreditsView class]]) {
+                    [(DeskCreditsView *)v triggerDoubaoRemindPulse];
+                }
+            }
+            DeskLog(@"签到 豆包未签提醒命中（档位 %ld，北京 %02ld:%02ld）",
+                    (long)hit, (long)DeskCreditsHourOfDay(now),
+                    (long)(((long long)now / 60) % 60));
+        }
+    }
+    if (!DeskCreditsAutoRefreshAllowed(now)) return;
+    // 允许窗口内每分钟驱动一次：多久真拉一次由各 provider 自己的阈值决定
+    // （MiniMax 25 分钟 / Trae·Qoder·WorkBuddy 10 分钟 / LongCat·豆包 15 分钟）。
+    [self creditsDrivePlatformMask:[self creditsVisiblePlatformMask]];
 }
 
 - (void)creditsCheckNowAll:(id)sender {
@@ -2433,6 +3256,16 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     [self creditsCheckNowPlatform:DeskCreditsPlatformQoder];
 }
 
+- (BOOL)creditsDoubaoReminderEnabled { return _doubaoRemindEnabled; }
+
+- (void)toggleDoubaoRemind:(id)sender {
+    (void)sender;
+    _doubaoRemindEnabled = !_doubaoRemindEnabled;
+    [[NSUserDefaults standardUserDefaults] setBool:_doubaoRemindEnabled forKey:K(@"DoubaoRemind")];
+    DeskLog(@"豆包未签提醒：%@", _doubaoRemindEnabled ? @"开" : @"关");
+    [self syncMenu];
+}
+
 - (void)creditsCheckNowPlatform:(DeskCreditsPlatform)p {
     switch (p) {
         case DeskCreditsPlatformMiniMax: [self checkInNow:nil]; break;
@@ -2440,25 +3273,51 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
         case DeskCreditsPlatformWorkBuddy: [self workbuddyCheckInNow:nil]; break;
         case DeskCreditsPlatformQoder: [self qoderCheckInNow:nil]; break;
         case DeskCreditsPlatformLongCat: [self longcatRefreshNow:nil]; break;
+        case DeskCreditsPlatformDoubao: [self doubaoCheckInNow]; break;
     }
 }
 
 - (void)systemDidWake:(NSNotification *)note {
     (void)note;
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-    if (DeskCreditsHourlyCheckDue(now, -1)) {
-        _lastCreditsHourlyHour = DeskCreditsHourOfDay(now);
+    if (!DeskCreditsAutoRefreshAllowed(now)) {
+        // 静默窗口（11:00–12:00 / 22:30–次日08:30）唤醒：签到不刷、不领，保留上一拍快照。
+        DeskLog(@"系统唤醒：签到静默窗口（北京 %02ld 时），跳过刷新",
+                (long)DeskCreditsHourOfDay(now));
+    } else {
+        DeskLog(@"系统唤醒：签到立即刷新并检查领取（仅可见平台）");
+        NSUInteger visible = [self creditsVisiblePlatformMask];
+        NSUInteger bit = 1u << (NSUInteger)DeskCreditsPlatformMiniMax;
+        if (visible & bit) {
+            if (_creditsStartedMask & bit) { [_credits refreshAsync]; [_credits tick]; }
+            else [self creditsStartPlatform:DeskCreditsPlatformMiniMax];
+        }
+        bit = 1u << (NSUInteger)DeskCreditsPlatformTrae;
+        if (visible & bit) {
+            if (_creditsStartedMask & bit) { [_trae refreshAsync]; [_trae tick]; }
+            else [self creditsStartPlatform:DeskCreditsPlatformTrae];
+        }
+        bit = 1u << (NSUInteger)DeskCreditsPlatformQoder;
+        if (visible & bit) {
+            if (_creditsStartedMask & bit) { [_qoder refreshAsync]; [_qoder tick]; }
+            else [self creditsStartPlatform:DeskCreditsPlatformQoder];
+        }
+        bit = 1u << (NSUInteger)DeskCreditsPlatformWorkBuddy;
+        if (visible & bit) {
+            if (_creditsStartedMask & bit) [_workbuddy tick];
+            else [self creditsStartPlatform:DeskCreditsPlatformWorkBuddy];
+        }
+        bit = 1u << (NSUInteger)DeskCreditsPlatformLongCat;
+        if (visible & bit) {
+            if (_creditsStartedMask & bit) { [_longcat refreshAsync]; [_longcat tick]; }
+            else [self creditsStartPlatform:DeskCreditsPlatformLongCat];
+        }
+        bit = 1u << (NSUInteger)DeskCreditsPlatformDoubao;
+        if (visible & bit) {
+            if (_creditsStartedMask & bit) { [_doubao refreshAsync]; [_doubao tick]; }
+            else [self creditsStartPlatform:DeskCreditsPlatformDoubao];
+        }
     }
-    DeskLog(@"系统唤醒：签到立即刷新并检查领取");
-    [_credits refreshAsync];
-    [_credits tick];
-    [_trae refreshAsync];
-    [_trae tick];
-    [_qoder refreshAsync];
-    [_qoder tick];
-    [_workbuddy tick];
-    [_longcat refreshAsync];
-    [_longcat tick];
     if (!_payHidden && _payWindows.count > 0) [self payTick:nil];
 }
 
@@ -2549,6 +3408,112 @@ static BOOL WidgetWindowCovered(NSWindow *w) {
     (void)sender;
     [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:
         @"https://longcat.chat/platform/usage?tab=token"]];
+}
+
+// 豆包工作：内嵌 WebKit 登录窗完成网页登录，回传 doubao.com Cookie 后持久化。
+// 与 LongCat 登录窗同构但独立实现；额度 API 未抓包，登录后只读展示，绝不伪造余额。
+- (void)doubaoLogin:(id)sender {
+    (void)sender;
+    if (_doubaoLogin.window.isVisible) {
+        [_doubaoLogin.window makeKeyAndOrderFront:nil];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    [_doubao beginAuthorizationWithURLHandler:^(NSString *url) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            typeof(self) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            NSURL *target = [NSURL URLWithString:url];
+            if (!target) return;
+            DeskDoubaoLoginWindow *login = [[DeskDoubaoLoginWindow alloc]
+                initWithURL:target onCookies:^(NSArray<NSHTTPCookie *> *cookies) {
+                    typeof(self) activeSelf = weakSelf;
+                    if (!activeSelf) return;
+                    DeskDoubaoCredits *provider = activeSelf->_doubao;
+                    [provider completeAuthorizationWithCookies:cookies completion:^(BOOL ok, NSError *error) {
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            typeof(self) current = weakSelf;
+                            if (!current) return;
+                            DeskDoubaoLoginWindow *active = current->_doubaoLogin;
+                            if (ok) {
+                                [active finish];
+                                current->_doubaoLogin = nil;
+                            } else {
+                                [active showError:error.localizedDescription ?: @"豆包登录验证失败"];
+                            }
+                            [current syncMenu];
+                        });
+                    }];
+                } onCancel:^{
+                    typeof(self) activeSelf = weakSelf;
+                    if (!activeSelf) return;
+                    [activeSelf->_doubao cancelAuthorization];
+                    activeSelf->_doubaoLogin = nil;
+                }];
+            strongSelf->_doubaoLogin = login;
+            [login showWindow:nil];
+            [strongSelf syncMenu];
+        });
+    } completion:^(BOOL ok, NSError *error) {
+        (void)ok;
+        DeskLog(@"签到 豆包工作授权窗口：%@", error.localizedDescription ?: @"已打开");
+    }];
+}
+- (void)doubaoRefreshNow:(id)sender {
+    (void)sender;
+    DeskLog(@"签到 豆包工作 手动刷新额度");
+    [_doubao refreshAsync];
+}
+
+// 菜单项：网页版读不到签到态，给一个纯本地的手动确认口。
+- (void)doubaoMarkCheckedIn:(id)sender {
+    (void)sender;
+    if (!_doubao.hasSession) {
+        DeskLog(@"签到 豆包工作 未登录，忽略手动标记");
+        return;
+    }
+    [_doubao markCheckedInToday];
+}
+- (void)openDoubaoUsage:(id)sender {
+    (void)sender;
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:
+        @"https://www.doubao.com/chat/"]];
+}
+
+// 签到活动只在豆包电脑版 / 豆包工作客户端的活动页里（网页版 landing_cards 为空、没有签到接口）。
+// 优先拉起已装的客户端，客户端内会停在主界面，用户从左下角签到弹窗或头像 ▸「免费用豆包」进入。
+static void DeskOpenAppAtURL(NSURL *u);   // 定义在下方（Electron 环境变量剥离）
+- (void)openDoubaoCheckInPage:(id)sender {
+    (void)sender;
+    NSWorkspace *ws = [NSWorkspace sharedWorkspace];
+    NSURL *u = [ws URLForApplicationWithBundleIdentifier:@"com.work.pc.doubao"];
+    if (!u) u = [ws URLForApplicationWithBundleIdentifier:@"com.bytedance.doubao.desktop"];
+    if (!u) {
+        NSString *work = @"/Applications/DoubaoWork.app";
+        if ([[NSFileManager defaultManager] fileExistsAtPath:work]) u = [NSURL fileURLWithPath:work];
+    }
+    if (u) {
+        DeskOpenAppAtURL(u);
+        DeskLog(@"签到 豆包工作 已打开客户端（去签到）");
+        return;
+    }
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:
+        @"https://www.doubao.com/pc/agent-explore"]];
+    DeskLog(@"签到 未找到豆包客户端，已打开活动页");
+}
+
+// 胶囊点「签到」：打开客户端去签 + 本地标记今天已签（网页版读不到签到态，只能本地确认）。
+// 已签的日子点胶囊仍是普通刷新，不重复拉客户端。
+- (void)doubaoCheckInNow {
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    DeskDoubaoSnapshot *d = _doubao.snapshot;
+    if (d.hasSession && d.phase == DeskDoubaoPhaseReady && !DeskDoubaoIsCheckedInToday(d, now)) {
+        DeskLog(@"签到 豆包工作 手动签到入口（本地标记今日已签）");
+        [_doubao markCheckedInToday];
+        [self openDoubaoCheckInPage:nil];
+        return;
+    }
+    [self doubaoRefreshNow:nil];
 }
 
 // 继承环境里的 ELECTRON_RUN_AS_NODE/NODE_OPTIONS 会让 Electron 客户端启动即退：启动前摘掉，完成后还原。
@@ -2798,6 +3763,7 @@ static void DeskOpenAppAtURL(NSURL *u) {
         case DeskCreditsPlatformWorkBuddy: return @"WorkBuddy";
         case DeskCreditsPlatformQoder: return @"Qoder";
         case DeskCreditsPlatformLongCat: return @"LongCat";
+        case DeskCreditsPlatformDoubao: return @"豆包工作";
     }
     return @"?";
 }
@@ -2820,12 +3786,23 @@ static void DeskOpenAppAtURL(NSURL *u) {
         case DeskCreditsPlatformLongCat:
             [self openLongCatUsage:nil];
             break;
+        case DeskCreditsPlatformDoubao:
+            [self openDoubaoUsage:nil];
+            break;
     }
 }
 
 // 组件里的授权入口：MiniMax 未授权 / 登录过期时，单击格子直接发起浏览器授权。
 // 其余平台还没接入，只记日志；它们将来的本机导入授权也走同一个入口。
 - (void)creditsActivatePlatform:(DeskCreditsPlatform)p {
+    if (p == DeskCreditsPlatformDoubao) {
+        if (!_doubao.hasSession || _doubao.snapshot.phase == DeskDoubaoPhaseNeedsAuth) {
+            [self doubaoLogin:nil];
+        } else {
+            [self doubaoRefreshNow:nil];
+        }
+        return;
+    }
     if (p == DeskCreditsPlatformLongCat) {
         if (!_longcat.hasSession || _longcat.snapshot.phase == DeskLongCatPhaseNeedsAuth) {
             [self longcatLogin:nil];
@@ -2980,11 +3957,15 @@ static void DeskOpenAppAtURL(NSURL *u) {
     [[NSRunLoop mainRunLoop] addTimer:_monitorSampleTimer forMode:NSRunLoopCommonModes];
     [self refreshMonitor:nil];
     const char *st = getenv("DESKBOARD_SELFTEST");
-    if (st) {
+    // 离线自检包用编译期宏烤进自检模式（-DDESKBOARD_SELFTEST_MODE=16）：
+    // 走 LaunchServices 起来的实例拿不到终端环境变量，只能靠这个。
+    BOOL baked = (st && strcmp(st, "baked") == 0);
+    if (!st || !st[0]) { st = NULL; baked = (DESKBOARD_SELFTEST_MODE > 0); }
+    if (st || baked) {
         // 我这边没有真鼠标、也没有辅助功能权限：带这个环境变量启动，自检自己跑一遍。
         // =2 按点扫描（哪些位置起不了拖），=3 微调走位（菜单摆位这条替代路径守不守得住），
         // 其余值跑方向七发。我这边没有真鼠标、也没有辅助功能权限，所以让自检自己跑。
-        NSInteger mode = atoi(st);
+        NSInteger mode = baked ? DESKBOARD_SELFTEST_MODE : atoi(st);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             if (mode == 2) [self selfTestMonitorPressPoints:nil];
@@ -3017,8 +3998,8 @@ static void DeskOpenAppAtURL(NSURL *u) {
             }
             else if (mode == 7) {
                 // 一键全隐/全显的端到端自检：没有真鼠标和辅助功能权限，用上屏窗口数当判据。
-                // 结束时恢复启动时的四块状态，自检不改用户的存档。
-                BOOL m0 = _monitorHidden, r0 = _creditsHidden, p0 = _payHidden, d0 = _diskHidden;
+                // 结束时恢复启动时的各块状态，自检不改用户的存档。
+                BOOL m0 = _monitorHidden, r0 = _creditsHidden, p0 = _payHidden;
                 [self logAllWidgetVisibility:@"初始"];
                 [self setAllWidgetsHidden:YES];
                 [self logAllWidgetVisibility:@"全部隐藏后"];
@@ -3029,44 +4010,13 @@ static void DeskOpenAppAtURL(NSURL *u) {
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                                    dispatch_get_main_queue(), ^{
                         self->_monitorHidden = m0; self->_creditsHidden = r0;
-                        self->_payHidden = p0; self->_diskHidden = d0;
+                        self->_payHidden = p0;
                         [self applyAllWidgetVisibility];
                         [self saveConfig];
                         [self syncMenu];
                         [self logAllWidgetVisibility:@"恢复启动状态后"];
                     });
                 });
-            }
-            else if (mode == 11) {
-                NSWindow *host = self->_diskWindows.firstObject;
-                [self showDiskPopupForWindow:host];
-                NSWindow *hv = self->_diskPopupWindow;
-                DeskDiskPopupView *dv = (DeskDiskPopupView *)hv.contentView;
-                BOOL vis = hv.isVisible;
-                BOOL hit = (hv && host && NSIntersectsRect(hv.frame, host.frame));
-                DeskLog(@"自检 磁盘弹层：可见=%d 面板 %.0fx%.0f 与卡片相交=%d 行数=%lu",
-                        vis ? 1 : 0, hv ? NSWidth(hv.frame) : 0, hv ? NSHeight(hv.frame) : 0,
-                        hit ? 1 : 0, (unsigned long)dv.rowTitlesForVerify.count);
-                DeskLog(@"自检 磁盘弹层命中：关闭=%d 页签=%d 模式=%d 授权=%d",
-                        NSWidth([dv closeButtonRect]) > 0, NSWidth([dv tabRectAtIndex:0]) > 0,
-                        NSWidth([dv modeButtonRectAtIndex:0]) > 0, NSWidth([dv authorizeButtonRect]) > 0);
-                [dv toggleItemAtIndex:0];
-                DeskLog(@"自检 磁盘弹层展开：index=%ld 首行高=%.0f 二行起点=%.0f",
-                        (long)dv.expandedIndex, NSHeight([dv itemRectAtIndex:0]), NSMinY([dv itemRectAtIndex:1]));
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
-                               dispatch_get_main_queue(), ^{
-                    dv.tab = 1;
-                    [self layoutDiskPopupForHost:host];
-                    DeskLog(@"自检 磁盘弹层增长页：标题=%@ 行数=%lu",
-                            dv.headerTextForVerify, (unsigned long)dv.rowTitlesForVerify.count);
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
-                                   dispatch_get_main_queue(), ^{ [self closeDiskPopup]; });
-                });
-            }
-            else if (mode == 10) {
-                // 磁盘空间：启动后自动跑一次全盘扫描并打印结果（真机验证用）
-                DeskLog(@"自检 磁盘空间：开始扫描");
-                [self startDiskScan];
             }
             else if (mode == 12) {
                 // 告警解读：造一次红区告警，走真实路径（本地结论 → 通知 → 面板 → 问模型 → 回填）。
@@ -3096,6 +4046,11 @@ static void DeskOpenAppAtURL(NSURL *u) {
                     });
                 });
             }
+            else if (mode == 16) {
+                // 状态栏菜单：dump 真实菜单树（标题/勾选/置灰）+ 把真菜单弹出来截一张图。
+                // 改菜单文案后，用户在菜单里看到的标题就是这张图，不用靠肉眼猜。
+                [self selfTestStatusMenu];
+            }
             else if (mode == 8) {
                 // 模型配置菜单：临时配置走真实动作路径 + dump 菜单树 + 弹出截屏
                 [self selfTestModelsMenu];
@@ -3118,7 +4073,7 @@ static void DeskOpenAppAtURL(NSURL *u) {
                 if (_monitorCompact) [self toggleMonitorCompact:nil];
                 if (!_monitorVertical) [self toggleMonitorVertical:nil];
                 if (!_monitorShowGPU) [self toggleMonitorGPU:nil];
-                logV(@"2 名 + GPU 卡");
+                logV(@"1 名 + GPU 卡");
                 DeskLog(@"自检 GPU 信息：%@ · %ld 核 · 系统总量 %.0f%%",
                         _lastStats.gpuName ?: @"(未知)", (long)_lastStats.gpuCores,
                         _lastStats ? _lastStats.gpu : -1.0);
@@ -3238,9 +4193,15 @@ static void DeskOpenAppAtURL(NSURL *u) {
         DeskAlertLevel level = DeskAlertLevelForFraction(m, frac, _monitorTotals);
         if (![_alertTracker shouldTriggerMetric:m level:level now:now]) continue;
         DeskAlertSnapshot *snap = DeskAlertSnapshotMake(m, frac, st, rows, energySum, _monitorTotals);
+        // 补上意义判定要的三样（持续多久 / 在往哪走 / App 归因）。只在告警那一刻跑一次。
+        DeskAlertSnapshotEnrich(snap, st, rows, _hist, now,
+                                [_alertTracker overSecondsForMetric:m now:now], _monitorTotals);
+        // 冻结：点徽章时看到的就是报警那一刻的证据，不是几分钟后已经回落的读数。
+        _alertSnapshots[@(m)] = snap;
         // 只记一笔 —— **不弹任何东西**。弹层是点告警徽章才出来的：
         // 桌面是自己的工作面，没人想被一个面板打断。
-        DeskLog(@"告警：%@ %@（点榜头徽章看解读）", snap.metricName, snap.valueText);
+        DeskLog(@"告警：%@ %@ · %@（点榜头徽章看解读）", snap.metricName, snap.valueText,
+                DeskAlertMeaningText(DeskAlertMeaningFor(snap)));
     }
 }
 
@@ -3248,13 +4209,30 @@ static void DeskOpenAppAtURL(NSURL *u) {
 // **弹层只从这里出来**：报警本身不弹任何东西（那是桌面，不该被面板打断）。
 - (void)openInsightForMetric:(NSInteger)metric force:(BOOL)force {
     if (!_lastStats) { DeskLog(@"告警解读：还没有采到数据"); return; }
-    double energySum = 0;
-    for (DeskProc *p in _lastRows) if (p.energy > 0) energySum += p.energy;
-    double frac = DeskAlertFractionForMetric(metric, _lastStats, energySum, _monitorTotals);
-    DeskAlertSnapshot *snap = DeskAlertSnapshotMake(metric, frac, _lastStats, _lastRows,
-                                                    energySum, _monitorTotals);
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    // 优先用报警那一刻冻结的快照：点徽章时读数可能已经回落，现算一份会把「当时有多糟」抹掉。
+    DeskAlertSnapshot *snap = _alertSnapshots[@(metric)];
+    if (!snap) {
+        double energySum = 0;
+        for (DeskProc *p in _lastRows) if (p.energy > 0) energySum += p.energy;
+        double frac = DeskAlertFractionForMetric(metric, _lastStats, energySum, _monitorTotals);
+        snap = DeskAlertSnapshotMake(metric, frac, _lastStats, _lastRows, energySum, _monitorTotals);
+        DeskAlertSnapshotEnrich(snap, _lastStats, _lastRows, _hist, now,
+                                [_alertTracker overSecondsForMetric:metric now:now], _monitorTotals);
+    }
     [self showInsightPanelForSnapshot:snap];
+
+    // 只有「值得处理 / 正在变糟」且能归因到一个 App 时才花钱问模型。
+    // 尖峰、可以放着、归因分散这几种，本地文案已经说清楚了 —— 问模型只会烧钱，
+    // 还可能编一个元凶出来。菜单里的「解读当前状态…」带 force，照问。
+    DeskAlertMeaning meaning = DeskAlertMeaningFor(snap);
+    BOOL worthAsking = (meaning == DeskAlertMeaningAct || meaning == DeskAlertMeaningWorse)
+                       && snap.appName.length > 0 && !snap.appSpreadOut;
+    if (!worthAsking && !force) {
+        _insightPanelView.pendingText = @"本地规则已经说清楚了，不花钱问模型。";
+        _insightPanelView.pendingNote = @"尖峰 / 分散归因不问";
+        return;
+    }
 
     // 冷却：同一指标刚问过模型就别再问（点一次问一次会烧钱）。
     // 冷却期内的重复点击直接复用上一次的结论，不再发请求。
@@ -3332,12 +4310,17 @@ static void DeskOpenAppAtURL(NSURL *u) {
         panel.level = kCGDesktopIconWindowLevel + 1;
         view = [[DeskInsightPanelView alloc] initWithFrame:NSMakeRect(0, 0, width, 420)];
         panel.contentView = view;
-        view.style = (DeskStyle)_style;
         _insightPanelWindow = panel;
         _insightPanelView = view;
         __weak typeof(self) weakSelf = self;
         view.onClose = ^{ [weakSelf closeInsightPanel]; };
         view.onOpenMonitor = ^{ [weakSelf openActivityMonitor:nil]; };
+        view.onOpenApp = ^{
+            // 面板是复用的，快照要点的时候现取 —— 闭包里捕的那一份早过期了。
+            typeof(self) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [strongSelf openAppAtPath:strongSelf->_insightPanelView.snapshot.appPath];
+        };
         view.onIgnore = ^{
             // 忽略 = 这个指标一小时之内别再问模型（本地判断照给）
             typeof(self) strongSelf = weakSelf;
@@ -3348,12 +4331,10 @@ static void DeskOpenAppAtURL(NSURL *u) {
             [strongSelf closeInsightPanel];
         };
     }
-    view.style = (DeskStyle)_style;
     view.snapshot = snap;
     view.verdict = nil;
     view.pendingText = @"正在组织诊断说明…";
     view.pendingNote = @"本地证据 → 模型";
-    view.screenRect = host ? host.frame : visible;
     // 头部右上角的时间戳（demo 里是 11:42:05）
     {
         static NSDateFormatter *stampFmt;
@@ -3378,7 +4359,16 @@ static void DeskOpenAppAtURL(NSURL *u) {
     [_insightPanelWindow orderOut:nil];
 }
 
-// 点面板外面、按 Esc 都能把它收起来 —— 跟磁盘弹层同一套做法。
+// 主动作：能归因到一个 App 就直接打开它。**只打开，不结束任何进程** ——
+// 结束进程 / 退出应用是产品明确不做的事，界面上也不给这条路。
+- (void)openAppAtPath:(NSString *)path {
+    if (!path.length) { [self openActivityMonitor:nil]; return; }
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:path]];
+    DeskLog(@"告警解读：打开 %@", path);
+    [self closeInsightPanel];
+}
+
+// 点面板外面、按 Esc 都能把它收起来 —— 跟其他浮层同一套做法。
 // 不装这个的话，弹层就只能靠底部那个「关闭」按钮收，用户会以为关不掉。
 // 事件位置 → 屏幕坐标。事件带窗口就加窗口原点；不带窗口时坐标本身就是屏幕坐标。
 - (NSPoint)InsightEventScreenPoint:(NSEvent *)event {
@@ -3710,7 +4700,7 @@ static void DeskOpenAppAtURL(NSURL *u) {
         (st && st.gpu >= 0) ? st.gpu : 0
     };
     [_hist noteSampleAt:now seconds:dt rows:rows totals:totals];
-    [_hist flushIfNeeded];      // 内部限流：每分钟最多写一次盘
+    [_hist flushInBackground];   // 内部限流：每分钟最多写一次盘；序列化和写盘在后台队列上
     if (_hist.recordedSeconds < 3600 && fmod(now, 300) < 6.0) {
         DeskLog(@"活动监视器历史已记录 %.2f 小时（跟踪 %lu 个进程）",
                 _hist.recordedSeconds / 3600.0, (unsigned long)_hist.trackedPids);
@@ -3731,24 +4721,139 @@ static void DeskOpenAppAtURL(NSURL *u) {
                                                   selector:@selector(raiseSameLayerTimer:)
                                                 userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:_raiseTimer forMode:NSRunLoopCommonModes];
+    // 豆包未签常驻呼吸：独立定时器（空闲 1Hz，未签呼吸期间切到 16 档 / 2.5s 的档位步长）。
+    // 不能挂在 widgetWatchdog 上 —— 它只在 parkWidgetTicking 里创建，
+    // 60fps 帧表一直没停表时看门狗根本不存在，呼吸就永远不亮（2026-12-15 真机踩过）。
+    if (!_doubaoBreathTimer) {
+        _lastDoubaoBreathAt = [NSDate date].timeIntervalSince1970;
+        _doubaoBreathTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self
+                                                           selector:@selector(doubaoBreathTick:)
+                                                           userInfo:nil repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:_doubaoBreathTimer forMode:NSRunLoopCommonModes];
+    }
+}
+
+// 一拍：未签时推进常驻呼吸相位；关掉提醒开关时把光收干净。
+// 只做局部重绘，不叫醒 60fps 帧表。定时器节奏随点亮状态切换：
+// 空闲 1Hz 巡检，未签呼吸期间切到 kCreditsDoubaoBreathStepInterval，
+// 与到期紧急档一样 16 档 / 2.5s 逐档平滑（不再 1Hz 大步跳变）。
+- (void)doubaoBreathTick:(NSTimer *)t {
+    (void)t;
+    if (_creditsHidden) {
+        // 全隐藏时不推进呼吸：若停在未签的快节奏档位，退回 1Hz 省唤醒。
+        if (_doubaoBreathTimer.timeInterval < 1.0) {
+            [_doubaoBreathTimer invalidate];
+            _doubaoBreathTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self
+                                                               selector:@selector(doubaoBreathTick:)
+                                                               userInfo:nil repeats:YES];
+            [[NSRunLoop mainRunLoop] addTimer:_doubaoBreathTimer forMode:NSRunLoopCommonModes];
+        }
+        return;
+    }
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    NSTimeInterval dt = _lastDoubaoBreathAt > 0 ? now - _lastDoubaoBreathAt : 1.0;
+    _lastDoubaoBreathAt = now;
+    if (!(dt > 0) || dt > 1.0) dt = kCreditsDoubaoBreathStepInterval;
+    BOOL enabled = [self creditsDoubaoReminderEnabled];
+    BOOL anyOn = NO;
+    for (NSWindow *w in _creditsWindows) {
+        NSView *v = w.contentView;
+        if (![v isKindOfClass:[DeskCreditsView class]]) continue;
+        DeskCreditsView *cv = (DeskCreditsView *)v;
+        if (enabled) [cv heartbeatDoubaoBreath:dt];
+        else [cv stopDoubaoBreath];
+        if ([cv doubaoBreathOnForVerify]) anyOn = YES;
+    }
+    if (anyOn != _doubaoBreathWasOn) {
+        _doubaoBreathWasOn = anyOn;
+        DeskLog(@"签到 豆包未签常驻呼吸：%@", anyOn ? @"点亮" : @"收光");
+    }
+    NSTimeInterval wantInterval = anyOn ? kCreditsDoubaoBreathStepInterval : 1.0;
+    if (fabs(_doubaoBreathTimer.timeInterval - wantInterval) > 1e-6) {
+        [_doubaoBreathTimer invalidate];
+        _lastDoubaoBreathAt = now;
+        _doubaoBreathTimer = [NSTimer scheduledTimerWithTimeInterval:wantInterval target:self
+                                                           selector:@selector(doubaoBreathTick:)
+                                                           userInfo:nil repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:_doubaoBreathTimer forMode:NSRunLoopCommonModes];
+    }
+}
+
+// 共享帧表只在真有动画时挂着，并分两档：
+//   60fps —— 只有缓动 / 入场这类短过渡真需要（几十到几百毫秒）；
+//   20fps —— 告警呼吸（1.6s/32 档）、到期呼吸（16 档 / 2.5~4s）这类持续低帧动画。
+// 之前只要有一张卡停在黄区（本机内存常态 >75%），帧表就永久 60fps 空转，
+// 20fps 的呼吸把主线程和 CA 渲染队列一起拖满，是 DeskBoard 能耗的大头。
+static const NSTimeInterval kWidgetTickFast = 1.0 / 60.0;
+static const NSTimeInterval kWidgetTickSlow = 1.0 / 20.0;
+
+- (void)widgetFrameNeeds:(BOOL *)anyOut high:(BOOL *)highOut {
+    BOOL any = NO, high = NO;
+    if (!_monitorHidden) {
+        for (NSWindow *w in _monitorWindows) {
+            NSView *v = w.contentView;
+            if (![v isKindOfClass:[DeskMonitorView class]]) continue;
+            DeskMonitorView *mv = (DeskMonitorView *)v;
+            if ([mv needsRedraw]) any = YES;
+            if ([mv needsHighFrameRate]) high = YES;
+        }
+    }
+    if (!_creditsHidden) {
+        for (NSWindow *w in _creditsWindows) {
+            NSView *v = w.contentView;
+            if (![v isKindOfClass:[DeskCreditsView class]]) continue;
+            DeskCreditsView *cv = (DeskCreditsView *)v;
+            if ([cv needsRedraw]) any = YES;
+            if ([cv needsHighFrameRate]) high = YES;
+        }
+    }
+    if (!_payHidden) {
+        for (NSWindow *w in _payWindows) {
+            NSView *v = w.contentView;
+            if (![v isKindOfClass:[DeskPayView class]]) continue;
+            DeskPayView *pv = (DeskPayView *)v;
+            if ([pv needsRedraw]) any = YES;
+            if ([pv needsHighFrameRate]) high = YES;
+        }
+    }
+    if (anyOut) *anyOut = any;
+    if (highOut) *highOut = high;
+}
+
+- (void)startWidgetTimerWithInterval:(NSTimeInterval)interval {
+    [_widgetTick invalidate];
+    _lastWidgetTick = [NSDate date];
+    // 60fps 而不是 30fps：缓动曲线在 33ms 一步的表上只有两三个可见台阶，
+    // 看着就是"啪"地跳过去。16ms 一步才够画出连续的淡入淡出；
+    // 呼吸类动画按档位只有 6~20fps，另走 20fps 档。
+    _widgetTick = [NSTimer scheduledTimerWithTimeInterval:interval target:self
+                                                selector:@selector(widgetTick:) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:_widgetTick forMode:NSRunLoopCommonModes];
 }
 
 - (void)resumeWidgetTicking {
-    if (_widgetTick) return;
-    _lastWidgetTick = [NSDate date];
-    // 60fps 而不是 30fps：缓动曲线在 33ms 一步的表上只有两三个可见台阶，
-    // 看着就是"啪"地跳过去。16ms 一步才够画出连续的淡入淡出。
-    _widgetTick = [NSTimer scheduledTimerWithTimeInterval:1.0 / 60.0 target:self
-                                                selector:@selector(widgetTick:) userInfo:nil repeats:YES];
-    [[NSRunLoop mainRunLoop] addTimer:_widgetTick forMode:NSRunLoopCommonModes];
+    if (_monitorHidden && _creditsHidden && _payHidden && _usageHidden) return;
+    BOOL any = NO, high = NO;
+    [self widgetFrameNeeds:&any high:&high];
+    // 没有正在进行的动画就不挂表：标脏本身由 AppKit 正常上屏，不需要假帧驱动。
+    if (!any) return;
+    NSTimeInterval interval = high ? kWidgetTickFast : kWidgetTickSlow;
+    // 帧表在跑时看门狗是多余的，先收掉，少一拍/秒的空唤醒；停表时 park 会重新挂上。
+    if (_widgetWatchdog) {
+        [_widgetWatchdog invalidate];
+        _widgetWatchdog = nil;
+    }
+    if (_widgetTick && fabs(_widgetTick.timeInterval - interval) < 1e-6) return;
+    [self startWidgetTimerWithInterval:interval];
 }
 
 // 停表不等于睡死：留一个 1Hz 的看门狗兜底，万一某个动画没走 setNeedsDisplay 这条路，
 // 最多 1 秒也能把表叫回来。原来是 10Hz，空闲时每天白醒 86 万次，实测占本组件能耗的可观一份。
 - (void)parkWidgetTicking {
-    if (!_widgetTick) return;
-    [_widgetTick invalidate];
-    _widgetTick = nil;
+    if (_widgetTick) {
+        [_widgetTick invalidate];
+        _widgetTick = nil;
+    }
     if (_widgetWatchdog) return;
     _widgetWatchdog = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self
                                                     selector:@selector(widgetWatchdog:)
@@ -3757,32 +4862,32 @@ static void DeskOpenAppAtURL(NSURL *u) {
 }
 
 - (void)widgetWatchdog:(NSTimer *)t {
-    for (NSWindow *w in _monitorWindows) {
-        DeskMonitorView *v = (DeskMonitorView *)w.contentView;
-        if ([v isKindOfClass:[DeskMonitorView class]] && [v needsRedraw]) { [self resumeWidgetTicking]; break; }
-    }
-    // 兜底：即使新告警那一拍的回调没赶上，最多 1s 也会把帧表叫回来。
-    for (NSWindow *w in _creditsWindows) {
-        NSView *v = w.contentView;
-        if ([v isKindOfClass:[DeskCreditsView class]] && [(DeskCreditsView *)v needsRedraw]) {
-            [self resumeWidgetTicking];
-            return;
-        }
-    }
+    // 四块全隐藏：窗口已经 orderOut，视图再脏也没有上屏意义。
+    // 到期呼吸的 needsRedraw 会恒真，watchdog 若不挡，每秒又把帧表叫回来一拍。
+    if (_monitorHidden && _creditsHidden && _payHidden && _usageHidden) return;
+    BOOL any = NO, high = NO;
+    [self widgetFrameNeeds:&any high:&high];
+    if (any) [self resumeWidgetTicking];
 }
 
 - (void)widgetTick:(NSTimer *)t {
+    // 全部隐藏时别再喂帧表：窗口不可见，恒脏的到期动画只会把主线程钉在 60fps
+    // （2026-12-13 实测 1 秒 796 个采样全落在 DeskCreditsView drawRect:）。
+    // 显示时 setAllWidgetsHidden:NO 会立刻把帧表叫回来；漏叫也有 watchdog 兜底。
+    if (_monitorHidden && _creditsHidden && _payHidden && _usageHidden) {
+        [self parkWidgetTicking];
+        return;
+    }
     NSDate *now = [NSDate date];
     double dt = [now timeIntervalSinceDate:_lastWidgetTick];
     _lastWidgetTick = now;
-    if (dt <= 0 || dt > 1.0) dt = 1.0 / 60.0;   // 机器睡过就按一帧算，别让动画瞬移
+    NSTimeInterval nominal = _widgetTick ? _widgetTick.timeInterval : kWidgetTickFast;
+    if (dt <= 0 || dt > 1.0) dt = nominal;   // 机器睡过就按一帧算，别让动画瞬移
 
-    BOOL busy = NO;
     for (NSWindow *w in _monitorWindows) {
         DeskMonitorView *v = (DeskMonitorView *)w.contentView;
         if (![v isKindOfClass:[DeskMonitorView class]]) continue;
         [v tick:dt];
-        if ([v needsRedraw]) busy = YES;
     }
     // 只叫"这一帧真有东西要动"的那一块组件重画。
     // 原来这里是无条件给所有窗口 setNeedsDisplay，组件共用一张表之后，
@@ -3793,23 +4898,53 @@ static void DeskOpenAppAtURL(NSURL *u) {
         if (![v isKindOfClass:[DeskCreditsView class]]) continue;
         DeskCreditsView *cv = (DeskCreditsView *)v;
         [cv tick:dt];
-        if ([cv needsRedraw]) busy = YES;
+        // 显隐短脉冲期间逐帧改窗口宽度（板宽 = 定宽卡片 + 间距 + 留白），
+        // 左边缘锚定由 creditsFrameForScreen:width: 统一算，不另写一套。
+        if ([cv layoutAnimationActive]) {
+            CGFloat bw = [cv currentBoardWidth];
+            NSRect f = [self creditsFrameForScreen:w.screen width:bw];
+            if (fabs(NSWidth(w.frame) - NSWidth(f)) > 0.1) {
+                [w setFrame:f display:NO];
+            }
+        }
+    }
+    // 金钱计数器：点领取节点 / 点眼睛触发的一次性动效。tick: 自己标脏，
+    // 播完帧表自然停；进账余晖不占帧表，走它自己的 1Hz 班车。
+    for (NSWindow *w in _payWindows) {
+        NSView *v = w.contentView;
+        if (![v isKindOfClass:[DeskPayView class]]) continue;
+        [(DeskPayView *)v tick:dt];
     }
     for (NSWindow *w in _monitorWindows) {
         DeskMonitorView *v = (DeskMonitorView *)w.contentView;
         // 呼吸灯只在相位跳档时需要重画（≈20fps）；用 needsDisplayNow 而不是 needsRedraw，
         // 否则告警期间整卡会被拖成 60fps 空转。
-        if ([v isKindOfClass:[DeskMonitorView class]] && [v needsDisplayNow]) [v setNeedsDisplay:YES];
+        // 标脏只刷真正变了的那几榜 —— 整卡重画会把排版和字影按整张卡的面积重跑一遍。
+        if ([v isKindOfClass:[DeskMonitorView class]] && [v needsDisplayNow]) [v invalidatePendingRedraw];
     }
     for (NSWindow *w in _creditsWindows) {
         NSView *v = w.contentView;
         if (![v isKindOfClass:[DeskCreditsView class]]) continue;
         DeskCreditsView *cv = (DeskCreditsView *)v;
         // 掠光只在档位跳变时重画，而且只刷命中的那一格，不拖整块 868×132。
-        if ([cv needsDisplayNow]) [cv setNeedsDisplayInRect:[cv expiryRedrawRect]];
+        // 执行中动效（巡光 / 指示器 / 秒表）按槽逐块下发，多卡同时跑也不并成整板；
+        // 两类脏源同拍命中时都刷，互不吞掉。
+        if ([cv needsDisplayNow]) {
+            if ([cv wantsExpiryRedraw]) [cv setNeedsDisplayInRect:[cv expiryRedrawRect]];
+            for (NSValue *rv in [cv execRedrawRects]) [cv setNeedsDisplayInRect:[rv rectValue]];
+        }
     }
-    if (!busy) [self parkWidgetTicking];
-    return;
+    // 帧表节奏跟着当前需求走：短过渡 60fps，持续呼吸 20fps，没人动就停表。
+    BOOL any = NO, high = NO;
+    [self widgetFrameNeeds:&any high:&high];
+    if (!any) {
+        [self parkWidgetTicking];
+        return;
+    }
+    NSTimeInterval want = high ? kWidgetTickFast : kWidgetTickSlow;
+    if (!_widgetTick || fabs(_widgetTick.timeInterval - want) > 1e-6) {
+        [self startWidgetTimerWithInterval:want];
+    }
 }
 
 #pragma mark - 位置存档
@@ -3853,17 +4988,7 @@ static void DeskOpenAppAtURL(NSURL *u) {
         NSView *v = w.contentView;
         if ([v isKindOfClass:[DeskPayView class]]) ((DeskPayView *)v).locked = _layoutLocked;
     }
-    // 磁盘块要单独一遍：它不在 _payWindows 里，写进那个循环等于开关对它无效
-    // （2026-11-26 实测：App 带着锁启动后，磁盘卡就再也拖不动了）
-    for (NSWindow *w in _diskWindows) {
-        NSView *v = w.contentView;
-        if ([v isKindOfClass:[DeskDiskView class]]) ((DeskDiskView *)v).locked = _layoutLocked;
-    }
-    _diskModel.positionLocked = _layoutLocked;
-    for (NSWindow *w in _diskWindows) {
-        NSView *v = w.contentView;
-        if ([v isKindOfClass:[DeskDiskView class]]) [(DeskDiskView *)v updateModel:_diskModel];
-    }
+    [self applyUsageLock];
 }
 
 // 「调整位置并锁定后，该位置即作为默认位置」：锁定这一刻按当前窗口校准一遍，
@@ -3871,9 +4996,9 @@ static void DeskOpenAppAtURL(NSURL *u) {
     for (NSWindow *w in _monitorWindows) if (w.isVisible) [self saveMonitorPlaceInWindow:w];
     for (NSWindow *w in _creditsWindows) if (w.isVisible) [self saveCreditsPlaceInWindow:w];
     for (NSWindow *w in _payWindows) if (w.isVisible) [self savePayPlaceInWindow:w];
-    for (NSWindow *w in _diskWindows) if (w.isVisible) [self saveDiskPlaceInWindow:w];
+    for (NSWindow *w in _usageWindows) if (w.isVisible) [self saveUsagePlaceInWindow:w];
     [self saveConfig];
-    DeskLog(@"锁定位置：四块当前摆位已落档");
+    DeskLog(@"锁定位置：各块当前摆位已落档");
 }
 
 - (void)toggleLayoutLock:(id)sender {
@@ -3883,7 +5008,7 @@ static void DeskOpenAppAtURL(NSURL *u) {
     [self applyLayoutLockToViews];
     [self saveConfig];
     [self syncMenu];
-    DeskLog(@"全局布局锁定：%@（四块组件%@拖动）",
+    DeskLog(@"全局布局锁定：%@（组件%@拖动）",
             _layoutLocked ? @"开" : @"关", _layoutLocked ? @"不可" : @"可以");
 }
 
@@ -3963,6 +5088,7 @@ static void DeskOpenAppAtURL(NSURL *u) {
     [self rebuildMonitorWindows];
     [self rebuildCreditsWindows];
     [self rebuildPayWindows];
+    [self rebuildUsageWindows];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ [self reassertAllFrames]; });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
@@ -3974,6 +5100,11 @@ static void DeskOpenAppAtURL(NSURL *u) {
     [self applyMonitorFrames];
     [self applyCreditsFrames];
     [self applyPayFrames];
+    NSUInteger i = 0;
+    for (NSScreen *screen in [NSScreen screens]) {
+        if (i >= _usageWindows.count) break;
+        [_usageWindows[i++] setFrame:[self usageFrameForScreen:screen] display:NO];
+    }
 }
 
 #pragma mark - 菜单栏
@@ -3983,17 +5114,6 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
     NSMenuItem *it = [menu addItemWithTitle:title action:action keyEquivalent:@""];
     it.target = target;
     return it;
-}
-
-// 统一外观菜单：标题只有一套，作用在四块组件上，所以只需要一个子菜单
-- (NSMenu *)styleMenuForAction:(SEL)action title:(NSString *)title {
-    NSMenu *m = [[NSMenu alloc] initWithTitle:title];
-    NSArray *names = @[@"实底卡（采样模糊）", @"羽化暗角", @"无底浮字", @"无边玻璃",
-                       @"MAC 玻璃（烟熏）"];
-    for (NSInteger i = 0; i < (NSInteger)names.count; i++) {
-        DeskAddAction(m, names[i], self, action).tag = i;
-    }
-    return m;
 }
 
 - (NSMenuItem *)addSubmenuTo:(NSMenu *)parent title:(NSString *)title menu:(NSMenu *)sub {
@@ -4167,6 +5287,38 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
     [longcat addItem:longCatHint];
     _creditsLongCatMenuItem = [self addSubmenuTo:cred title:@"LongCat · 未登录" menu:longcat];
 
+    // 豆包工作：只读额度卡（5H / 7D）。API 未抓包，登录项明确标注未接入。
+    NSMenu *doubao = [[NSMenu alloc] initWithTitle:@"豆包工作"];
+    _creditsDoubaoInfoItem = [[NSMenuItem alloc] initWithTitle:@"剩余额度 — · 未登录"
+                                                        action:NULL keyEquivalent:@""];
+    _creditsDoubaoInfoItem.enabled = NO;
+    [doubao addItem:_creditsDoubaoInfoItem];
+    _creditsDoubaoLoginItem = DeskAddAction(doubao, @"登录（浏览器）…", self, @selector(doubaoLogin:));
+    _creditsDoubaoRefreshItem = DeskAddAction(doubao, @"刷新额度", self, @selector(doubaoRefreshNow:));
+    DeskAddAction(doubao, @"去签到（打开豆包客户端）", self, @selector(openDoubaoCheckInPage:));
+    DeskAddAction(doubao, @"标记今日已签到", self, @selector(doubaoMarkCheckedIn:));
+    DeskAddAction(doubao, @"打开豆包网页版", self, @selector(openDoubaoUsage:));
+    _creditsDoubaoRemindItem = DeskAddAction(doubao, @"未签到提醒（卡面）", self, @selector(toggleDoubaoRemind:));
+    NSMenuItem *doubaoHint = [[NSMenuItem alloc] initWithTitle:@"只读 5H / 7D 额度 · 签到态靠活动额度增量推断"
+                                                        action:NULL keyEquivalent:@""];
+    doubaoHint.enabled = NO;
+    [doubao addItem:doubaoHint];
+    _creditsDoubaoMenuItem = [self addSubmenuTo:cred title:@"豆包工作 · 未登录" menu:doubao];
+
+    // 单卡隐藏只从卡片区移除，菜单里仍可勾选回来；tag = DeskCreditsPlatform 枚举值。
+    NSMenu *cards = [[NSMenu alloc] initWithTitle:@"卡片显示"];
+    cards.autoenablesItems = NO;
+    NSArray<NSString *> *cardNames = @[@"MiniMax", @"Trae", @"WorkBuddy", @"Qoder", @"LongCat", @"豆包工作"];
+    for (NSInteger p = 0; p < 6; p++) {
+        _creditsSlotItems[p] = DeskAddAction(cards, cardNames[(NSUInteger)p],
+                                             self, @selector(toggleCreditsSlotHidden:));
+        _creditsSlotItems[p].tag = p;
+    }
+    [cards addItem:NSMenuItem.separatorItem];
+    _creditsShowAllSlotsItem = DeskAddAction(cards, @"全部显示卡片",
+                                             self, @selector(showAllCreditsSlots:));
+    [self addSubmenuTo:cred title:@"卡片显示（逐张隐藏）" menu:cards];
+
     [cred addItem:NSMenuItem.separatorItem];
     _creditsItem = DeskAddAction(cred, @"显示 / 隐藏", self, @selector(toggleCreditsHidden:));
     DeskAddAction(cred, @"恢复默认位置（左上）", self, @selector(resetCreditsPlace:));
@@ -4186,41 +5338,41 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
     _payScheduleStatusItem.enabled = NO;
     [pay addItem:_payScheduleStatusItem];
     [pay addItem:NSMenuItem.separatorItem];
-    _holidaySyncItem = DeskAddAction(pay, @"同步节假日日历（模型）", self, @selector(syncHolidays:));
+    _payClaimStatusItem = [[NSMenuItem alloc] initWithTitle:@"近12月已领：0 / 12" action:NULL keyEquivalent:@""];
+    _payClaimStatusItem.enabled = NO;
+    [pay addItem:_payClaimStatusItem];
+    DeskAddAction(pay, @"重置近12个月领取记录…", self, @selector(resetPayClaims:));
+    [pay addItem:NSMenuItem.separatorItem];
+    // 一个同步按钮刷新所有信息；下方两条状态行保留可读性，不再各自带同步动作。
+    _holidaySyncItem = DeskAddAction(pay, @"↻ 同步所有信息（节假日 + 工资基准）", self,
+                                     @selector(syncAllData:));
     _holidayStatusItem = [[NSMenuItem alloc] initWithTitle:@"日历：—" action:NULL keyEquivalent:@""];
     _holidayStatusItem.enabled = NO;
     [pay addItem:_holidayStatusItem];
+    _wageStatusItem = [[NSMenuItem alloc] initWithTitle:@"工资基准：—" action:NULL keyEquivalent:@""];
+    _wageStatusItem.enabled = NO;
+    [pay addItem:_wageStatusItem];
+    DeskAddAction(pay, @"立即更新油价", self, @selector(syncOilNow:));
+    _oilStatusItem = [[NSMenuItem alloc] initWithTitle:@"92 号汽油：—" action:NULL keyEquivalent:@""];
+    _oilStatusItem.enabled = NO;
+    [pay addItem:_oilStatusItem];
     [self addSubmenuTo:menu title:@"金钱计数器 PAY" menu:pay];
 
-    // 磁盘空间：第五块组件。全盘扫描是分钟级的，所以扫描只在菜单里手动触发，
-    // 卡面平时只刷新卷容量（10 秒一拍）。
-    NSMenu *disk = [[NSMenu alloc] initWithTitle:@"磁盘空间"];
-    disk.autoenablesItems = NO;
-    _diskItem = DeskAddAction(disk, @"显示 / 隐藏", self, @selector(toggleDiskHidden:));
-    DeskAddAction(disk, @"恢复默认位置（右上）", self, @selector(resetDiskPlace:));
-    [disk addItem:NSMenuItem.separatorItem];
-    _diskScanItem = DeskAddAction(disk, @"立即扫描（全盘，约 2–5 分钟）", self, @selector(diskScanNow:));
-    DeskAddAction(disk, @"授予完全磁盘访问权限…", self, @selector(diskRequestFullDiskAccess:));
-    _diskStatusItem = [[NSMenuItem alloc] initWithTitle:@"状态：还没扫过" action:NULL keyEquivalent:@""];
-    _diskStatusItem.enabled = NO;
-    [disk addItem:_diskStatusItem];
-    [self addSubmenuTo:menu title:@"磁盘空间 DISK" menu:disk];
+    // ---- Token 常驻计数卡 ----
+    NSMenu *usage = [[NSMenu alloc] initWithTitle:@"Token 计数卡"];
+    _usageItem = DeskAddAction(usage, @"显示 / 隐藏", self, @selector(toggleUsageHidden:));
+    DeskAddAction(usage, @"恢复默认位置（签到下方）", self, @selector(resetUsagePlace:));
+    [self addSubmenuTo:menu title:@"Token 计数卡 TOKEN" menu:usage];
 
     [menu addItem:NSMenuItem.separatorItem];
 
     // ---- 全局 ----
-    // 外观只有这一处入口（2026-11-19）：四块组件共用一档，选完全部即时生效。
-    // 单块组件里不再挂「外观」子菜单，免得出现「单块换了、其他没换」的错位。
-    [self addSubmenuTo:menu title:@"外观（四块组件统一）"
-                  menu:(_styleMenu = [self styleMenuForAction:@selector(chooseStyle:)
-                                                       title:@"统一外观"])];
-    [menu addItem:NSMenuItem.separatorItem];
     // 一键全显/全隐放在全局组最上面：作用在四个组件上，不归任何单块组件的子菜单。
     // 两个动作分开摆，不用 toggle —— 半隐半显时「现在点会变成什么」不该让人猜。
-    _hideAllItem = DeskAddAction(menu, @"全部隐藏（四块）", self, @selector(hideAllWidgets:));
-    _showAllItem = DeskAddAction(menu, @"全部显示（四块）", self, @selector(showAllWidgets:));
+    _hideAllItem = DeskAddAction(menu, @"全部隐藏", self, @selector(hideAllWidgets:));
+    _showAllItem = DeskAddAction(menu, @"全部显示", self, @selector(showAllWidgets:));
     [menu addItem:NSMenuItem.separatorItem];
-    _lockItem = DeskAddAction(menu, @"锁定位置（四块都不可拖动）", self, @selector(toggleLayoutLock:));
+    _lockItem = DeskAddAction(menu, @"锁定位置（不可拖动）", self, @selector(toggleLayoutLock:));
     [menu addItem:NSMenuItem.separatorItem];
     [self buildModelsMenu:menu];
     [menu addItem:NSMenuItem.separatorItem];
@@ -4714,20 +5866,92 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
     [_modelsMenuItem.submenu cancelTracking];
 }
 
+// 自检 16：状态栏菜单。
+// 先 dump 真实菜单树（每个项的标题、勾选、置灰状态），再把真菜单弹出来抓一张图。
+// 只读：不动用户的显示状态、不改存档，跑完自己退出。
+- (void)selfTestStatusMenu {
+    // 自检实例先把各块收起来：桌面上别多出一组组件，用户那边只多一个菜单栏图标。
+    [self setAllWidgetsHidden:YES];
+
+    NSMutableString *out = [NSMutableString stringWithFormat:@"自检 状态栏菜单\n"];
+    [self dumpMenu:_statusItem.menu into:out indent:1];
+    DeskLog(@"%@", out);
+
+    // popUp / performClick 是模态跟踪循环：主队列在跟踪期间不排水，
+    // 所以截屏和关菜单都挂 common modes 的 NSTimer，别用 dispatch_after。
+    NSTimer *cap = [NSTimer timerWithTimeInterval:1.2 target:self
+        selector:@selector(selfTestStatusMenuCapture:) userInfo:nil repeats:NO];
+    [[NSRunLoop mainRunLoop] addTimer:cap forMode:NSRunLoopCommonModes];
+    NSTimer *close = [NSTimer timerWithTimeInterval:3.2 target:self
+        selector:@selector(selfTestStatusMenuClose:) userInfo:nil repeats:NO];
+    [[NSRunLoop mainRunLoop] addTimer:close forMode:NSRunLoopCommonModes];
+    DeskLog(@"自检 状态栏菜单：弹出真菜单（1.2 秒后抓图，3.2 秒后自动关闭并退出）");
+    [_statusItem.button performClick:nil];
+}
+
+// 菜单是 App 自己的窗口（class = NSPopUpMenuWindow），抓自己的窗口不需要屏幕录制权限。
+// 菜单窗口挂在菜单栏下方，是本进程最靠上的窗口；按「origin.y 最小」挑它，不用猜 class 名。
+- (void)selfTestStatusMenuCapture:(NSTimer *)t {
+    CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
+    pid_t me = getpid();
+    CGWindowID target = 0;
+    CGFloat bestTop = CGFLOAT_MAX;
+    for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
+        CFDictionaryRef d = CFArrayGetValueAtIndex(list, i);
+        CFNumberRef pidRef = CFDictionaryGetValue(d, kCGWindowOwnerPID);
+        int owner = 0;
+        if (pidRef) CFNumberGetValue(pidRef, kCFNumberIntType, &owner);
+        if (owner != me) continue;
+        NSDictionary *b = (__bridge NSDictionary *)CFDictionaryGetValue(d, kCGWindowBounds);
+        CGRect r = CGRectZero;
+        if (b) CGRectMakeWithDictionaryRepresentation((__bridge CFTypeRef)b, &r);
+        if (r.size.width < 100) continue;
+        CFStringRef cls = (CFStringRef)CFDictionaryGetValue(d, CFSTR("kCGWindowClass"));
+        CFNumberRef numRef = CFDictionaryGetValue(d, kCGWindowNumber);
+        int wid = 0;
+        if (numRef) CFNumberGetValue(numRef, kCFNumberIntType, &wid);
+        DeskLog(@"自检 状态栏菜单窗口候选：号=%d class=%@ bounds=(%.0f,%.0f %.0fx%.0f)",
+                wid, cls ? (__bridge NSString *)cls : @"?", r.origin.x, r.origin.y,
+                r.size.width, r.size.height);
+        if (wid > 0 && r.origin.y < bestTop) { bestTop = r.origin.y; target = (CGWindowID)wid; }
+    }
+    CFRelease(list);
+    if (target == 0) {
+        DeskLog(@"自检 状态栏菜单截图失败：没找到本进程的可见窗口");
+        return;
+    }
+    CGImageRef shot = CGWindowListCreateImage(CGRectNull, kCGWindowListOptionIncludingWindow,
+                                               target, kCGWindowImageBoundsIgnoreFraming);
+    if (!shot) {
+        DeskLog(@"自检 状态栏菜单截图失败：窗口号 %u 抓不到像素", (unsigned)target);
+        return;
+    }
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:shot];
+    NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    NSString *path = @"/tmp/deskboard-status-menu.png";
+    BOOL wrote = [png writeToFile:path atomically:YES];
+    DeskLog(@"自检 状态栏菜单截图：%@ → %@ (%ldx%ld)", wrote ? @"已写入" : @"写入失败", path,
+            (long)rep.pixelsWide, (long)rep.pixelsHigh);
+    CGImageRelease(shot);
+}
+
+- (void)selfTestStatusMenuClose:(NSTimer *)t {
+    [_statusItem.menu cancelTracking];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
+}
+
 - (void)syncMenu {
-    // 一键项跟着四块实时走：已经全隐/全显就把对应那项置灰。单块 setter 都会调 syncMenu，
+    // 一键项跟着各块实时走：已经全隐/全显就把对应那项置灰。单块 setter 都会调 syncMenu，
     // 所以用户单独显示/隐藏任意一块后，这两项的可用性会自动改回来，不需要另记一个全局状态。
-    BOOL allHidden = _monitorHidden && _creditsHidden && _payHidden && _diskHidden;
-    BOOL allShown = !_monitorHidden && !_creditsHidden && !_payHidden && !_diskHidden;
+    BOOL allHidden = _monitorHidden && _creditsHidden && _payHidden && _usageHidden;
+    BOOL allShown = !_monitorHidden && !_creditsHidden && !_payHidden && !_usageHidden;
     _statusItem.button.appearsDisabled = allHidden;
     _hideAllItem.enabled = !allHidden;
     _showAllItem.enabled = !allShown;
-    for (NSMenuItem *it in _styleMenu.itemArray) {
-        it.state = it.tag == _style ? NSControlStateValueOn : NSControlStateValueOff;
-    }
     _lockItem.state = _layoutLocked ? NSControlStateValueOn : NSControlStateValueOff;
-    _lockItem.title = _layoutLocked ? @"锁定位置（已锁：四块都不能拖）"
-                                    : @"锁定位置（四块都能拖）";
+    _lockItem.title = _layoutLocked ? @"锁定位置（已锁：不可拖动）"
+                                    : @"锁定位置（可拖动）";
     _monitorItem.state = _monitorHidden ? NSControlStateValueOff : NSControlStateValueOn;
     _monitorCompactItem.state = _monitorCompact ? NSControlStateValueOn : NSControlStateValueOff;
     _monitorVerticalItem.state = _monitorVertical ? NSControlStateValueOn : NSControlStateValueOff;
@@ -4740,19 +5964,32 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
         }
     }
     _creditsItem.state = _creditsHidden ? NSControlStateValueOff : NSControlStateValueOn;
+    for (NSInteger p = 0; p < 6; p++) {
+        _creditsSlotItems[p].state = (_creditsHiddenSlots & (1u << (NSUInteger)p))
+            ? NSControlStateValueOff : NSControlStateValueOn;
+    }
+    _creditsShowAllSlotsItem.enabled = (_creditsHiddenSlots != 0);
     _payItem.state = _payHidden ? NSControlStateValueOff : NSControlStateValueOn;
     _paySalaryStatusItem.title = [NSString stringWithFormat:@"月薪基数：¥ %@", DeskPayMoneyText(_paySalary)];
     _payScheduleStatusItem.title = [NSString stringWithFormat:@"工作日作息：%@",
                                     DeskPayScheduleSummaryText(_paySchedule)];
+    _payClaimStatusItem.title = [NSString stringWithFormat:@"近12月已领：%ld / 12",
+                                 (long)[self payClaimedCount]];
     _holidayStatusItem.title = [self holidayStatusText];
-    _holidaySyncItem.enabled = !_holidaySync.isSyncing;
+    _holidaySyncItem.enabled = !_holidaySync.isSyncing && !_wageSync.isSyncing;
+    DeskWageBenchmark *w = [_wageSync activeBenchmark];
+    _wageStatusItem.title = [NSString stringWithFormat:@"工资基准：最低 ¥%.0f · 社平 ¥%.0f · %ld 年度（%@）",
+                             w.minWageMonthly, w.socialAverage, (long)w.socialAverageYear,
+                             [w.source isEqualToString:@"model"] ? @"模型"
+                             : [w.source isEqualToString:@"cache"] ? @"缓存" : @"内置"];
+    _oilStatusItem.title = [self oilStatusText];
     if (_credits) {
         DeskCreditsCenterSnapshot *cc = _creditsCenter
             ?: [DeskCreditsCenterSnapshot centerWithMiniMax:_credits.snapshot
                                                        trae:_trae.snapshot
                                                       qoder:_qoder.snapshot
                                                   workbuddy:_workbuddy.snapshot
-                                                          longcat:_longcat.snapshot];
+                                                          longcat:_longcat.snapshot doubao:_doubao.snapshot];
         DeskCreditsSnapshot *cs = _credits.snapshot;
         _creditsCenterMenuItem.title = [NSString stringWithFormat:@"签到中心 CREDITS（%ld/5 已接入）",
                                         (long)cc.connectedCount];
@@ -4816,6 +6053,18 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
             : (lr.hasSession ? @"重新登录（浏览器）…" : @"登录（浏览器）…");
         _creditsLongCatLoginItem.enabled = !lr.authorizing;
         _creditsLongCatRefreshItem.enabled = lr.hasSession && !lr.refreshing;
+        _creditsDoubaoMenuItem.title = [self creditsMenuTitleForSlot:
+                                        [cc slotForPlatform:DeskCreditsPlatformDoubao]];
+        DeskDoubaoSnapshot *dr = _doubao.snapshot;
+        _creditsDoubaoInfoItem.title = dr.hasSession
+            ? [NSString stringWithFormat:@"剩余额度 %@ · 只读额度", DeskDoubaoFormatQuota(dr.balance)]
+            : @"剩余额度 — · 未登录";
+        _creditsDoubaoLoginItem.title = dr.hasSession ? @"重新登录（浏览器）…" : @"登录（浏览器）…";
+        _creditsDoubaoRefreshItem.enabled = dr.hasSession && !dr.refreshing;
+        if (_creditsDoubaoRemindItem) {
+            _creditsDoubaoRemindItem.state = _doubaoRemindEnabled
+                ? NSControlStateValueOn : NSControlStateValueOff;
+        }
         NSString *bal = cs.authorized
             ? [NSString stringWithFormat:@"余额 %@ 积分", DeskCreditsFormatPoints(cs.balance)]
             : @"余额 —";
@@ -4830,769 +6079,54 @@ static NSMenuItem *DeskAddAction(NSMenu *menu, NSString *title, id target, SEL a
     [self syncModelsMenu];
 }
 
-- (void)chooseStyle:(id)sender {
-    NSInteger st = MIN(MAX([sender tag], 0), (NSInteger)DeskStyleMacGlass);
-    if (st == _style) { [self syncMenu]; return; }
-    _style = st;
-    // 活动监视器 / 签到 / 金钱 / 磁盘：原地换档 + 重算窗影，不重建窗口，拖过的摆位不受影响
-    for (NSWindow *w in _monitorWindows) {
-        NSView *v = w.contentView;
-        if ([v isKindOfClass:[DeskMonitorView class]]) ((DeskMonitorView *)v).style = (DeskStyle)_style;
-    }
-    [self applyMonitorShadow];
-    for (NSWindow *w in _creditsWindows) {
-        NSView *v = w.contentView;
-        if ([v isKindOfClass:[DeskCreditsView class]]) ((DeskCreditsView *)v).style = (DeskStyle)_style;
-        w.hasShadow = ((DeskStyle)_style != DeskStyleHUD);
-    }
-    for (NSWindow *w in _payWindows) {
-        NSView *v = w.contentView;
-        if ([v isKindOfClass:[DeskPayView class]]) ((DeskPayView *)v).style = (DeskStyle)_style;
-        w.hasShadow = ((DeskStyle)_style != DeskStyleHUD);
-    }
-    for (NSWindow *w in _diskWindows) {
-        NSView *v = w.contentView;
-        if ([v isKindOfClass:[DeskDiskView class]]) ((DeskDiskView *)v).style = (DeskStyle)_style;
-        w.hasShadow = ((DeskStyle)_style != DeskStyleHUD);
-    }
-    // 浮层本身不随外观换材质，只保证换完仍压在卡片之上
-    if (_payHoverWindow.isVisible) [_payHoverWindow orderFrontRegardless];
-    [self saveConfig];
-    [self syncMenu];
-    DeskLog(@"统一外观改为 %ld（四块组件一起切）", (long)_style);
-}
-
-// 一键全显/全隐：四块的状态先一次性改完，再统一落一次窗口显示。
-// 不能连着调四个单块 setter —— 中间态会被 3s 的「同层顶回」定时器看到，
+// 一键全显/全隐：各块的状态先一次性改完，再统一落一次窗口显示。
+// 不能连着调多个单块 setter —— 中间态会被 3s 的「同层顶回」定时器看到，
 // 已经 orderOut 的窗口又被顶回来，看起来就是"隐藏了一半"。
-// 四块当前状态对应的窗口显示，唯一出口（自检恢复初始状态也走这里）
-
-#pragma mark - 磁盘空间（第五块组件）
-
-// 打开系统设置 → 隐私与安全性 → 完全磁盘访问权限。
-// 授权后 TCC 那一类路径就能统计到（实测 ~/Documents、~/Downloads 等）；
-// SIP 保护的那部分（/private/var/folders、TCC 库、.Spotlight-V100）仍然读不到，
-// 所以卡面上不会说「授权后全都能看到」。
-- (void)openFullDiskAccessSettings {
-    NSString *url = @"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
-    NSURL *u = [NSURL URLWithString:url];
-    if (u && [[NSWorkspace sharedWorkspace] openURL:u]) {
-        DeskLog(@"磁盘空间：已打开系统设置的「完全磁盘访问权限」页");
-    } else {
-        DeskLog(@"磁盘空间：打不开完全磁盘访问权限设置页");
-    }
-}
-
-// 磁盘块的目录：扫描快照、判定缓存、基线快照都放这儿。
-// 磁盘块的准备：建分类器、读上次快照当基线。
-// 基线来自磁盘上的 snapshot.json —— 重启 App 也能接着比「最近多了什么」。
-- (void)prepareDisk {
-    _diskAI = [[DeskDiskAI alloc] initWithConfig:_modelConfig];
-    _diskAI.cacheDirectory = [self diskDir];
-    _diskAI.onLog = ^(NSString *m) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            DeskLog(@"磁盘分类 %@", m);
-        });
-    };
-    [_diskAI loadCache];
-    _diskModel = [[DeskDiskViewModel alloc] init];
-    DeskDiskSnapshot *last = DeskDiskReadSnapshot([self diskSnapshotPath]);
-    if (!last) {
-        // 第一次用：卡片不能是空壳。启动后自动扫一次，之后都由用户手动触发。
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            DeskLog(@"磁盘空间：首次运行，自动扫描一次");
-            [self startDiskScan];
-        });
-    }
-    if (last) {
-        _diskLastSnapshot = last;
-        _diskBaselineLabel = [self diskTimeLabel:last.scannedAt];
-        _diskModel.statusText = [NSString stringWithFormat:@"上次扫描 %@", _diskBaselineLabel];
-        _diskModel.scanned = YES;
-        _diskModel.restrictedCount = last.restrictedCount;
-        // 判定也一起从缓存恢复：光有快照没有档位，卡面还是空的。
-        // （缓存键含体积桶，目录没变就命中；变了就等下次扫描重新问模型。）
-        NSArray<DeskDiskCandidate *> *cands = [self diskCandidatesFromSnapshot:last];
-        NSArray<DeskDiskVerdict *> *verdicts = [_diskAI cachedVerdictsForCandidates:cands];
-        if (verdicts.count) {
-            _diskModel.verdicts = [self orderVerdicts:verdicts];
-            _diskModel.summary = [self diskSummaryForVerdicts:_diskModel.verdicts];
-        }
-        // 基线快照在磁盘上：重启也能接着算「最近多了什么」
-        DeskDiskSnapshot *baseline = DeskDiskReadSnapshot([self diskBaselinePath]);
-        if (baseline) {
-            _diskModel.growthVerdicts = [self diskGrowthRowsFrom:baseline
-                                                       snapshot:last verdicts:verdicts];
-            _diskModel.deltaBytes = [self diskNetDeltaFrom:baseline snapshot:last];
-            _diskModel.deltaLabel = _diskModel.deltaBytes != 0
-                ? [NSString stringWithFormat:@"较上次 %@", DeskDiskFormatDelta(_diskModel.deltaBytes)]
-                : @"";
-            _diskModel.growthSummary = [NSString stringWithFormat:@"比上次多出 %@。",
-                                        DeskDiskFormatBytes(fabs(_diskModel.deltaBytes))];
-        }
-        DeskLog(@"磁盘空间：读到上次快照（%lu 条，%@），恢复判定 %lu 条",
-                (unsigned long)last.items.count, _diskBaselineLabel, (unsigned long)verdicts.count);
-        // 判定不全（上次分类被打断）就只补分类，不再重扫全盘：
-        // 快照里已经有每个条目的体积，缺的只是档位和白话。
-        if (verdicts.count < cands.count) {
-            [self classifyDiskSnapshot:last];
-        }
-    }
-    [self startDiskTimer];
-}
-
-// 只补分类，不重扫：快照里已经有体积，缺的只是档位与白话。
-- (void)classifyDiskSnapshot:(DeskDiskSnapshot *)snap {
-    NSArray<DeskDiskCandidate *> *cands = [self diskCandidatesFromSnapshot:snap];
-    if (!cands.count) return;
-    __weak typeof(self) weakSelf = self;
-    [_diskAI classify:cands completion:^(NSArray<DeskDiskVerdict *> *verdicts, NSError *err) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        if (!verdicts.count) return;
-        strongSelf->_diskModel.verdicts = [strongSelf orderVerdicts:verdicts];
-        strongSelf->_diskModel.summary = [strongSelf diskSummaryForVerdicts:strongSelf->_diskModel.verdicts];
-        [strongSelf refreshDiskViews];
-        DeskLog(@"磁盘空间：补齐判定 %lu 条", (unsigned long)verdicts.count);
-    }];
-}
-
-// 快照 → 候选清单（与扫描时送模型的是同一套写法）
-- (NSArray<DeskDiskCandidate *> *)diskCandidatesFromSnapshot:(DeskDiskSnapshot *)snap {
-    NSMutableArray *out = [NSMutableArray array];
-    for (DeskDiskItem *it in snap.items) {
-        if (it.sizeBytes <= 0) continue;
-        DeskDiskCandidate *c = [DeskDiskCandidate withPath:it.path sizeBytes:it.sizeBytes isDir:it.isDir];
-        c.mtime = it.mtime;
-        [out addObject:c];
-    }
-    return out;
-}
-
-// 档位体积汇总成一句白话（模型没配时的兜底说法）
-- (NSString *)diskSummaryForVerdicts:(NSArray<DeskDiskVerdict *> *)verdicts {
-    double clean = 0, confirm = 0, keep = 0;
-    for (DeskDiskVerdict *v in verdicts) {
-        if (v.level == DeskDiskLevelClean) clean += v.sizeBytes;
-        else if (v.level == DeskDiskLevelConfirm) confirm += v.sizeBytes;
-        else keep += v.sizeBytes;
-    }
-    return [NSString stringWithFormat:@"%@ 可以放心清，%@ 得你自己看一眼，剩下 %@ 是系统，动不了。",
-            DeskDiskFormatBytes(clean), DeskDiskFormatBytes(confirm), DeskDiskFormatBytes(keep)];
-}
-
-// 基线 → 增长行（启动时用缓存里的白话，不发模型请求）
-- (NSArray<DeskDiskVerdict *> *)diskGrowthRowsFrom:(DeskDiskSnapshot *)before
-                                           snapshot:(DeskDiskSnapshot *)snap
-                                           verdicts:(NSArray<DeskDiskVerdict *> *)verdicts {
-    if (!before) return @[];
-    NSArray<DeskDiskItem *> *deltas = DeskDiskDiffItems(snap.items, before.items);
-    NSMutableDictionary<NSString *, DeskDiskVerdict *> *byPath = [NSMutableDictionary dictionary];
-    for (DeskDiskVerdict *v in verdicts) byPath[v.path] = v;
-    NSMutableArray *rows = [NSMutableArray array];
-    NSInteger take = MIN(6, (NSInteger)deltas.count);
-    for (NSInteger i = 0; i < take; i++) {
-        DeskDiskItem *d = deltas[i];
-        DeskDiskVerdict *base = byPath[d.path];
-        DeskDiskVerdict *row = [[DeskDiskVerdict alloc] initWithPath:d.path
-                                                                name:base ? base.name : d.name
-                                                               level:base ? base.level : DeskDiskLevelUnknown
-                                                               plain:base ? base.plain : @""
-                                                                tech:base ? base.tech : @""
-                                                              source:base ? base.source : @"规则"
-                                                          sizeBytes:d.sizeBytes];
-        row.deltaBytes = d.deltaBytes;
-        [rows addObject:row];
-    }
-    return rows;
-}
-
-- (double)diskNetDeltaFrom:(DeskDiskSnapshot *)before
-                   snapshot:(DeskDiskSnapshot *)snap {
-    if (!before) return 0;
-    double net = 0;
-    for (DeskDiskItem *d in DeskDiskDiffItems(snap.items, before.items)) net += d.deltaBytes;
-    return net;
-}
-
-- (NSString *)diskDir {
-    return [[self dataDir] stringByAppendingPathComponent:@"Disk"];
-}
-
-- (NSString *)diskSnapshotPath {
-    return [[self diskDir] stringByAppendingPathComponent:@"snapshot.json"];
-}
-
-- (NSString *)diskBaselinePath {
-    return [[self diskDir] stringByAppendingPathComponent:@"baseline.json"];
-}
-
-- (NSRect)diskFrameForScreen:(NSScreen *)screen {
-    NSRect vf = screen.visibleFrame;
-    DeskPlace p = [_diskPlaces effectivePlaceForScreen:screen];
-    NSSize card = NSMakeSize(kDiskViewWidth, kDiskViewHeight);
-    CGFloat x = (p.corner == 1 || p.corner == 3) ? NSMaxX(vf) - card.width - p.dx
-                                                  : vf.origin.x + p.dx;
-    CGFloat y = (p.corner >= 2) ? vf.origin.y + p.dy : NSMaxY(vf) - card.height - p.dy;
-    NSRect r = NSMakeRect(round(x), round(y), card.width, card.height);
-    if (!NSIntersectsRect(r, vf)) {
-        p = _diskPlaces.fallbackPlace;
-        CGFloat fx = (p.corner == 1 || p.corner == 3) ? NSMaxX(vf) - card.width - p.dx
-                                                       : vf.origin.x + p.dx;
-        CGFloat fy = (p.corner >= 2) ? vf.origin.y + p.dy : NSMaxY(vf) - card.height - p.dy;
-        r = NSMakeRect(round(fx), round(fy), card.width, card.height);
-    }
-    return r;
-}
-
-- (NSWindow *)makeDiskWindowForScreen:(NSScreen *)screen {
-    NSRect frame = [self diskFrameForScreen:screen];
-    NSWindow *w = [[NSWindow alloc] initWithContentRect:frame
-                                              styleMask:NSWindowStyleMaskBorderless
-                                                backing:NSBackingStoreBuffered
-                                                  defer:NO];
-    [w setBackgroundColor:[NSColor clearColor]];
-    w.opaque = NO;
-    w.hasShadow = ((DeskStyle)_style != DeskStyleHUD);
-    w.level = kCGDesktopIconWindowLevel;
-    w.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces
-                         | NSWindowCollectionBehaviorStationary
-                         | NSWindowCollectionBehaviorIgnoresCycle;
-    w.movableByWindowBackground = NO;
-    w.animationBehavior = NSWindowAnimationBehaviorNone;
-    w.excludedFromWindowsMenu = YES;
-    w.acceptsMouseMovedEvents = YES;
-    w.title = @"DeskBoard 磁盘空间";
-    DeskDiskView *v = [[DeskDiskView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(frame), NSHeight(frame))];
-    v.style = (DeskStyle)_style;
-    v.locked = _layoutLocked;
-    if (_diskModel) [v updateModel:_diskModel];
-    __weak typeof(self) weakSelf = self;
-    __weak NSWindow *weakW = w;
-    v.onUserMove = ^{ [weakSelf saveDiskPlaceInWindow:weakW]; };
-    v.onActivate = ^{ [weakSelf showDiskPopupForWindow:weakW]; };
-    v.onRequestFullDiskAccess = ^{ [weakSelf openFullDiskAccessSettings]; };
-    v.onLog = ^(NSString *m) { DeskLog(@"磁盘空间 %@", m); };
-    w.contentView = v;
-    [self logWindowSnapshot:w tag:@"磁盘"];
-    return w;
-}
-
-- (void)rebuildDiskWindows {
-    for (NSWindow *w in _diskWindows) [w orderOut:nil];
-    [self closeDiskPopup];
-    [_diskPopupWindow orderOut:nil];
-    _diskPopupWindow = nil;
-    _diskPopupHost = nil;
-    _diskWindows = [NSMutableArray array];
-    for (NSScreen *screen in [NSScreen screens]) {
-        [_diskWindows addObject:[self makeDiskWindowForScreen:screen]];
-    }
-    [self applyDiskVisibility];
-    // 定时器必须在建窗之后起：startDiskTimer 里 _diskWindows.count==0 会直接 return，
-    // 放在 prepareDisk 里起就等于永远不起 —— 卡面体积一直显示 0 B。
-    [self startDiskTimer];
-    [self diskTick:nil];   // 立刻取一次卷容量，别让第一拍等 10 秒
-    DeskLog(@"磁盘空间建窗 %lu 个，%@", (unsigned long)_diskWindows.count,
-            _diskHidden ? @"已隐藏" : @"已显示");
-}
-
-- (void)applyDiskVisibility {
-    if (_diskHidden) {
-        [self closeDiskPopup];
-    }
-    for (NSWindow *w in _diskWindows) {
-        if (_diskHidden) [w orderOut:nil];
-        else [w orderFrontRegardless];
-    }
-}
-
-- (void)setDiskHidden:(BOOL)hidden {
-    if (_diskHidden == hidden) return;
-    _diskHidden = hidden;
-    [self applyDiskVisibility];
-    [self saveConfig];
-    [self syncMenu];
-    if (hidden) {
-        [_diskTimer invalidate];
-        _diskTimer = nil;
-    } else {
-        [self startDiskTimer];
-    }
-}
-
-- (void)toggleDiskHidden:(id)sender {
-    (void)sender;
-    [self setDiskHidden:!_diskHidden];
-}
-
-- (void)resetDiskPlace:(id)sender {
-    (void)sender;
-    for (NSScreen *scr in [NSScreen screens]) {
-        [_diskPlaces setPlace:DeskPlaceDefaultForKind(DeskPlaceKindDisk)
-                       forKey:[_diskPlaces keyForScreen:scr]];
-    }
-    [self saveConfig];
-    for (NSWindow *w in _diskWindows) {
-        [w setFrame:[self diskFrameForScreen:w.screen ?: NSScreen.mainScreen] display:YES];
-    }
-    DeskLog(@"磁盘空间位置已恢复默认（右上）");
-}
-
-- (void)saveDiskPlaceInWindow:(NSWindow *)w {
-    if (!w) return;
-    NSScreen *screen = w.screen ?: [NSScreen mainScreen];
-    NSRect vf = screen.visibleFrame;
-    NSRect f = w.frame;
-    DeskPlace p = DeskPlaceFromFrame(f, NSMakeSize(kDiskViewWidth, kDiskViewHeight), vf);
-    if (NSIntersectsRect(f, vf)) {
-        NSString *key = [_diskPlaces keyForScreen:screen];
-        [_diskPlaces setPlace:p forKey:key];
-        [self saveConfig];
-        DeskLog(@"磁盘空间位置已保存 %@ → 角 %ld 偏移 %.0f,%.0f", key, (long)p.corner, p.dx, p.dy);
-    } else {
-        [w setFrame:[self diskFrameForScreen:screen] display:YES];
-    }
-}
-
-- (void)showDiskPopupForWindow:(NSWindow *)host {
-    if (_diskHidden || !host || !host.isVisible) return;
-    if (![host.contentView isKindOfClass:[DeskDiskView class]]) return;
-    if (_diskPopupWindow.isVisible && _diskPopupHost == host) {
-        [self closeDiskPopup];
-        return;
-    }
-    [self closeDiskPopup];
-
-    NSRect visible = (host.screen ?: NSScreen.mainScreen).visibleFrame;
-    NSSize size = [DeskDiskPopupView sizeForVisibleFrame:visible];
-    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
-                                               styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
-                                                 backing:NSBackingStoreBuffered
-                                                   defer:NO];
-    panel.backgroundColor = [NSColor clearColor];
-    panel.opaque = NO;
-    panel.hasShadow = YES;
-    panel.level = kCGDesktopIconWindowLevel;
-    panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces
-                             | NSWindowCollectionBehaviorStationary
-                             | NSWindowCollectionBehaviorIgnoresCycle;
-    panel.movableByWindowBackground = NO;
-    panel.animationBehavior = NSWindowAnimationBehaviorNone;
-    panel.excludedFromWindowsMenu = YES;
-    panel.ignoresMouseEvents = NO;
-    panel.becomesKeyOnlyIfNeeded = NO;
-    panel.worksWhenModal = YES;
-    panel.hidesOnDeactivate = NO;
-    panel.title = @"DeskBoard 磁盘明细";
-    DeskDiskPopupView *view = [[DeskDiskPopupView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
-    panel.contentView = view;
-    _diskPopupWindow = panel;
-    _diskPopupHost = host;
-
-    __weak typeof(self) weakSelf = self;
-    __weak NSWindow *weakHost = host;
-    view.onClose = ^{ [weakSelf closeDiskPopup]; };
-    view.onTabChanged = ^(NSInteger tab) {
-        (void)tab;
-        [weakSelf layoutDiskPopupForHost:weakHost];
-    };
-    view.onModeChanged = ^(BOOL plainMode) {
-        (void)plainMode;
-        [weakSelf layoutDiskPopupForHost:weakHost];
-    };
-    view.onShowInFinder = ^(NSString *path) { [weakSelf showDiskPathInFinder:path]; };
-    view.onCopyPath = ^(NSString *path) { [weakSelf copyDiskPath:path]; };
-    view.onRequestFullDiskAccess = ^{ [weakSelf openFullDiskAccessSettings]; };
-    view.onLog = ^(NSString *message) { DeskLog(@"磁盘明细 %@", message); };
-
-    [self layoutDiskPopupForHost:host];
-    [self installDiskPopupMonitors];
-    [panel makeKeyAndOrderFront:nil];
-}
-
-- (void)closeDiskPopup {
-    [self removeDiskPopupMonitors];
-    [_diskPopupWindow orderOut:nil];
-    _diskPopupWindow = nil;
-    _diskPopupHost = nil;
-}
-
-- (void)removeDiskPopupMonitors {
-    if (_diskPopupMouseMonitor) {
-        [NSEvent removeMonitor:_diskPopupMouseMonitor];
-        _diskPopupMouseMonitor = nil;
-    }
-    if (_diskPopupGlobalMouseMonitor) {
-        [NSEvent removeMonitor:_diskPopupGlobalMouseMonitor];
-        _diskPopupGlobalMouseMonitor = nil;
-    }
-    if (_diskPopupKeyMonitor) {
-        [NSEvent removeMonitor:_diskPopupKeyMonitor];
-        _diskPopupKeyMonitor = nil;
-    }
-}
-
-- (void)installDiskPopupMonitors {
-    [self removeDiskPopupMonitors];
-    __weak typeof(self) weakSelf = self;
-    _diskPopupMouseMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown)
-                                                                  handler:^NSEvent *(NSEvent *event) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || !strongSelf->_diskPopupWindow.isVisible) return event;
-        NSPoint mouse = [NSEvent mouseLocation];
-        if (NSPointInRect(mouse, strongSelf->_diskPopupWindow.frame)) return event;
-        if (strongSelf->_diskPopupHost && NSPointInRect(mouse, strongSelf->_diskPopupHost.frame)) return event;
-        [strongSelf closeDiskPopup];
-        return event;
-    }];
-    _diskPopupGlobalMouseMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown)
-                                                                          handler:^(NSEvent *event) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || !strongSelf->_diskPopupWindow.isVisible) return;
-        NSPoint mouse = [NSEvent mouseLocation];
-        if (NSPointInRect(mouse, strongSelf->_diskPopupWindow.frame)) return;
-        if (strongSelf->_diskPopupHost && NSPointInRect(mouse, strongSelf->_diskPopupHost.frame)) return;
-        [strongSelf closeDiskPopup];
-    }];
-    _diskPopupKeyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
-                                                                 handler:^NSEvent *(NSEvent *event) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || !strongSelf->_diskPopupWindow.isVisible) return event;
-        if (event.keyCode == 53) {
-            [strongSelf closeDiskPopup];
-            return nil;
-        }
-        return event;
-    }];
-}
-
-- (void)showDiskPathInFinder:(NSString *)path {
-    if (!path.length) return;
-    NSString *expanded = [path stringByExpandingTildeInPath];
-    NSURL *url = [NSURL fileURLWithPath:expanded];
-    [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[url]];
-    DeskLog(@"磁盘明细：在 Finder 中显示 %@", path);
-}
-
-- (void)copyDiskPath:(NSString *)path {
-    if (!path.length) return;
-    NSPasteboard *pb = [NSPasteboard generalPasteboard];
-    [pb clearContents];
-    [pb setString:path forType:NSPasteboardTypeString];
-    DeskLog(@"磁盘明细：已复制路径 %@", path);
-}
-
-- (void)layoutDiskPopupForHost:(NSWindow *)host {
-    if (!_diskPopupWindow || !host) return;
-    DeskDiskPopupView *view = (DeskDiskPopupView *)_diskPopupWindow.contentView;
-    view.style = (DeskStyle)_style;
-    view.model = _diskModel;
-    NSRect visible = (host.screen ?: NSScreen.mainScreen).visibleFrame;
-    NSSize size = [DeskDiskPopupView sizeForVisibleFrame:visible];
-    NSMutableArray<NSValue *> *obstacles = [NSMutableArray array];
-    for (NSWindow *window in [NSApp windows]) {
-        if (window == host || window == _diskPopupWindow || !window.isVisible) continue;
-        if (window.level != kCGDesktopIconWindowLevel) continue;
-        [obstacles addObject:[NSValue valueWithRect:window.frame]];
-    }
-    NSRect r = [DeskDiskPopupView popupRectForCard:host.frame panel:size visible:visible obstacles:obstacles];
-    if (!NSEqualRects(r, _diskPopupWindow.frame)) [_diskPopupWindow setFrame:r display:YES];
-    NSRect bounds = NSMakeRect(0, 0, size.width, size.height);
-    if (!NSEqualRects(view.frame, bounds)) view.frame = bounds;
-    view.screenRect = r;
-    [view setNeedsDisplay:YES];
-}
-
-// —— 扫描 ——
-
-- (void)startDiskScan {
-    if (_diskScanner.running) {
-        DeskLog(@"磁盘扫描已在进行中，忽略重复触发");
-        return;
-    }
-    if (!_diskModel) _diskModel = [[DeskDiskViewModel alloc] init];
-    _diskModel.progressText = @"准备扫描";
-    _diskModel.progressFraction = 0;
-    [self refreshDiskViews];
-
-    DeskDiskScanner *scanner = [[DeskDiskScanner alloc] init];
-    _diskScanner = scanner;
-    __weak typeof(self) weakSelf = self;
-    scanner.onProgress = ^(NSString *phase, NSInteger done, NSInteger total) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        strongSelf->_diskModel.progressText = [NSString stringWithFormat:@"%@ %ld/%ld",
-                                               phase, (long)done, (long)total];
-        strongSelf->_diskModel.progressFraction = total > 0 ? (double)done / (double)total : 0;
-        [strongSelf refreshDiskViews];
-    };
-    scanner.onFinish = ^(DeskDiskSnapshot *snapshot) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        strongSelf->_diskScanner = nil;
-        [strongSelf handleDiskSnapshot:snapshot];
-    };
-    DeskLog(@"磁盘扫描开始（全盘，预计 2–5 分钟）");
-    [scanner start];
-}
-
-// 扫描完：落快照 → 算差集 → 问模型 → 上屏
-- (void)handleDiskSnapshot:(DeskDiskSnapshot *)snapshot {
-    if (!snapshot) {
-        _diskModel.progressText = @"扫描被取消";
-        _diskModel.progressFraction = 0;
-        [self refreshDiskViews];
-        return;
-    }
-    // 基线：上次扫描的快照。有它才能比出「最近多了什么」。
-    DeskDiskSnapshot *before = _diskLastSnapshot;
-    if (before) {
-        DeskDiskWriteSnapshot(before, [self diskBaselinePath], NULL);
-    }
-    _diskLastSnapshot = snapshot;
-    DeskDiskWriteSnapshot(snapshot, [self diskSnapshotPath], NULL);
-    if (before) {
-        _diskBaselineLabel = [self diskTimeLabel:before.scannedAt];
-    } else {
-        _diskBaselineLabel = @"";
-    }
-
-    // 候选：深度 0 与 1 都送模型
-    NSMutableArray<DeskDiskCandidate *> *cands = [NSMutableArray array];
-    for (DeskDiskItem *it in snapshot.items) {
-        if (it.sizeBytes <= 0) continue;
-        DeskDiskCandidate *c = [DeskDiskCandidate withPath:it.path sizeBytes:it.sizeBytes isDir:it.isDir];
-        c.mtime = it.mtime;
-        [cands addObject:c];
-    }
-    _diskModel.progressText = [NSString stringWithFormat:@"模型分类 %lu 条", (unsigned long)cands.count];
-    [self refreshDiskViews];
-
-    __weak typeof(self) weakSelf = self;
-    [_diskAI classify:cands completion:^(NSArray<DeskDiskVerdict *> *verdicts, NSError *err) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        strongSelf->_diskModel.verdicts = [strongSelf orderVerdicts:verdicts];
-        strongSelf->_diskModel.scanned = YES;
-        strongSelf->_diskModel.restrictedCount = snapshot.restrictedCount;
-        strongSelf->_diskModel.progressText = @"";
-        strongSelf->_diskModel.progressFraction = 0;
-        strongSelf->_diskModel.statusText = [NSString stringWithFormat:@"上次扫描 %@",
-                                            [strongSelf diskTimeLabel:snapshot.scannedAt]];
-        [strongSelf buildGrowthFrom:before snapshot:snapshot verdicts:verdicts];
-        [strongSelf refreshDiskViews];
-        DeskLog(@"磁盘扫描完成：%lu 条，耗时 %.0f 秒，受限 %ld 处",
-                (unsigned long)snapshot.items.count, snapshot.elapsedSeconds,
-                (long)snapshot.restrictedCount);
-    }];
-}
-
-// 档位排序：可清理 → 需确认 → 勿动，同档内按体积从大到小。
-- (NSArray<DeskDiskVerdict *> *)orderVerdicts:(NSArray<DeskDiskVerdict *> *)verdicts {
-    return [verdicts sortedArrayUsingComparator:^NSComparisonResult(DeskDiskVerdict *a, DeskDiskVerdict *b) {
-        NSInteger ra = a.level == DeskDiskLevelClean ? 0 : (a.level == DeskDiskLevelConfirm ? 1 : 2);
-        NSInteger rb = b.level == DeskDiskLevelClean ? 0 : (b.level == DeskDiskLevelConfirm ? 1 : 2);
-        if (ra != rb) return ra < rb ? NSOrderedAscending : NSOrderedDescending;
-        if (a.sizeBytes > b.sizeBytes) return NSOrderedAscending;
-        if (a.sizeBytes < b.sizeBytes) return NSOrderedDescending;
-        return NSOrderedSame;
-    }];
-}
-
-// 变化检测：跟基线快照逐项相减。
-// 只报净增长是不够的 —— 删了 5 GB 又下了 20 GB，净增 15 GB，
-// 所以变小的也列出来，让用户看到「钱花在哪儿、同时清掉了什么」。
-- (void)buildGrowthFrom:(DeskDiskSnapshot *)before
-                snapshot:(DeskDiskSnapshot *)snapshot
-                verdicts:(NSArray<DeskDiskVerdict *> *)verdicts {
-    if (!before) {
-        _diskModel.growthVerdicts = @[];
-        _diskModel.growthSummary = @"这是第一次扫描，还没有基线可比。明天再扫一次就能看出增长。";
-        _diskModel.deltaBytes = 0;
-        _diskModel.deltaLabel = @"";
-        return;
-    }
-    // 变化检测也用有效集：直接对全部条目做差集，父子会重复计（父涨 12 GB、子也涨 12 GB）
-    NSArray<DeskDiskItem *> *deltas = DeskDiskDiffItems(DeskDiskEffectiveScanItems(snapshot.items),
-                                                        DeskDiskEffectiveScanItems(before.items));
-    if (!deltas.count) {
-        _diskModel.growthVerdicts = @[];
-        _diskModel.growthSummary = @"跟上次扫描比，两个盘占用几乎没变。";
-        _diskModel.deltaBytes = 0;
-        _diskModel.deltaLabel = @"";
-        return;
-    }
-    // 档位从本次判定结果里找同路径的
-    NSMutableDictionary<NSString *, DeskDiskVerdict *> *byPath = [NSMutableDictionary dictionary];
-    for (DeskDiskVerdict *v in verdicts) byPath[v.path] = v;
-
-    NSMutableArray<DeskDiskVerdict *> *rows = [NSMutableArray array];
-    double net = 0;
-    NSMutableArray *explainInput = [NSMutableArray array];
-    NSInteger take = MIN(6, (NSInteger)deltas.count);
-    for (NSInteger i = 0; i < take; i++) {
-        DeskDiskItem *d = deltas[i];
-        DeskDiskVerdict *base = byPath[d.path];
-        DeskDiskVerdict *row = [[DeskDiskVerdict alloc] initWithPath:d.path
-                                                                name:base ? base.name : d.name
-                                                               level:base ? base.level : DeskDiskLevelUnknown
-                                                               plain:base ? base.plain : @""
-                                                                tech:base ? base.tech : @""
-                                                              source:base ? base.source : @"规则"
-                                                          sizeBytes:d.sizeBytes];
-        row.deltaBytes = d.deltaBytes;
-        row.mtime = d.mtime;
-        [rows addObject:row];
-        net += d.deltaBytes;
-        // 送给模型时带上「长出来的子项」，模型才说得出「新下了 3 个安装包」这种话
-        NSMutableArray *files = [NSMutableArray array];
-        for (DeskDiskItem *child in snapshot.items) {
-            if (child.depth < 1) continue;
-            if (![child.path hasPrefix:d.path]) continue;
-            [files addObject:@{ @"name": child.name ?: @"",
-                                @"size_gb": @(DeskDiskGB(child.sizeBytes)) }];
-        }
-        [explainInput addObject:@{ @"path": d.path,
-                                   @"delta_gb": @(DeskDiskGB(d.deltaBytes)),
-                                   @"files": files }];
-    }
-    _diskModel.growthVerdicts = rows;
-    _diskModel.deltaBytes = net;
-    _diskModel.deltaLabel = [NSString stringWithFormat:@"较上次 %@", DeskDiskFormatDelta(net)];
-
-    __weak typeof(self) weakSelf = self;
-    [_diskAI explainGrowth:explainInput completion:^(NSArray<NSDictionary *> *explains, NSError *err) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        for (NSDictionary *e in explains) {
-            NSString *path = e[@"path"];
-            NSString *plain = e[@"plain"];
-            for (DeskDiskVerdict *row in strongSelf->_diskModel.growthVerdicts) {
-                if ([row.path isEqualToString:path] && plain.length) {
-                    row.plain = plain;
-                    break;
-                }
-            }
-        }
-        // 总览：净增长 + 最大的那一两条
-        DeskDiskVerdict *top = strongSelf->_diskModel.growthVerdicts.firstObject;
-        NSString *sum = top.plain.length ? top.plain : @"跟上次扫描比，最近涨得最多的是这几处。";
-        strongSelf->_diskModel.growthSummary = [NSString stringWithFormat:@"比上次多出 %@。%@",
-                                                DeskDiskFormatBytes(fabs(strongSelf->_diskModel.deltaBytes)), sum];
-        [strongSelf refreshDiskViews];
-    }];
-}
-
-// 扫描时间一律给具体日期：「今天 10:44」这种相对说法过两天就没意义了
-// （用户 2026-11-26 明确要求）。今年的写 11-26 10:44，更早的写完整年份。
-- (NSString *)diskTimeLabel:(NSTimeInterval)t {
-    if (t <= 0) return @"—";
-    NSDate *d = [NSDate dateWithTimeIntervalSinceReferenceDate:t];
-    NSDateFormatter *f = [NSDateFormatter new];
-    NSInteger year = [[NSCalendar currentCalendar] component:NSCalendarUnitYear fromDate:d];
-    NSInteger nowYear = [[NSCalendar currentCalendar] component:NSCalendarUnitYear fromDate:[NSDate date]];
-    f.dateFormat = (year == nowYear) ? @"MM-dd HH:mm" : @"yyyy-MM-dd HH:mm";
-    return [f stringFromDate:d];
-}
-
-- (void)refreshDiskViews {
-    for (NSWindow *w in _diskWindows) {
-        NSView *v = w.contentView;
-        if ([v isKindOfClass:[DeskDiskView class]]) [(DeskDiskView *)v updateModel:_diskModel];
-    }
-    if (_diskPopupWindow.isVisible && _diskPopupHost) {
-        [self layoutDiskPopupForHost:_diskPopupHost];
-    }
-}
-
-// 每 10 秒刷一次卡面（与系统指标同频）。扫描本身只在菜单里手动触发。
-- (void)startDiskTimer {
-    [_diskTimer invalidate];
-    _diskTimer = nil;
-    if (_diskHidden || _diskWindows.count == 0) return;
-    _diskTimer = [NSTimer scheduledTimerWithTimeInterval:10.0
-                                                   target:self
-                                                 selector:@selector(diskTick:)
-                                                 userInfo:nil
-                                                  repeats:YES];
-}
-
-- (void)diskTick:(id)sender {
-    (void)sender;
-    if (_diskHidden) return;
-    // 只读卷容量（微秒级），目录体积不重扫 —— 每 10 秒重扫一遍全盘是不能接受的。
-    DeskDiskVolume *v = DeskDiskPrimaryVolume();
-    if (!v) {
-        DeskLog(@"磁盘空间：卷容量读取失败（卡面会显示 0 B）");
-        return;
-    }
-    BOOL first = (_diskModel.totalBytes <= 0);
-    _diskModel.volumeName = v.name.length ? v.name : @"本机磁盘";
-    _diskModel.usedBytes = v.usedBytes;
-    _diskModel.totalBytes = v.totalBytes;
-    _diskModel.purgeableBytes = v.purgeableBytes;
-    if (first) {
-        DeskLog(@"磁盘空间：卷容量已上屏 %@ 已用 %.1f GB / 共 %.1f GB",
-                _diskModel.volumeName, v.usedBytes / 1073741824.0, v.totalBytes / 1073741824.0);
-    }
-    [self refreshDiskViews];
-}
-
-- (void)diskScanNow:(id)sender {
-    (void)sender;
-    [self startDiskScan];
-    [self syncMenu];
-}
-
-- (void)diskRequestFullDiskAccess:(id)sender {
-    (void)sender;
-    [self openFullDiskAccessSettings];
-}
+// 各块当前状态对应的窗口显示，唯一出口（自检恢复初始状态也走这里）
 
 - (void)applyAllWidgetVisibility {
     [self applyMonitorVisibility];
     [self applyCreditsVisibility];
     [self applyPayVisibility];
-    [self applyDiskVisibility];
+    [self applyUsageVisibility];
 }
 
 - (void)setAllWidgetsHidden:(BOOL)hidden {
     _monitorHidden = hidden;
     _creditsHidden = hidden;
     _payHidden = hidden;
-    _diskHidden = hidden;
+    _usageHidden = hidden;
 
     [self applyAllWidgetVisibility];
-    [self saveConfig];               // 一次落盘，四个键一起写
+    [self saveConfig];               // 一次落盘，各块显隐一起写
     [self syncMenu];
     if (hidden) {
         [_payTimer invalidate];
         _payTimer = nil;
     } else {
         [self payTick:nil];
+        [self resumeWidgetTicking];   // 全隐期间帧表是停的，恢复显示立刻接上
     }
-    DeskLog(@"一键%@：监视器=%@ 签到=%@ 金钱=%@ 磁盘=%@",
+    DeskLog(@"一键%@：监视器=%@ 签到=%@ 金钱=%@ 计数卡=%@",
             hidden ? @"全部隐藏" : @"全部显示",
             _monitorHidden ? @"隐" : @"显", _creditsHidden ? @"隐" : @"显",
-            _payHidden ? @"隐" : @"显", _diskHidden ? @"隐" : @"显");
+            _payHidden ? @"隐" : @"显", _usageHidden ? @"隐" : @"显");
 }
 
 - (void)hideAllWidgets:(id)sender { (void)sender; [self setAllWidgetsHidden:YES]; }
 - (void)showAllWidgets:(id)sender { (void)sender; [self setAllWidgetsHidden:NO]; }
 
-// 自检用：四块窗口到底有没有上屏，比看菜单对勾硬。=7 档会按 初始 → 全隐 → 全显 → 恢复
+// 自检用：各块窗口到底有没有上屏，比看菜单对勾硬。=7 档会按 初始 → 全隐 → 全显 → 恢复
 // 打四行，任何一块没跟着动，窗口数当场就能看出来。
 - (void)logAllWidgetVisibility:(NSString *)tag {
-    NSInteger mon = 0, cred = 0, pay = 0, disk = 0;
+    NSInteger mon = 0, cred = 0, pay = 0, usage = 0;
     for (NSWindow *w in _monitorWindows) if (w.isVisible) mon++;
     for (NSWindow *w in _creditsWindows) if (w.isVisible) cred++;
     for (NSWindow *w in _payWindows) if (w.isVisible) pay++;
-    for (NSWindow *w in _diskWindows) if (w.isVisible) disk++;
-    DeskLog(@"自检 全显隐 %@：上屏 监视器=%ld 签到=%ld 金钱=%ld 磁盘=%ld | 存档 %d%d%d%d | 菜单 全隐可用=%d 全显可用=%d",
-            tag, (long)mon, (long)cred, (long)pay, (long)disk,
-            _monitorHidden, _creditsHidden, _payHidden, _diskHidden,
+    for (NSWindow *w in _usageWindows) if (w.isVisible) usage++;
+    DeskLog(@"自检 全显隐 %@：上屏 监视器=%ld 签到=%ld 金钱=%ld 计数卡=%ld | 存档 %d%d%d%d | 菜单 全隐可用=%d 全显可用=%d",
+            tag, (long)mon, (long)cred, (long)pay, (long)usage,
+            _monitorHidden, _creditsHidden, _payHidden, _usageHidden,
             _hideAllItem.enabled, _showAllItem.enabled);
 }
 

@@ -1,10 +1,11 @@
-// 节假日日历命令行：查 active / 看内置表 / 真实模型同步（写 App 同款缓存）。
+// 工资基准命令行：查 active / 看内置表 / 真实模型同步（写 App 同款缓存）。
 // 用法：
-//   try_holidays status          当前年份 active 日历（缓存→内置，不联网）
-//   try_holidays builtin <year>  内置表全文
-//   try_holidays sync [year]     真实模型同步（需已配 Key；默认当年），成功覆盖缓存
+//   try_holidays wage status          当前 active 工资基准（缓存→内置，不联网）
+//   try_holidays wage builtin         内置官方核对值全文
+//   try_holidays wage sync            真实模型同步（需已配 Key），成功覆盖缓存
 #import <Foundation/Foundation.h>
 #import "holiday_calendar.h"
+#import "wage_benchmark.h"
 #import "model_client.h"
 
 static NSString *DataDir(void) {
@@ -30,6 +31,14 @@ static void PrintCal(DeskHolidayCalendar *c) {
     printf("\n");
 }
 
+static void PrintWage(DeskWageBenchmark *w) {
+    if (!w) { printf("（无工资基准）\n"); return; }
+    printf("来源 %s · %ld 年度 · 最低 %.0f/%.0f · 社平 %.0f · 基数 %.0f–%.0f\n",
+           w.source.UTF8String, (long)w.socialAverageYear,
+           w.minWageMonthly, w.minWageHourly, w.socialAverage, w.socBaseLow, w.socBaseHigh);
+    if (w.note.length) printf("  note：%s\n", w.note.UTF8String);
+}
+
 static BOOL WaitDone(BOOL *done, double timeout) {
     NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:timeout];
     while (!*done && [limit timeIntervalSinceNow] > 0) {
@@ -43,6 +52,41 @@ int main(int argc, const char *argv[]) {
         NSString *cmd = argc > 1 ? @(argv[1]) : @"status";
         NSInteger year = [[NSCalendar currentCalendar] component:NSCalendarUnitYear fromDate:[NSDate date]];
         NSString *cacheDir = [DataDir() stringByAppendingPathComponent:@"Holidays"];
+        if ([cmd isEqualToString:@"wage"]) {
+            NSString *sub = argc > 2 ? @(argv[2]) : @"status";
+            if ([sub isEqualToString:@"builtin"]) {
+                PrintWage(DeskWageBuiltin());
+                return 0;
+            }
+            if ([sub isEqualToString:@"status"]) {
+                DeskWageSync *sync = [[DeskWageSync alloc] initWithCacheDir:cacheDir];
+                sync.onLog = ^(NSString *m) { printf("  %s\n", m.UTF8String); };
+                printf("缓存目录：%s\n", cacheDir.UTF8String);
+                PrintWage([sync activeBenchmark]);
+                return 0;
+            }
+            if ([sub isEqualToString:@"sync"]) {
+                DeskModelConfig *cfg = [[DeskModelConfig alloc] initWithPath:
+                    [DataDir() stringByAppendingPathComponent:@"Models/models.json"]];
+                [cfg load];
+                DeskModelRoute *route = cfg.activeRoute;
+                if (!route) { fprintf(stderr, "默认模型未配置 Key（先跑 try_models set）\n"); return 1; }
+                printf("同步工资基准（%s · %s）…\n", route.providerName.UTF8String, route.model.UTF8String);
+                DeskWageSync *sync = [[DeskWageSync alloc] initWithCacheDir:cacheDir];
+                sync.onLog = ^(NSString *m) { printf("  %s\n", m.UTF8String); };
+                __block BOOL done = NO; __block BOOL ok = NO;
+                sync.onSyncDone = ^(DeskWageBenchmark *active, NSError *err) {
+                    ok = (err == nil); done = YES;
+                    PrintWage(active);
+                    if (err) fprintf(stderr, "失败：%s\n", err.localizedDescription.UTF8String);
+                };
+                [sync syncWithRoute:route];
+                if (!WaitDone(&done, 150)) { fprintf(stderr, "超时\n"); return 1; }
+                return ok ? 0 : 1;
+            }
+            fprintf(stderr, "用法：try_holidays wage <status|builtin|sync>\n");
+            return 2;
+        }
         if ([cmd isEqualToString:@"builtin"]) {
             if (argc > 2) year = atoi(argv[2]);
             PrintCal(DeskHolidayBuiltinCalendar(year));
@@ -74,7 +118,7 @@ int main(int argc, const char *argv[]) {
             if (!WaitDone(&done, 45)) { fprintf(stderr, "超时\n"); return 1; }
             return ok ? 0 : 1;
         }
-        fprintf(stderr, "用法：try_holidays <status|builtin|sync> [year]\n");
+        fprintf(stderr, "用法：try_holidays <status|builtin|sync|wage> [year]\n");
         return 2;
     }
 }

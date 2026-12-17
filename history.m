@@ -32,7 +32,19 @@ static const double kMaxNetBytesPerBucket = 1e11;
     double _winWindow;
     double _winCovered;
     double _winSys[DeskHistMetricCount];
-    NSMutableDictionary<NSString *, NSMutableArray *> *_winPid;
+    // pid -> 一段 double[1 + DeskHistMetricCount]：下标 0 是这个进程被跟踪的秒数，1.. 是各指标累计。
+    // 用 C 数组而不是 NSMutableArray<NSNumber *>：720 个桶 × 约 18 个 pid × 6 个数，
+    // 装箱版实测 9.1ms/拍（NSNumber 建销 + 三次消息发送），C 数组 2.8ms/拍。
+    NSMutableDictionary<NSString *, NSValue *> *_winPid;
+    // 落盘用的串行后台队列：每分钟那次全量序列化实测 25~30ms，挪走之后主线程只剩一次浅拷贝。
+    dispatch_queue_t _flushQueue;
+    // 只问系统总量的缓存（例如 24h 能耗均条）：不建 pid 字典，也不顶掉 12h 的进程缓存。
+    // 24h 桶数 1440，逐进程累加是刷新那拍的主线程大头；系统总量只需加 5 个 double。
+    BOOL _sysWinValid;
+    NSTimeInterval _sysWinAt;
+    double _sysWinWindow;
+    double _sysWinCovered;
+    double _sysWinSys[DeskHistMetricCount];
 }
 - (void)buildWindowCacheAt:(NSTimeInterval)now window:(double)window;
 @end
@@ -43,8 +55,13 @@ static const double kMaxNetBytesPerBucket = 1e11;
     if ((self = [super init])) {
         _path = [path copy];
         _buckets = [NSMutableDictionary dictionary];
+        _flushQueue = dispatch_queue_create("com.hujie.deskboard.history-flush", DISPATCH_QUEUE_SERIAL);
     }
     return self;
+}
+
+- (void)dealloc {
+    [self freeWindowPidCache];
 }
 
 - (double)recordedSeconds {
@@ -129,23 +146,49 @@ static const double kMaxNetBytesPerBucket = 1e11;
     return YES;
 }
 
-- (BOOL)flushIfNeeded {
-    if (!_dirty) return YES;
-    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-    if (now - _lastFlush < kBucketSeconds) return NO;   // 每分钟最多写一次
-    _lastFlush = now;
-    NSMutableDictionary *out = [NSMutableDictionary dictionary];
-    for (NSNumber *k in _buckets) out[k.stringValue] = _buckets[k];
-    NSData *d = [NSPropertyListSerialization dataWithPropertyList:@{ @"v": @5, @"b": out }
-                                                          format:NSPropertyListBinaryFormat_v1_0
-                                                         options:0 error:NULL];
+// 序列化 + 写盘。序列化那 25~30ms 是主线程落盘的全部成本（写盘只要 1ms），
+// 所以整段都能在后台队列上跑；只有「读 _buckets」这一步要跟 noteSampleAt 的写入互斥。
+- (BOOL)writeHistory {
+    NSData *d = nil;
+    @synchronized (self) {
+        NSMutableDictionary *out = [NSMutableDictionary dictionaryWithCapacity:_buckets.count];
+        for (NSNumber *k in _buckets) out[k.stringValue] = _buckets[k];
+        d = [NSPropertyListSerialization dataWithPropertyList:@{ @"v": @5, @"b": out }
+                                                      format:NSPropertyListBinaryFormat_v1_0
+                                                     options:0 error:NULL];
+    }
     if (!d) return NO;
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *dir = [_path stringByDeletingLastPathComponent];
     [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
-    if (![d writeToFile:_path atomically:YES]) return NO;
+    return [d writeToFile:_path atomically:YES];
+}
+
+- (BOOL)flushIfNeeded {
+    // 先把后台队列里排着的那次写完：退出时走的是这条，不能让最后一分钟的历史丢在队列里。
+    dispatch_sync(_flushQueue, ^{});
+    if (!_dirty) return YES;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (now - _lastFlush < kBucketSeconds) return NO;   // 每分钟最多写一次
+    _lastFlush = now;
+    __block BOOL ok = NO;
+    dispatch_sync(_flushQueue, ^{ ok = [self writeHistory]; });
+    if (ok) _dirty = NO;
+    return ok;
+}
+
+// 组件每 10 秒一拍调它：主线程只做一次限流判定，序列化和写盘整段交给串行后台队列。
+// 顺序由队列保证；失败时把脏标记放回去，下一拍重试，语义和同步版一样。
+- (void)flushInBackground {
+    if (!_dirty) return;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (now - _lastFlush < kBucketSeconds) return;      // 每分钟最多写一次
+    _lastFlush = now;
     _dirty = NO;
-    return YES;
+    dispatch_async(_flushQueue, ^{
+        if ([self writeHistory]) return;
+        dispatch_async(dispatch_get_main_queue(), ^{ self->_dirty = YES; });
+    });
 }
 
 #pragma mark - 攒
@@ -188,6 +231,15 @@ static NSSet<NSNumber *> *leaders(NSArray<DeskProc *> *rows) {
               totals:(const double *)totals {
     if (dt <= 0.0 || dt > kBucketSeconds * 4) { _lastAt = now; return; }  // 睡眠/跳拍：这一拍不算
     _lastAt = now;
+    // 桶的写入跟后台落盘的序列化互斥：落盘在后台读 _buckets，这一拍要是同时在写，
+    // 序列化会撞上正在变的容器。落盘一分钟一次、序列化 25ms，撞上的概率约 0.25%，
+    // 撞上时这一拍最多等它写完 —— 比原来每分钟都在主线程上等 25ms 划算得多。
+    @synchronized (self) { [self noteSampleLockedAt:now seconds:dt rows:rows totals:totals]; }
+}
+
+- (void)noteSampleLockedAt:(NSTimeInterval)now seconds:(double)dt
+                      rows:(NSArray<DeskProc *> *)rows
+                    totals:(const double *)totals {
     long long no = (long long)floor(now / kBucketSeconds);
     NSMutableDictionary *b = _buckets[@(no)];
     if (!b) {
@@ -237,6 +289,7 @@ static NSSet<NSNumber *> *leaders(NSArray<DeskProc *> *rows) {
     for (NSNumber *k in _buckets) if (k.longLongValue < floorBucket) [stale addObject:k];
     [_buckets removeObjectsForKeys:stale];
     _winValid = NO;   // 这一拍的数据变了，下一次查询重扫一遍窗口
+    _sysWinValid = NO;
     _dirty = YES;
 }
 
@@ -245,8 +298,9 @@ static NSSet<NSNumber *> *leaders(NSArray<DeskProc *> *rows) {
 - (void)buildWindowCacheAt:(NSTimeInterval)now window:(double)window {
     if (_winValid && _winWindow == window && fabs(now - _winAt) < 1.0) return;
     double sys[DeskHistMetricCount] = { 0 };
-    NSMutableDictionary<NSString *, NSMutableArray *> *acc = nil;
+    NSMutableDictionary<NSString *, NSValue *> *acc = nil;
     [self sumOverWindowEndingAt:now window:window into:sys perPid:&acc];
+    [self freeWindowPidCache];
     _winPid = acc ?: [NSMutableDictionary dictionary];
     for (NSInteger m = 0; m < DeskHistMetricCount; m++) _winSys[m] = sys[m];
     _winCovered = [self recordedSecondsEndingAt:now window:window];
@@ -255,13 +309,30 @@ static NSSet<NSNumber *> *leaders(NSArray<DeskProc *> *rows) {
     _winValid = YES;
 }
 
+// 只要系统总量时走这条：不建 pid 字典，也不动 12h 的 _win 缓存。
+- (void)buildSystemWindowCacheAt:(NSTimeInterval)now window:(double)window {
+    if (_sysWinValid && _sysWinWindow == window && fabs(now - _sysWinAt) < 1.0) return;
+    double sys[DeskHistMetricCount] = { 0 };
+    [self sumOverWindowEndingAt:now window:window into:sys perPid:NULL];
+    for (NSInteger m = 0; m < DeskHistMetricCount; m++) _sysWinSys[m] = sys[m];
+    _sysWinCovered = [self recordedSecondsEndingAt:now window:window];
+    _sysWinAt = now;
+    _sysWinWindow = window;
+    _sysWinValid = YES;
+}
+
 #pragma mark - 查
 
+- (void)freeWindowPidCache {
+    for (NSString *pid in _winPid) free(_winPid[pid].pointerValue);
+    _winPid = nil;
+}
+
 - (void)sumOverWindowEndingAt:(NSTimeInterval)now window:(double)window
-                    into:(double *)sysSeconds perPid:(NSMutableDictionary<NSString *, NSMutableArray *> **)pidOut {
+                    into:(double *)sysSeconds perPid:(NSMutableDictionary<NSString *, NSValue *> **)pidOut {
     long long last = (long long)floor(now / kBucketSeconds);
     long long first = (long long)floor((now - window) / kBucketSeconds);
-    NSMutableDictionary<NSString *, NSMutableArray *> *acc = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSValue *> *acc = [NSMutableDictionary dictionary];
     for (long long no = first; no <= last; no++) {
         NSMutableDictionary *b = _buckets[@(no)];
         if (!b) continue;
@@ -270,15 +341,18 @@ static NSSet<NSNumber *> *leaders(NSArray<DeskProc *> *rows) {
         if (sysSeconds) for (NSInteger m = 0; m < DeskHistMetricCount; m++) sysSeconds[m] += [b[@"sys"][m] doubleValue];
         if (pidOut) {
             for (NSString *pid in b[@"p"]) {
-                NSMutableArray *src = b[@"p"][pid];
-                NSMutableArray *dst = acc[pid];
-                if (!dst) {
-                    dst = [NSMutableArray arrayWithCapacity:DeskHistMetricCount + 1];
-                    for (NSInteger i = 0; i <= DeskHistMetricCount; i++) [dst addObject:@0.0];
-                    acc[pid] = dst;
+                NSArray *src = b[@"p"][pid];
+                NSValue *v = acc[pid];
+                double *dst;
+                if (v) {
+                    dst = (double *)v.pointerValue;
+                } else {
+                    dst = calloc(1 + DeskHistMetricCount, sizeof(double));
+                    if (!dst) continue;
+                    acc[pid] = [NSValue valueWithPointer:dst];
                 }
-                for (NSInteger i = 0; i <= DeskHistMetricCount && i < (NSInteger)src.count; i++)
-                    dst[i] = @([dst[i] doubleValue] + [src[i] doubleValue]);
+                NSInteger n = MIN((NSInteger)src.count, 1 + DeskHistMetricCount);
+                for (NSInteger i = 0; i < n; i++) dst[i] += [src[i] doubleValue];
             }
         }
     }
@@ -308,48 +382,72 @@ static double histDenominator(double window, double recorded) {
 
 - (double)averageForSystemMetric:(DeskHistMetric)m now:(NSTimeInterval)now window:(double)window
                          covered:(double *)coveredOut {
-    [self buildWindowCacheAt:now window:window];
-    if (coveredOut) *coveredOut = _winCovered;
-    double den = histDenominator(window, _winCovered);
-    return den > 0 ? _winSys[m] / den : 0;
+    [self buildSystemWindowCacheAt:now window:window];
+    if (coveredOut) *coveredOut = _sysWinCovered;
+    double den = histDenominator(window, _sysWinCovered);
+    return den > 0 ? _sysWinSys[m] / den : 0;
 }
 
 - (double)averageForPid:(pid_t)pid metric:(DeskHistMetric)m now:(NSTimeInterval)now window:(double)window
                 covered:(double *)coveredOut {
     [self buildWindowCacheAt:now window:window];
-    NSMutableArray *e = _winPid[@(pid).stringValue];
-    if (!e) { if (coveredOut) *coveredOut = 0; return 0; }
-    if (coveredOut) *coveredOut = _winCovered;
-    double den = histDenominator(window, _winCovered);
-    return den > 0 ? [e[(NSInteger)m + 1] doubleValue] / den : 0;
+    NSValue *v = _winPid[@(pid).stringValue];
+    if (!v) { if (coveredOut) *coveredOut = 0; return 0; }
+    const double *e = (const double *)v.pointerValue;
+    // 分母是这个进程自己被跟踪的秒数，不是整个窗口的秒数：leaders() 每榜只留前 6 名，
+    // 一个进程只在榜上待了 1 小时，除以 12 小时的窗口就是把没跟踪的时间当成 0 ——
+    // 平均值被低估 12 倍，而 covered 用窗口覆盖率照样 >0，界面照印数字，看不出来。
+    double own = e[0];
+    if (coveredOut) *coveredOut = own;
+    return own > 0 ? e[(NSInteger)m + 1] / own : 0;
 }
 
 // 窗口内的原始累计量。网络桶存的是 rate×dt（字节），所以这里不再除秒数。
+- (double)slopePerSecondForSystemMetric:(DeskHistMetric)m
+                                   now:(NSTimeInterval)now window:(double)window {
+    long long last = (long long)floor(now / kBucketSeconds);
+    long long first = (long long)floor((now - window) / kBucketSeconds);
+    // x 用「相对窗口起点的秒数」而不是绝对 unix 秒：绝对值 1.7e9 平方后是 1e19，
+    // 最小二乘的分母会被浮点吃掉精度。
+    double sx = 0, sy = 0, sxx = 0, sxy = 0, n = 0;
+    for (long long no = first; no <= last; no++) {
+        NSMutableDictionary *b = _buckets[@(no)];
+        if (!b) continue;
+        double bs = [b[@"s"] doubleValue];
+        NSArray *sys = b[@"sys"];
+        if (bs <= 0 || ![sys isKindOfClass:[NSArray class]] || sys.count <= (NSUInteger)m) continue;
+        double y = [sys[(NSUInteger)m] doubleValue] / bs;
+        double x = (double)(no - first) * kBucketSeconds;
+        sx += x; sy += y; sxx += x * x; sxy += x * y; n += 1;
+    }
+    if (n < 2) return NAN;
+    double den = n * sxx - sx * sx;
+    if (fabs(den) < 1e-9) return NAN;
+    return (n * sxy - sx * sy) / den;
+}
+
 - (double)totalForPid:(pid_t)pid metric:(DeskHistMetric)m now:(NSTimeInterval)now window:(double)window
               covered:(double *)coveredOut {
     [self buildWindowCacheAt:now window:window];
-    NSMutableArray *e = _winPid[@(pid).stringValue];
-    if (!e) { if (coveredOut) *coveredOut = 0; return 0; }
+    NSValue *v = _winPid[@(pid).stringValue];
+    if (!v) { if (coveredOut) *coveredOut = 0; return 0; }
     if (coveredOut) *coveredOut = _winCovered;
-    return [e[(NSInteger)m + 1] doubleValue];
+    return ((const double *)v.pointerValue)[(NSInteger)m + 1];
 }
 
 - (double)totalForSystemMetric:(DeskHistMetric)m now:(NSTimeInterval)now window:(double)window
                        covered:(double *)coveredOut {
-    [self buildWindowCacheAt:now window:window];
-    if (coveredOut) *coveredOut = _winCovered;
-    return _winSys[m];
+    [self buildSystemWindowCacheAt:now window:window];
+    if (coveredOut) *coveredOut = _sysWinCovered;
+    return _sysWinSys[m];
 }
 
 - (double)totalForTrackedPidsMetric:(DeskHistMetric)m now:(NSTimeInterval)now window:(double)window
                             covered:(double *)coveredOut {
     [self buildWindowCacheAt:now window:window];
     double sum = 0;
-    NSUInteger idx = (NSUInteger)m + 1;   // e = [秒, CPU, 内存, 能耗, 网络]
-    for (NSString *pid in _winPid) {
-        NSArray *e = _winPid[pid];
-        if (e.count > idx) sum += [e[idx] doubleValue];
-    }
+    NSInteger idx = (NSInteger)m + 1;   // e = [秒, CPU, 内存, 能耗, 网络]
+    for (NSString *pid in _winPid) sum += ((const double *)_winPid[pid].pointerValue)[idx];
     if (coveredOut) *coveredOut = _winCovered;
     return sum;
 }

@@ -1,4 +1,4 @@
-// 签到中心本地纪录：每个平台独立的 90 天总积分峰值 + 最后一次成功签到/领取日期。
+// 签到中心本地纪录：每个平台独立的窗口内总积分峰值 + 最后一次成功签到/领取日期。
 // 只存余额、日期和事件，不碰 token；每日桶按北京时间自然日切。
 #import <Foundation/Foundation.h>
 #import "credits.h"
@@ -8,7 +8,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface DeskCreditsRecord : NSObject
 @property (nonatomic, assign) double maxBalance;              // <0 = 没有记录
 @property (nonatomic, copy, nullable) NSString *peakDayKey;   // yyyy-MM-dd
-@property (nonatomic, assign) NSInteger coverageDays;         // 窗口内有采样的天数 0..90
+@property (nonatomic, assign) NSInteger coverageDays;         // 窗口内有采样的天数 0..kDeskCreditsRecordWindowDays
 @property (nonatomic, assign) BOOL newHigh;                   // 峰值日就是今天（历史 > 1 天）
 @property (nonatomic, copy) NSArray<NSNumber *> *rail;        // 90 个 DeskCreditsRecordRailFlag
 @property (nonatomic, copy, nullable) NSString *lastCheckInDayKey;

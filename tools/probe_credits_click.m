@@ -79,12 +79,11 @@ int main(void) {
         w.title = @"DeskBoard 签到";
 
         DeskCreditsView *v = [[DeskCreditsView alloc] initWithFrame:NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
-        v.style = DeskStylePlate;
         [v updateCenter:center];
         v.onSlotActivate = ^(DeskCreditsPlatform p) { gActivate++; gLast = [NSString stringWithFormat:@"onSlotActivate(%ld)", (long)p]; };
         v.onSlotCheckNow = ^(DeskCreditsPlatform p) { gCheckNow++; gLast = [NSString stringWithFormat:@"onSlotCheckNow(%ld)", (long)p]; };
         v.onSlotDoubleClick = ^(DeskCreditsPlatform p) { gDblClick++; gLast = [NSString stringWithFormat:@"onSlotDoubleClick(%ld)", (long)p]; };
-        v.onSlotOpenApp = ^(DeskCreditsPlatform p) { gOpened++; gLast = [NSString stringWithFormat:@"onSlotOpenApp(%ld)", (long)p]; };
+        v.onSlotHide = ^(DeskCreditsPlatform p) { gOpened++; gLast = [NSString stringWithFormat:@"onSlotHide(%ld)", (long)p]; };
         w.contentView = v;
         [w orderFrontRegardless];
         Spin(NSApp, 20);
@@ -119,14 +118,14 @@ int main(void) {
         Click(NSApp, w, NSMakePoint(NSMidX(lcTile), NSMidY(lcTile)), @"格子身体");
         BOOL longCatBody = [gLast isEqualToString:@"onSlotActivate(4)"];
         NSRect lcOpen = [v openRectForVerify:4];
-        Click(NSApp, w, NSMakePoint(NSMidX(lcOpen), NSMidY(lcOpen)), @"打开按钮");
-        BOOL longCatOpen = [gLast isEqualToString:@"onSlotOpenApp(4)"];
-        DoubleClick(NSApp, w, NSMakePoint(NSMidX(lcOpen), NSMidY(lcOpen)), @"双击打开按钮");
-        BOOL longCatOpenDouble = [gLast isEqualToString:@"onSlotOpenApp(4)"];
+        Click(NSApp, w, NSMakePoint(NSMidX(lcOpen), NSMidY(lcOpen)), @"关闭按钮");
+        BOOL longCatOpen = [gLast isEqualToString:@"onSlotHide(4)"];
+        DoubleClick(NSApp, w, NSMakePoint(NSMidX(lcOpen), NSMidY(lcOpen)), @"双击关闭按钮");
+        BOOL longCatOpenDouble = [gLast isEqualToString:@"onSlotHide(4)"];
 
         int fail = !(gCheckNow >= 2 && gActivate >= 2 && gOpened == 2
                      && longCatPill && longCatBody && longCatOpen && longCatOpenDouble);
-        printf("\n%s 视图层派发完整：LongCat 药丸/槽体只走刷新回调，打开只走 onSlotOpenApp(4)\n", fail ? "✗" : "✓");
+        printf("\n%s 视图层派发完整：LongCat 药丸/槽体只走刷新回调，右上角关闭只走 onSlotHide(4)\n", fail ? "✗" : "✓");
         [w orderOut:nil];
         return fail ? 1 : 0;
     }

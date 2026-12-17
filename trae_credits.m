@@ -273,6 +273,57 @@ static NSString *TraeISOFromEpoch(NSTimeInterval t) {
     return [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:t]];
 }
 
+// 到期时间统一按北京时间展示，和签到时刻（08:30）对得上。
+static NSString *TraeExpiryText(NSTimeInterval t) {
+    if (t <= 0) return @"—";
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:28800];
+    f.dateFormat = @"MM-dd HH:mm";
+    return [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:t]];
+}
+
+// 每个签到包是一个独立权益包：quota.credits_limit 是总额度，
+// usage.credits_amount 是已消耗，剩余 = 额度 − 已消耗（实测 Σ 与 total_balance 吻合）。
+// expire_time 是秒级时间戳；到期且仍有剩余的包计入「3 天内到期」。
+void DeskTraeApplyEntitlementPacks(id packs, DeskTraeSnapshot *s, NSTimeInterval now) {
+    if (!s) return;
+    s.expiring3dAmount = 0;
+    s.expiring3dNearestAt = 0;
+    s.expiring3dDetail = @"";
+    if (![packs isKindOfClass:[NSArray class]]) return;
+    double expiring = 0;
+    NSTimeInterval nearest = 0;
+    NSMutableArray<NSString *> *details = [NSMutableArray array];
+    for (id item in (NSArray *)packs) {
+        if (![item isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *pack = item;
+        NSDictionary *base = [pack[@"entitlement_base_info"] isKindOfClass:[NSDictionary class]]
+            ? pack[@"entitlement_base_info"] : @{};
+        NSDictionary *quota = [base[@"quota"] isKindOfClass:[NSDictionary class]]
+            ? base[@"quota"] : @{};
+        NSDictionary *usage = [pack[@"usage"] isKindOfClass:[NSDictionary class]]
+            ? pack[@"usage"] : @{};
+        double limit = TraeNumber(quota[@"credits_limit"], 0);
+        double used = TraeNumber(usage[@"credits_amount"], 0);
+        double remain = limit - used;
+        if (remain <= 0) continue;
+        double expire = TraeNumber(pack[@"expire_time"], 0);
+        if (expire > 1e12) expire /= 1000.0;   // 毫秒时间戳兜底
+        if (!DeskCreditsInExpiringWindow(expire, now)) continue;
+        expiring += remain;
+        if (nearest == 0 || expire < nearest) nearest = expire;
+        NSString *name = TraeString(pack[@"display_desc"]) ?: @"";
+        if (!name.length) name = TraeString(pack[@"group_name"]) ?: @"";
+        if (!name.length) name = @"签到奖励";
+        [details addObject:[NSString stringWithFormat:@"%@ %@ · %@ 到期",
+                             name, DeskCreditsFormatPoints(remain), TraeExpiryText(expire)]];
+    }
+    s.expiring3dAmount = expiring;
+    s.expiring3dNearestAt = nearest;
+    s.expiring3dDetail = [details componentsJoinedByString:@" · "];
+}
+
 static NSTimeInterval TraeEpochFromISO(NSString *iso) {
     if (![iso isKindOfClass:[NSString class]] || iso.length == 0) return 0;
     NSISO8601DateFormatter *f = [[NSISO8601DateFormatter alloc] init];
@@ -583,6 +634,7 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
         _total = -1;
         _planTier = @"";
         _dayKey = @"";
+        _expiring3dDetail = @"";
     }
     return self;
 }
@@ -623,6 +675,9 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
     c.lastSyncAt = _lastSyncAt;
     c.lastError = _lastError;
     c.dayKey = _dayKey;
+    c.expiring3dAmount = _expiring3dAmount;
+    c.expiring3dNearestAt = _expiring3dNearestAt;
+    c.expiring3dDetail = _expiring3dDetail;
     return c;
 }
 
@@ -647,6 +702,9 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
     d[@"total"] = @(_total);
     d[@"lastSyncAt"] = @(_lastSyncAt);
     d[@"dayKey"] = _dayKey ?: @"";
+    d[@"exp3d"] = @(_expiring3dAmount);
+    d[@"exp3dAt"] = @(_expiring3dNearestAt);
+    d[@"exp3dDetail"] = _expiring3dDetail ?: @"";
     if (_lastError) d[@"error"] = _lastError;
     return d;
 }
@@ -673,6 +731,9 @@ BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now) {
     s.total = TraeNumber(d[@"total"], -1);
     s.lastSyncAt = TraeNumber(d[@"lastSyncAt"], 0);
     s.dayKey = TraeString(d[@"dayKey"]) ?: @"";
+    s.expiring3dAmount = TraeNumber(d[@"exp3d"], 0);
+    s.expiring3dNearestAt = TraeNumber(d[@"exp3dAt"], 0);
+    s.expiring3dDetail = TraeString(d[@"exp3dDetail"]) ?: @"";
     s.lastError = TraeString(d[@"error"]);
     return s;
 }
@@ -1145,6 +1206,9 @@ BOOL DeskTraeWriteBackRenew(NSString *storagePath, NSDictionary *newAuth,
     s.total = total;
     s.consumed = consumed;
     s.balance = MAX(0.0, total - consumed);
+    // 权益包里带每个签到包的到期时间，72h 窗口的到期积分靠它算。
+    DeskTraeApplyEntitlementPacks(json[@"user_entitlement_pack_list"], s,
+                                  [NSDate date].timeIntervalSince1970);
     return YES;
 }
 
@@ -1351,7 +1415,8 @@ BOOL DeskTraeWriteBackRenew(NSString *storagePath, NSDictionary *newAuth,
 
     NSString *today = DeskCreditsDayKey(now);
     BOOL dayChanged = ![s.dayKey isEqualToString:today];
-    if (!s.hasStatus || dayChanged || s.phase == DeskTraePhaseError || now - s.lastSyncAt > 600) {
+    if (!s.hasStatus || dayChanged || s.phase == DeskTraePhaseError
+        || DeskCreditsRefreshDue(s.lastSyncAt, now, DeskCreditsPlatformTrae)) {
         [self refreshSyncWithBalance:YES error:NULL];
         s = [self.snapshot copy];
     } else if (credsChanged) {
@@ -1361,7 +1426,7 @@ BOOL DeskTraeWriteBackRenew(NSString *storagePath, NSDictionary *newAuth,
 
     if (!DeskTraeShouldAutoClaim(s, now)) return;
     if ([self claimThrottled:now]) return;
-    [self note:@"自动签到：北京时间过了 00:05，今天还没签"];
+    [self note:@"自动签到：北京时间过了 08:30，今天还没签"];
     [self claimSync:NULL];
 }
 

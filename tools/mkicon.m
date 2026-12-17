@@ -137,7 +137,8 @@ int main(int argc, const char *argv[]) {
         DrawIcon(S);
         [NSGraphicsContext restoreGraphicsState];
         NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-        if (![png writeToFile:@(argv[1]) atomically:YES]) {
+        // 非原子写：终端沙箱里原子写（建临时文件再改名）会被系统拒掉，App 运行时不受影响。
+        if (![png writeToFile:@(argv[1]) options:0 error:NULL]) {
             fprintf(stderr, "写不出文件：%s\n", argv[1]);
             return 1;
         }

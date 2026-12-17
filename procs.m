@@ -185,7 +185,8 @@ static NSString *DeskProcHelperRole(NSString *name) {
 }
 
 // "/Applications/Foo.app/Contents/MacOS/Foo …" → "/Applications/Foo.app"
-static NSString *DeskProcAppBundlePath(NSString *path) {
+NSString *DeskProcAppBundlePath(NSString *path) {
+    if (!path.length) return nil;
     NSRange r = [path rangeOfString:@".app/"];
     if (r.location == NSNotFound) return nil;
     return [path substringToIndex:r.location + r.length - 1];
@@ -267,13 +268,41 @@ NSString *DeskProcOriginText(NSString *path) {
     return [@"来自 " stringByAppendingString:DeskProcShortPath(shown)];
 }
 
+NSString *DeskProcAppKey(NSString *name, NSString *path) {
+    NSString *bundle = DeskProcAppBundlePath(path);
+    if (bundle.length) {
+        NSString *app = [[bundle lastPathComponent] stringByDeletingPathExtension];
+        if (app.length) return DeskProcAppDisplayName(app);
+    }
+    // proc_name 只有 16 字节，Helper 的括号角色常被截掉；可执行文件名通常更完整。
+    NSString *exe = path.lastPathComponent;
+    NSString *probe = exe.length > name.length ? exe : name;
+    if (!probe.length) return nil;
+    NSRange hr = [probe rangeOfString:@" Helper"];
+    if (hr.location != NSNotFound && hr.location > 0) {
+        return DeskProcAppDisplayName([probe substringToIndex:hr.location]);
+    }
+    // "Safari Graphics and Media" 这类带角色后缀的，取括号前那段
+    NSRange pr = [probe rangeOfString:@" ("];
+    if (pr.location != NSNotFound && pr.location > 0) probe = [probe substringToIndex:pr.location];
+    return probe.length ? probe : nil;
+}
+
 // 上一拍的累计值。进程会退出/新建，所以按 pid 存，取不到就当新进程（这一拍不给 CPU）。
+// 能耗平滑系数：0.4 ≈ 有效窗口 3 拍（30 秒）。再小就明显滞后，再大就止不住换位。
+static const double kEnergySmoothAlpha = 0.4;
+
 @interface PrevStat : NSObject
 @property (nonatomic, assign) uint64_t cpuTicks;
 @property (nonatomic, assign) uint64_t wakeups;
 @property (nonatomic, assign) uint64_t energyNj;
+@property (nonatomic, assign) double energySmooth;   // 上一拍的平滑功率，<0 = 还没有
 @end
 @implementation PrevStat
+- (instancetype)init {
+    if ((self = [super init])) { _energySmooth = -1; }
+    return self;
+}
 @end
 
 @implementation DeskProc
@@ -422,6 +451,13 @@ static const NSInteger kNetEveryTicks = 2;
     NSMutableDictionary<NSNumber *, NSNumber *> *_prevGPUTime;         // pid -> 累计 GPU 纳秒（多 client 合并）
     double _prevGPUAt;
     double _prevNetAt;
+    // nettop 后台采样：结果连同「采完的时刻」放槽里，下一拍取用。
+    // 主线程不再同步等那个子进程 —— 实测单次 75.7ms，fork+exec 才是大头，nettop 自己只花 0.01s。
+    dispatch_queue_t _netQueue;
+    NSDictionary<NSNumber *, NSArray<NSNumber *> *> *_netReady;
+    double _netReadyAt;
+    BOOL _netInFlight;
+    NSInteger _netGen;   // 同步兜底采过一次之后，在途的那份结果作废，别拿旧时刻算速率
     uint64_t _lastTickAt;
     NSInteger _tick;
     mach_timebase_info_data_t _tb;
@@ -440,6 +476,9 @@ static const NSInteger kNetEveryTicks = 2;
         _prevGPUTime = [NSMutableDictionary dictionary];
         mach_timebase_info(&_tb);
         if (_tb.denom == 0) { _tb.numer = 1; _tb.denom = 1; }
+        _netQueue = dispatch_queue_create("com.hujie.deskboard.nettop", DISPATCH_QUEUE_SERIAL);
+        // 先备一份：第 1 拍就要拿它当基线，这样第一拍也不用在主线程上等 nettop。
+        [self launchNetSample];
     }
     return self;
 }
@@ -447,13 +486,57 @@ static const NSInteger kNetEveryTicks = 2;
 // 刻度 → 纳秒。本机实测 125/3，也就是 1 刻度 ≈ 41.667ns
 - (double)nsPerTick { return (double)_tb.numer / (double)_tb.denom; }
 
+// 后台起一次 nettop。实测单次 75.7ms（fork+exec 是大头，nettop 自己只花 0.01s），
+// 原来每 20 秒把主线程硬阻塞一次；现在起进程和读管道都在串行后台队列上，
+// 结果连同「采完的时刻」放回槽里，下一拍直接取。
+- (void)launchNetSample {
+    NSInteger gen;
+    @synchronized (self) {
+        if (_netInFlight) return;   // 上一份还没回来就不再叠进程
+        _netInFlight = YES;
+        gen = _netGen;
+    }
+    dispatch_async(_netQueue, ^{
+        NSDictionary *r = SampleNettop();
+        double at = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+        @synchronized (self) {
+            self->_netInFlight = NO;
+            if (gen != self->_netGen) return;   // 期间同步兜底采过了，这份作废
+            self->_netReady = r;
+            self->_netReadyAt = at;
+        }
+    });
+}
+
+// 取这一拍要用的 nettop 结果。后台已经采完就直接拿（主线程零等待）；
+// 没采到就同步采一次兜底 —— 只有刚起来就立刻 sample 的场合（校验工具）会走到，
+// 行为和改之前一模一样。兜底之后在途的那份结果作废，免得拿旧时刻算速率。
+- (NSDictionary<NSNumber *, NSArray<NSNumber *> *> *)takeNetSampleAt:(double *)atOut {
+    NSDictionary<NSNumber *, NSArray<NSNumber *> *> *r = nil;
+    double at = 0;
+    @synchronized (self) {
+        r = _netReady;
+        at = _netReadyAt;
+        _netReady = nil;
+        _netReadyAt = 0;
+    }
+    if (!r) {
+        @synchronized (self) { _netGen++; }
+        r = SampleNettop();
+        at = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+    }
+    if (atOut) *atOut = at;
+    return r;
+}
+
 - (NSArray<DeskProc *> *)sample {
     uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     double dt = _lastTickAt ? (now - _lastTickAt) / 1e9 : 0.0;
     _lastTickAt = now;
     _tick++;
     BOOL wantSockets = (_tick % kSocketEveryTicks) == 1;
-    BOOL wantNet = (_tick % kNetEveryTicks) == 1;
+    BOOL wantNet = (_tick % kNetEveryTicks) == 1;      // 消费拍：取后台采好的那份
+    BOOL launchNet = (_tick % kNetEveryTicks) == 0;    // 发起拍：提前一拍起进程，下一拍正好有结果
 
     double nowSec = now / 1e9;
     NSDictionary<NSNumber *, NSDictionary *> *gpuNow = SampleGPUTimes();
@@ -473,8 +556,13 @@ static const NSInteger kNetEveryTicks = 2;
             if (name.length > 0) gpuNames[k] = name;
         }
     }
-    NSDictionary<NSNumber *, NSArray<NSNumber *> *> *netNow = wantNet ? SampleNettop() : nil;
-    double netDt = (wantNet && _prevNetAt > 0) ? nowSec - _prevNetAt : 0.0;
+    // 发起与消费错开一拍：起进程和读管道都在后台队列上，这一拍直接拿上一拍备好的结果。
+    // 两次采样的间隔仍是 20 秒（1、3、5 拍各消费一次），速率窗口和刷新频率都没变。
+    if (launchNet) [self launchNetSample];
+    NSDictionary<NSNumber *, NSArray<NSNumber *> *> *netNow = nil;
+    double netAt = 0;
+    if (wantNet) netNow = [self takeNetSampleAt:&netAt];
+    double netDt = (netNow && _prevNetAt > 0) ? netAt - _prevNetAt : 0.0;
 
     // boottime 一拍只取一次。之前写在进程循环里，567 个可读进程就是 567 次 sysctl，
     // 而它和进程本身无关 —— 纯属把 10 秒一拍的采样成本抬了一个数量级。
@@ -492,7 +580,9 @@ static const NSInteger kNetEveryTicks = 2;
     NSMutableDictionary<NSNumber *, DeskProc *> *fresh = [NSMutableDictionary dictionary];
     NSInteger readable = 0, denied = 0;
     double nsPerTick = [self nsPerTick];
-    uint64_t ticksNow = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    // ri_proc_start_abstime 是 mach absolute 刻度，这里必须同单位。拿 CLOCK_MONOTONIC_RAW 的
+    // 纳秒去减，年龄会被放大 41.67 倍（实测本进程真实 0.003 秒算成 7325 万秒 ≈ 2.3 年）。
+    uint64_t ticksNow = mach_absolute_time();
     double measuredEnergySum = 0;
 
     for (int i = 0; i < n; i++) {
@@ -533,7 +623,14 @@ static const NSInteger kNetEveryTicks = 2;
             // 但实测只有 0.014W，按旧公式会被顶到榜首，而真正的耗电大户（本组件自己）
             // 反而排到第六。计数器回退（重启/首次读）时这一拍按 0，不把负值印出去。
             uint64_t eDelta = ru.ri_energy_nj >= prev.energyNj ? ru.ri_energy_nj - prev.energyNj : 0;
-            p.energy = (double)eDelta / 1e9 / dt;
+            double rawEnergy = (double)eDelta / 1e9 / dt;
+            // 10 秒一拍的瞬时功率噪声有 2.6 倍（实测同一进程 0.0311→0.0544→0.0469→0.0209 W），
+            // 拿它直接排序会让榜首每拍换人（实测 4 拍换了 3 个）。指数平滑把有效窗口拉到
+            // 3 拍左右，标准差约减半，响应仍然是一拍内到位六成。
+            p.energy = prev.energySmooth >= 0
+                ? prev.energySmooth + kEnergySmoothAlpha * (rawEnergy - prev.energySmooth)
+                : rawEnergy;
+            prev.energySmooth = p.energy;
             measuredEnergySum += p.energy;
         } else {
             p.cpu = -1; p.wakeups = -1; p.energy = -1;
@@ -589,14 +686,14 @@ static const NSInteger kNetEveryTicks = 2;
         fresh[k] = p;
     }
 
-    // 只在真正跑了 nettop 的那一拍更新基线；中间几拍保留旧的，
+    // 只在真正拿到 nettop 结果的那一拍更新基线；中间几拍保留旧的，
     // 否则下一次采样会把 20 秒的字节数除以 10 秒，速率虚高 2 倍。
     if (wantNet) {
         if (netNow) {
             NSMutableDictionary *kept = [NSMutableDictionary dictionary];
             for (NSNumber *k in netNow) if (fresh[k]) kept[k] = netNow[k];
             _prevNet = kept;
-            _prevNetAt = nowSec;
+            _prevNetAt = netAt;   // 用那份结果真正采完的时刻，不是这一拍的时刻
         } else {
             // 这一拍没采到就丢掉基线：下次成功时重新起算，不拿几分钟前的差值冒充当前速率
             _prevNet = [NSMutableDictionary dictionary];

@@ -54,7 +54,10 @@ BASE=( -fobjc-arc -mmacosx-version-min=13.0 -isysroot "$SDK"
 build_tools() {
   mkdir -p "$BUILD_DIR/tools"
   clang "${BASE[@]}" -framework AppKit -framework IOKit -framework CoreImage -framework ImageIO -framework SystemConfiguration -framework CoreWLAN -framework QuartzCore \
-        -o "$BUILD_DIR/tools/verify" tools/verify.m palette.m places.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m net_usage.m procs.m monitor_view.m payclock.m holiday_calendar.m model_config.m model_client.m
+        -o "$BUILD_DIR/tools/verify" tools/verify.m palette.m places.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m net_usage.m procs.m monitor_view.m payclock.m holiday_calendar.m wage_benchmark.m oil_price.m model_config.m model_client.m
+  # 局部重绘的像素守恒：局部重绘必须和整卡重画逐像素一致，断言看不出来，只能比像素
+  clang "${BASE[@]}" -framework AppKit -framework IOKit -framework CoreImage -framework ImageIO -framework SystemConfiguration -framework CoreWLAN -framework QuartzCore \
+        -o "$BUILD_DIR/tools/verify_partial_redraw" tools/verify_partial_redraw.m palette.m places.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m net_usage.m procs.m monitor_view.m
   clang "${BASE[@]}" -framework AppKit \
         -o "$BUILD_DIR/tools/dump_window" tools/dump_window.m places.m
   clang "${BASE[@]}" -framework AppKit \
@@ -74,7 +77,7 @@ build_tools() {
         -o "$BUILD_DIR/tools/probe_drag" tools/probe_drag.m history.m procs.m palette.m monitor_view.m desk_art.m backdrop.m quad.m
   # 签到的「点授权没反应」：事件到底进没进视图、药丸和格子各自走哪个回调
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework Security \
-        -o "$BUILD_DIR/tools/probe_credits_click" tools/probe_credits_click.m credits.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m desk_art.m backdrop.m quad.m palette.m
+        -lsqlite3 -o "$BUILD_DIR/tools/probe_credits_click" tools/probe_credits_click.m credits.m credits_view.m exec_status.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m doubao_credits.m desk_art.m backdrop.m quad.m palette.m
   # 活动监视器离屏出图 + 采集层冒烟测试：CLI 看不见桌面，这两件是唯一的肉眼替身
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework IOKit \
         -o "$BUILD_DIR/tools/preview_monitor" tools/preview_monitor.m history.m procs.m palette.m monitor_view.m desk_art.m backdrop.m quad.m
@@ -85,43 +88,74 @@ build_tools() {
         -o "$BUILD_DIR/tools/try_procs" tools/try_procs.m history.m procs.m
   # 签到：CLI 链 Foundation + AppKit（Trae 续期要 NSRunningApplication 判断 IDE 是否在运行）
   clang "${BASE[@]}" -framework Foundation -framework AppKit -framework Security \
-        -o "$BUILD_DIR/tools/try_credits" tools/try_credits.m credits.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m
+        -o "$BUILD_DIR/tools/try_credits" tools/try_credits.m credits.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m doubao_credits.m
   clang "${BASE[@]}" -framework AppKit -framework WebKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework Security \
-        -o "$BUILD_DIR/tools/verify_credits" tools/verify_credits.m credits.m credits_record.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m longcat_login.m desk_art.m backdrop.m quad.m palette.m
+        -lsqlite3 -o "$BUILD_DIR/tools/verify_credits" tools/verify_credits.m credits.m credits_record.m credits_view.m exec_status.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m doubao_credits.m longcat_login.m doubao_login.m desk_art.m backdrop.m quad.m palette.m
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework Security \
-        -o "$BUILD_DIR/tools/preview_credits" tools/preview_credits.m credits.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m desk_art.m backdrop.m quad.m palette.m
+        -lsqlite3 -o "$BUILD_DIR/tools/verify_credits_hide" tools/verify_credits_hide.m credits.m credits_view.m exec_status.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m doubao_credits.m desk_art.m backdrop.m quad.m palette.m
+  # 豆包未签提醒：三档时点 / 去重跨天 / 静默窗 / 卡面脉冲有限时长（纯函数 + 离屏视图）
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework Security \
+        -lsqlite3 -o "$BUILD_DIR/tools/verify_doubao_remind" tools/verify_doubao_remind.m credits.m credits_view.m exec_status.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m doubao_credits.m desk_art.m backdrop.m quad.m palette.m
+  # 豆包未签提醒离屏预览：产品代码渲染未签/已签两态，辅助真机截图看细节
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework Security \
+        -lsqlite3 -o "$BUILD_DIR/tools/preview_doubao_remind" tools/preview_doubao_remind.m credits.m credits_view.m exec_status.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m doubao_credits.m desk_art.m backdrop.m quad.m palette.m
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework Security \
+        -lsqlite3 -o "$BUILD_DIR/tools/preview_credits" tools/preview_credits.m credits.m credits_view.m exec_status.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m doubao_credits.m desk_art.m backdrop.m quad.m palette.m
   # 金钱计数器：规则对账 + 5 相位 × 4 外观离屏出图
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/verify_pay" tools/verify_pay.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m model_config.m model_client.m
+        -o "$BUILD_DIR/tools/verify_pay" tools/verify_pay.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m wage_benchmark.m oil_price.m model_config.m model_client.m
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/preview_pay" tools/preview_pay.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m model_config.m model_client.m
+        -o "$BUILD_DIR/tools/preview_pay" tools/preview_pay.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m wage_benchmark.m oil_price.m model_config.m model_client.m
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/preview_pay_hide" tools/preview_pay_hide.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m model_config.m model_client.m
+        -o "$BUILD_DIR/tools/preview_pay_hide" tools/preview_pay_hide.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m wage_benchmark.m oil_price.m model_config.m model_client.m
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/probe_pay_insets" tools/probe_pay_insets.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m model_config.m model_client.m
-  # 模型配置：预设/掩码/读写往返/0600/请求构造/响应解析断言（不联网）+ CLI 真实链路
+        -o "$BUILD_DIR/tools/preview_pay_claim" tools/preview_pay_claim.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m wage_benchmark.m oil_price.m model_config.m model_client.m
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/verify_disk" tools/verify_disk.m disk_rules.m disk_scan.m disk_ai.m disk_view.m disk_popup.m desk_art.m backdrop.m quad.m palette.m model_config.m model_client.m
+        -o "$BUILD_DIR/tools/probe_pay_insets" tools/probe_pay_insets.m payclock.m pay_view.m desk_art.m backdrop.m quad.m palette.m holiday_calendar.m wage_benchmark.m oil_price.m model_config.m model_client.m
   # 告警解读：边沿检测 / 冷却 / 载荷 / 数字回指 / 禁单位 / 置信度复核 —— 全是纯函数，不联网
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework IOKit -framework CoreWLAN \
         -o "$BUILD_DIR/tools/verify_monitor_ai" tools/verify_monitor_ai.m monitor_alert.m monitor_ai.m monitor_insight.m model_config.m model_client.m monitor_view.m palette.m desk_art.m backdrop.m quad.m procs.m history.m sysmon.m hidtemp.m
   # 告警解读的离屏出图：造一次真实告警 → 真问一次模型 → 面板与通知渲成 PNG
   clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore -framework IOKit -framework CoreWLAN \
         -o "$BUILD_DIR/tools/preview_insight" tools/preview_insight.m monitor_alert.m monitor_ai.m monitor_insight.m model_config.m model_client.m monitor_view.m palette.m desk_art.m backdrop.m quad.m procs.m history.m sysmon.m hidtemp.m
-  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
-        -o "$BUILD_DIR/tools/preview_disk" tools/preview_disk.m disk_view.m disk_popup.m disk_scan.m disk_rules.m desk_art.m backdrop.m quad.m palette.m
-  clang "${BASE[@]}" -framework Foundation \
-        -o "$BUILD_DIR/tools/probe_disk" tools/probe_disk.m disk_rules.m disk_scan.m disk_ai.m model_config.m model_client.m
   clang "${BASE[@]}" -framework Foundation \
         -o "$BUILD_DIR/tools/verify_models" tools/verify_models.m model_config.m model_client.m
+  # Token 用量账本：usage 解析 / 北京时间跨日 / 聚合 / 0600 落盘 / 默认锚点断言（不联网）
+  clang "${BASE[@]}" -framework Foundation \
+        -o "$BUILD_DIR/tools/verify_usage" tools/verify_usage.m usage_store.m places.m
+  # Token 计数卡断言：真的离屏画一遍，查卡面上画出去的字（油价三行 / 过期标注 / 截断）
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
+        -o "$BUILD_DIR/tools/verify_usage_card" tools/verify_usage_card.m usage_view.m usage_store.m oil_price.m holiday_calendar.m wage_benchmark.m model_config.m model_client.m desk_art.m backdrop.m quad.m palette.m
+  # 显示器亮度探针：各私有 API 的真实读数与 IORegistry 背光对照（诊断用，不进断言）
+  clang "${BASE[@]}" -framework AppKit -framework IOKit \
+        -o "$BUILD_DIR/tools/probe_bright" tools/probe_bright.m
+  # 合盖压 0 策略断言：跳变沿/启动拍/水平态纯函数核对（不碰真实背光）
+  clang "${BASE[@]}" -framework AppKit -framework IOKit \
+        -o "$BUILD_DIR/tools/verify_display_state" tools/verify_display_state.m display_state.m
+  # Token 今日明细浮层断言：定位 / 聚合 / 画出去的逐条文案
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
+        -o "$BUILD_DIR/tools/verify_usage_detail" tools/verify_usage_detail.m usage_detail.m usage_store.m desk_art.m palette.m
+  # Token 今日明细浮层离屏预览：读真实账本，由产品代码出图
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
+        -o "$BUILD_DIR/tools/preview_usage_detail" tools/preview_usage_detail.m usage_detail.m usage_store.m desk_art.m palette.m
+  # Token 卡离屏预览：带数字布局的 PNG，不碰真实账本
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
+        -o "$BUILD_DIR/tools/preview_usage" tools/preview_usage.m usage_view.m usage_store.m oil_price.m holiday_calendar.m wage_benchmark.m model_config.m model_client.m desk_art.m backdrop.m quad.m palette.m
+  # Token 卡 × 上海 92 号汽油 集成方案对比预览（设计稿用，四种排布并排出图）
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
+        -o "$BUILD_DIR/tools/preview_usage_oil" tools/preview_usage_oil.m usage_view.m usage_store.m oil_price.m holiday_calendar.m wage_benchmark.m model_config.m model_client.m desk_art.m backdrop.m quad.m palette.m
   clang "${BASE[@]}" -framework Foundation \
         -o "$BUILD_DIR/tools/try_models" tools/try_models.m model_config.m model_client.m
   # 节假日日历：内置表/硬校验/查询口径断言（不联网）
   clang "${BASE[@]}" -framework Foundation \
-        -o "$BUILD_DIR/tools/verify_holidays" tools/verify_holidays.m holiday_calendar.m model_config.m model_client.m
+        -o "$BUILD_DIR/tools/verify_holidays" tools/verify_holidays.m holiday_calendar.m wage_benchmark.m oil_price.m model_config.m model_client.m
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
+        -o "$BUILD_DIR/tools/verify_oil" tools/verify_oil.m oil_price.m model_config.m model_client.m holiday_calendar.m
+  clang "${BASE[@]}" -framework AppKit -framework CoreImage -framework ImageIO -framework QuartzCore \
+        -o "$BUILD_DIR/tools/try_oil" tools/try_oil.m oil_price.m model_config.m model_client.m holiday_calendar.m
   # 节假日 CLI：status/builtin 不联网；sync 真实模型同步（需 Key，写 App 同款缓存）
   clang "${BASE[@]}" -framework Foundation \
-        -o "$BUILD_DIR/tools/try_holidays" tools/try_holidays.m holiday_calendar.m model_config.m model_client.m
+        -o "$BUILD_DIR/tools/try_holidays" tools/try_holidays.m holiday_calendar.m wage_benchmark.m oil_price.m model_config.m model_client.m
   clang "${BASE[@]}" -framework AppKit \
         -o "$BUILD_DIR/tools/mkicon" tools/mkicon.m
 }
@@ -151,24 +185,40 @@ case "${1:-}" in
     ;;
   --check)
     echo "→ 严格编译检查（-Wall -Werror，警告即失败）"
-    clang -fsyntax-only "${BASE[@]}" main.m palette.m places.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m net_usage.m procs.m monitor_view.m monitor_alert.m monitor_ai.m monitor_insight.m credits.m credits_record.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m longcat_login.m payclock.m pay_view.m model_config.m model_client.m holiday_calendar.m disk_rules.m disk_scan.m disk_ai.m disk_view.m disk_popup.m
+    clang -fsyntax-only "${BASE[@]}" main.m palette.m places.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m net_usage.m procs.m monitor_view.m monitor_alert.m monitor_ai.m monitor_insight.m credits.m credits_record.m credits_view.m exec_status.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m doubao_credits.m doubao_quota.m longcat_login.m doubao_login.m payclock.m pay_view.m model_config.m model_client.m usage_store.m usage_view.m usage_detail.m display_state.m holiday_calendar.m wage_benchmark.m oil_price.m
     echo "→ 编译校验工具"
     build_tools
     echo "→ 模型与布局断言"
     "$BUILD_DIR/tools/verify" "$(pwd -P)"
+    echo "→ 局部重绘像素守恒断言"
+    "$BUILD_DIR/tools/verify_partial_redraw"
     echo "→ 签到断言"
     "$BUILD_DIR/tools/verify_credits" "$(pwd -P)"
+    echo "→ 签到单卡隐藏断言"
+    "$BUILD_DIR/tools/verify_credits_hide" "$(pwd -P)"
+    echo "→ 豆包未签提醒断言"
+    "$BUILD_DIR/tools/verify_doubao_remind" "$(pwd -P)"
     echo "→ 金钱计数器断言"
     "$BUILD_DIR/tools/verify_pay" "$(pwd -P)"
-    echo "→ 金钱计数器四边留白实测（五相位 × 四外观）"
+    echo "→ 金钱计数器四边留白实测（五个相位）"
     "$BUILD_DIR/tools/probe_pay_insets" >/dev/null
-    echo "  20 组留白与压线检查通过"
-    echo "→ 模型配置断言"
-    "$BUILD_DIR/tools/verify_disk"
+    echo "  5 组留白与压线检查通过"
+    echo "→ 告警解读断言"
     "$BUILD_DIR/tools/verify_monitor_ai" "$(pwd -P)"
+    echo "→ 模型配置断言"
     "$BUILD_DIR/tools/verify_models" "$(pwd -P)"
+    echo "→ Token 用量账本断言"
+    "$BUILD_DIR/tools/verify_usage"
+    echo "→ Token 计数卡断言"
+    "$BUILD_DIR/tools/verify_usage_card"
+    echo "→ 合盖压 0 策略断言"
+    "$BUILD_DIR/tools/verify_display_state"
+    echo "→ Token 今日明细浮层断言"
+    "$BUILD_DIR/tools/verify_usage_detail"
     echo "→ 节假日日历断言"
     "$BUILD_DIR/tools/verify_holidays"
+    echo "→ 上海 92 号汽油断言"
+    "$BUILD_DIR/tools/verify_oil" "$(pwd -P)"
     exit 0
     ;;
 esac
@@ -182,7 +232,7 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 echo "→ 编译"
 clang "${BASE[@]}" \
       -framework AppKit -framework WebKit -framework CoreGraphics -framework IOKit -framework CoreImage -framework ImageIO -framework SystemConfiguration -framework CoreWLAN -framework QuartzCore -framework Security \
-      -o "$APP/Contents/MacOS/$APP_NAME" main.m palette.m places.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m net_usage.m procs.m monitor_view.m monitor_alert.m monitor_ai.m monitor_insight.m credits.m credits_record.m credits_view.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m longcat_login.m payclock.m pay_view.m model_config.m model_client.m holiday_calendar.m disk_rules.m disk_scan.m disk_ai.m disk_view.m disk_popup.m
+      -lsqlite3 -o "$APP/Contents/MacOS/$APP_NAME" main.m palette.m places.m sysmon.m hidtemp.m backdrop.m quad.m desk_art.m history.m net_usage.m procs.m monitor_view.m monitor_alert.m monitor_ai.m monitor_insight.m credits.m credits_record.m credits_view.m exec_status.m trae_credits.m qoder_credits.m workbuddy_credits.m longcat_credits.m doubao_credits.m doubao_quota.m longcat_login.m doubao_login.m payclock.m pay_view.m model_config.m model_client.m usage_store.m usage_view.m usage_detail.m display_state.m holiday_calendar.m wage_benchmark.m oil_price.m
 
 echo "→ 生成 App 图标"
 build_tools

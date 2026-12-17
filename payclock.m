@@ -160,7 +160,7 @@ NSString *DeskPayScheduleBasisText(DeskPaySchedule schedule) {
         ? [NSString stringWithFormat:@"%@–%@ 冻结", DeskPayTimeText(schedule.breakStartSeconds),
            DeskPayTimeText(schedule.breakEndSeconds)]
         : @"无午休";
-    return [NSString stringWithFormat:@"%@ · %@ · %@ 小时 · 假日带薪", span, lunch,
+    return [NSString stringWithFormat:@"%@ · %@ · %@ 小时 · 假日不计薪", span, lunch,
             PayHoursText(PayEffectiveSeconds(schedule))];
 }
 
@@ -264,31 +264,26 @@ DeskPaySnapshot DeskPayComputeWithSchedule(NSDate *now, double monthlySalary,
     BOOL hol = [holidays isHolidayKey:todayKey];
     BOOL swap = [holidays isSwapWorkdayKey:todayKey];
     BOOL weekdayWork = PayWeekdayIsWorkday(c.weekday);
-    BOOL workday = swap || (weekdayWork && !hol);   // 出勤日
-    BOOL paid = weekdayWork || swap;                // 计薪日（工作日里的假日照薪）
+    BOOL workday = swap || (weekdayWork && !hol);   // 出勤日 = 周一~五非假日 + 调休补班
     s.isHoliday = hol;
     s.isSwapWorkday = swap;
     s.isWorkday = workday;
     s.holidayIndex = hol ? [holidays holidayIndexForKey:todayKey] : -1;
 
     NSInteger totalDays = PayDaysInMonth(year, month, cal);
-    NSInteger totalWorkdays = 0, done = 0, totalPaid = 0, paidDone = 0, holsDone = 0;
+    NSInteger totalWorkdays = 0, done = 0, holsDone = 0;
     for (NSInteger d = 1; d <= totalDays; d++) {
         NSInteger key = DeskDayKey(year, month, d);
         BOOL h = [holidays isHolidayKey:key];
         BOOL sw = [holidays isSwapWorkdayKey:key];
         BOOL wd = PayWeekdayIsWorkday(PayWeekdayForDay(year, month, d, cal));
         if (sw || (wd && !h)) { totalWorkdays++; if (d < day) done++; }
-        if (wd || sw) { totalPaid++; if (d < day) paidDone++; }
         if (h && d < day) holsDone++;
     }
     if (totalWorkdays <= 0) totalWorkdays = 1;   // 防御除零；正常月份不会走到
-    if (totalPaid <= 0) totalPaid = 1;
     s.totalWorkdays = totalWorkdays;
     s.workdaysDone = done;
     s.workdayIndex = workday ? done + 1 : 0;
-    s.totalPaidDays = totalPaid;
-    s.paidDaysDone = paidDone;
     s.holidaysDone = holsDone;
 
     // 今年：出勤口径（卡面展示用）
@@ -308,7 +303,7 @@ DeskPaySnapshot DeskPayComputeWithSchedule(NSDate *now, double monthlySalary,
     s.yearTotalWorkdays = yearTotal;
     s.yearWorkdaysDone = yearDone;
     s.yearWorkdayIndex = workday ? yearDone + 1 : yearDone;
-    s.dailyPay = monthlySalary / (double)totalPaid;
+    s.dailyPay = monthlySalary / (double)totalWorkdays;
     s.hourlyPay = s.dailyPay / (effectiveSeconds / 3600.0);
     s.effectiveSeconds = effectiveSeconds;
     s.schedule = schedule;
@@ -329,8 +324,8 @@ DeskPaySnapshot DeskPayComputeWithSchedule(NSDate *now, double monthlySalary,
     }
 
     // 今日有效累计按配置窗口计算，午休冻结，下班封顶。
-    // 工作日假日与出勤日同一窗口（带薪逐秒）；周末假日不计。
-    BOOL accrues = paid && (workday || hol);
+    // 只有出勤日进账：法定假日落工作日或周末一律不计。
+    BOOL accrues = workday;
     double elapsed = 0;
     if (accrues) {
         if (sod <= schedule.startSeconds) {
@@ -352,7 +347,7 @@ DeskPaySnapshot DeskPayComputeWithSchedule(NSDate *now, double monthlySalary,
 
     s.todayProgress = elapsed / effectiveSeconds;
     s.todayEarned = s.dailyPay * s.todayProgress;
-    s.totalEarned = (double)paidDone * s.dailyPay + s.todayEarned;
+    s.totalEarned = (double)done * s.dailyPay + s.todayEarned;
     s.yearEarned = (double)(month - 1) * monthlySalary + s.totalEarned;
     s.monthProgress = s.totalEarned / monthlySalary;
 
@@ -401,6 +396,16 @@ BOOL DeskPayParseSalaryInput(NSString *input, double *outValue, NSError **err) {
     }
     if (outValue) *outValue = v;
     return YES;
+}
+
+NSUInteger DeskPayRollClaimMask(NSUInteger mask, NSInteger fromAbs, NSInteger toAbs) {
+    if (fromAbs <= 0) return mask;
+    NSInteger k = toAbs - fromAbs;
+    if (k >= 12 || k <= -12) return 0;
+    // bit i = 距窗口末端 i 个月。末端前移（前进）时，已领态向更大 i 平移（<<k），最早月滑出丢弃；
+    // 末端回退（回拨）时向更小 i 平移（>>k），最新月滑出丢弃。
+    if (k > 0) return (NSUInteger)(((unsigned long long)mask << k) & 0xFFFULL);
+    return (NSUInteger)((unsigned long long)mask >> (-k));
 }
 
 NSString *DeskPayMoneyText(double v) {

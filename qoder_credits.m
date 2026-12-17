@@ -896,7 +896,7 @@ BOOL DeskQoderShouldAutoClaim(DeskQoderSnapshot *s, NSTimeInterval now) {
         s = [self.snapshot copy];
     }
     if (!s.hasStatus || s.phase == DeskQoderPhaseError || s.tokenInvalid
-        || now - s.lastSyncAt > 600) {
+        || DeskCreditsRefreshDue(s.lastSyncAt, now, DeskCreditsPlatformQoder)) {
         [self refreshSyncWithBalance:YES error:NULL];
         s = [self.snapshot copy];
     }

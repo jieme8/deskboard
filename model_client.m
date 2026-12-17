@@ -188,7 +188,143 @@ NSTimeInterval DeskModelRetryAfter(NSData *data) {
     return (v > 0 && v <= 60) ? v : 0;
 }
 
+// —— Anthropic Messages 通道（服务端联网搜索）——
+// 端点从 route.baseURL 推导：去掉尾部 /v1 再拼 /anthropic/v1/messages，
+// 国内/国际接入点自动对上（同一家厂商两个域名，路径结构一样）。
+static NSString *DeskModelAnthropicRoot(DeskModelRoute *route) {
+    NSString *b = route.baseURL ?: @"";
+    while ([b hasSuffix:@"/"]) b = [b substringToIndex:b.length - 1];
+    if ([b hasSuffix:@"/v1"]) b = [b substringToIndex:b.length - 3];
+    return b;
+}
+
+NSURLRequest *DeskModelChatRequestAnthropic(DeskModelRoute *route,
+                                            NSArray<NSDictionary *> *messages,
+                                            NSInteger maxTokens,
+                                            NSTimeInterval timeout,
+                                            BOOL webSearch) {
+    NSURL *url = [NSURL URLWithString:[DeskModelAnthropicRoot(route)
+                                 stringByAppendingString:@"/anthropic/v1/messages"]];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.HTTPMethod = @"POST";
+    req.timeoutInterval = timeout > 0 ? timeout : 60;
+    // Anthropic 兼容端点用 x-api-key + anthropic-version，不是 Authorization: Bearer。
+    [req setValue:route.apiKey forHTTPHeaderField:@"x-api-key"];
+    [req setValue:@"2023-06-01" forHTTPHeaderField:@"anthropic-version"];
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    // 这套接口没有 system 角色：system 提示要提到 body 顶层，其余消息原样带走。
+    NSMutableArray *msgs = [NSMutableArray array];
+    NSMutableArray *systemParts = [NSMutableArray array];
+    for (NSDictionary *m in messages) {
+        NSString *role = [m[@"role"] isKindOfClass:[NSString class]] ? m[@"role"] : @"user";
+        NSString *content = [m[@"content"] isKindOfClass:[NSString class]] ? m[@"content"] : @"";
+        if ([role isEqualToString:@"system"]) {
+            if (content.length) [systemParts addObject:content];
+            continue;
+        }
+        [msgs addObject:@{ @"role": role, @"content": content }];
+    }
+    NSMutableDictionary *body = [@{ @"model": route.model,
+                                    @"messages": msgs,
+                                    @"max_tokens": @(MAX(1, maxTokens)),
+                                    @"stream": @NO } mutableCopy];
+    if (systemParts.count) body[@"system"] = [systemParts componentsJoinedByString:@"\n\n"];
+    if (webSearch) {
+        // Server Tool：模型在厂商服务器上自己联网搜，一次请求内完成，我们只读最终正文。
+        body[@"tools"] = @[ @{ @"type": @"web_search_20250305", @"name": @"web_search" } ];
+    }
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+    return req;
+}
+
+NSString *DeskModelParseAnthropicResponse(NSData *data, NSInteger httpStatus,
+                                           NSError *_Nullable *_Nullable err) {
+    NSDictionary *json = nil;
+    if (data.length) {
+        id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        if ([parsed isKindOfClass:[NSDictionary class]]) json = parsed;
+    }
+    NSString *serverMsg = json ? DeskModelServerMessage(json) : nil;
+    if (httpStatus == 401 || httpStatus == 403) {
+        if (err) *err = DeskModelErr(DeskModelClientErrorUnauthorized,
+            [NSString stringWithFormat:@"API Key 无效或已过期（HTTP %ld）%@", (long)httpStatus,
+             serverMsg.length ? [@"：" stringByAppendingString:serverMsg] : @""]);
+        return nil;
+    }
+    if (httpStatus == 429) {
+        if (err) *err = DeskModelErr(DeskModelClientErrorRateLimited,
+            [NSString stringWithFormat:@"请求频率超限（HTTP 429）%@",
+             serverMsg.length ? [@"：" stringByAppendingString:serverMsg] : @"，请稍后重试"]);
+        return nil;
+    }
+    if (httpStatus == 503) {
+        if (err) *err = DeskModelErr(DeskModelClientErrorHTTP,
+            [NSString stringWithFormat:@"服务繁忙（HTTP 503）%@",
+             serverMsg.length ? [@"：" stringByAppendingString:serverMsg] : @"，请稍后重试"]);
+        return nil;
+    }
+    if (httpStatus != 200) {
+        if (err) *err = DeskModelErr(DeskModelClientErrorHTTP,
+            [NSString stringWithFormat:@"服务返回 HTTP %ld%@", (long)httpStatus,
+             serverMsg.length ? [@"：" stringByAppendingString:serverMsg] : @""]);
+        return nil;
+    }
+    if (!json) {
+        if (err) *err = DeskModelErr(DeskModelClientErrorBadResponse, @"响应不是合法 JSON");
+        return nil;
+    }
+    // MiniMax 在 HTTP 200 里也可能塞 base_resp 非 0（1004 鉴权失败 / 1002 限流）。
+    NSDictionary *br = [json[@"base_resp"] isKindOfClass:[NSDictionary class]] ? json[@"base_resp"] : nil;
+    NSInteger brCode = [br[@"status_code"] isKindOfClass:[NSNumber class]] ? [br[@"status_code"] integerValue] : 0;
+    if (brCode != 0) {
+        NSString *msg = serverMsg.length ? serverMsg : @"未知错误";
+        if (brCode == 1004) {
+            if (err) *err = DeskModelErr(DeskModelClientErrorUnauthorized,
+                [@"API Key 无效或已过期：" stringByAppendingString:msg]);
+        } else if (brCode == 1002) {
+            if (err) *err = DeskModelErr(DeskModelClientErrorRateLimited,
+                [@"请求频率超限：" stringByAppendingString:msg]);
+        } else {
+            if (err) *err = DeskModelErr(DeskModelClientErrorHTTP,
+                [NSString stringWithFormat:@"服务返回错误 %ld：%@", (long)brCode, msg]);
+        }
+        return nil;
+    }
+    NSArray *blocks = [json[@"content"] isKindOfClass:[NSArray class]] ? json[@"content"] : nil;
+    if (!blocks.count) {
+        if (err) *err = DeskModelErr(DeskModelClientErrorBadResponse, @"响应缺少 content");
+        return nil;
+    }
+    // content 里既有「我去搜一下」的前言（text 块），也有最终答案（也是 text 块）——
+    // 取最后一个非空 text 块，别取第一个。thinking / server_tool_use / 搜索结果块都跳过。
+    NSString *lastText = nil;
+    for (NSDictionary *b in blocks) {
+        if (![b isKindOfClass:[NSDictionary class]]) continue;
+        if (![b[@"type"] isEqualToString:@"text"]) continue;
+        NSString *t = [b[@"text"] isKindOfClass:[NSString class]] ? b[@"text"] : nil;
+        if (t.length) lastText = t;
+    }
+    if (lastText.length) return lastText;
+    // 一个 text 块都没有：可能是思考吃满预算、也可能只回前言。结构合法、正文当空串交回去，
+    // 调用方按「空回复回落本地」处理（测试连接也算连上）。
+    return @"";
+}
+
 @implementation DeskModelClient
+
+// Token 用量上报 sink。只持有一个 block（后设覆盖先设），不引入任何新依赖：
+// model_client 不知道账本的存在，只把原始响应交给接方 —— verify_models 的链接表不动。
+static void (^sDeskUsageReport)(NSData *, NSString *, NSString *, NSString *, BOOL) = nil;
++ (void)setUsageReport:(void (^)(NSData *, NSString *, NSString *, NSString *, BOOL))report {
+    sDeskUsageReport = [report copy];
+}
++ (void)reportUsageForData:(NSData *)data model:(NSString *)model
+                  provider:(NSString *)provider source:(NSString *)source ok:(BOOL)ok {
+    if (sDeskUsageReport) {
+        sDeskUsageReport(data ?: [NSData data], model ?: @"", provider ?: @"",
+                         source.length ? source : @"模型调用", ok);
+    }
+}
 
 + (NSURLSession *)session {
     static NSURLSession *s;
@@ -202,17 +338,50 @@ NSTimeInterval DeskModelRetryAfter(NSData *data) {
     return s;
 }
 
+// 带来源标签的变体：source 只在账本上报时用，绝不拼进 messages 或请求体。
 + (void)chatWithRoute:(DeskModelRoute *)route
              messages:(NSArray<NSDictionary *> *)messages
             maxTokens:(NSInteger)maxTokens
+               source:(NSString *)source
            completion:(void (^)(NSString *_Nullable, NSError *_Nullable))completion {
-    [self chatWithRoute:route messages:messages maxTokens:maxTokens timeout:0 completion:completion];
+    [self chatWithRoute:route messages:messages maxTokens:maxTokens timeout:0
+                 source:source completion:completion];
 }
 
 + (void)chatWithRoute:(DeskModelRoute *)route
              messages:(NSArray<NSDictionary *> *)messages
             maxTokens:(NSInteger)maxTokens
              timeout:(NSTimeInterval)timeout
+               source:(NSString *)source
+           completion:(void (^)(NSString *_Nullable, NSError *_Nullable))completion {
+    [self chatWithRoute:route messages:messages maxTokens:maxTokens timeout:timeout
+              webSearch:NO source:source completion:completion];
+}
+
++ (void)chatWithRoute:(DeskModelRoute *)route
+             messages:(NSArray<NSDictionary *> *)messages
+            maxTokens:(NSInteger)maxTokens
+           completion:(void (^)(NSString *_Nullable, NSError *_Nullable))completion {
+    [self chatWithRoute:route messages:messages maxTokens:maxTokens timeout:0
+                 source:nil completion:completion];
+}
+
++ (void)chatWithRoute:(DeskModelRoute *)route
+             messages:(NSArray<NSDictionary *> *)messages
+            maxTokens:(NSInteger)maxTokens
+             timeout:(NSTimeInterval)timeout
+           completion:(void (^)(NSString *_Nullable, NSError *_Nullable))completion {
+    [self chatWithRoute:route messages:messages maxTokens:maxTokens timeout:timeout
+                 source:nil completion:completion];
+}
+
+// 内部主入口（含 webSearch）：source 一路透传到 sendRoute → 重试递归 → sink。
++ (void)chatWithRoute:(DeskModelRoute *)route
+             messages:(NSArray<NSDictionary *> *)messages
+            maxTokens:(NSInteger)maxTokens
+             timeout:(NSTimeInterval)timeout
+           webSearch:(BOOL)webSearch
+               source:(NSString *)source
            completion:(void (^)(NSString *_Nullable, NSError *_Nullable))completion {
     if (!route) {
         NSError *err = DeskModelErr(DeskModelClientErrorNotConfigured, @"默认模型未配置 API Key");
@@ -221,7 +390,18 @@ NSTimeInterval DeskModelRetryAfter(NSData *data) {
     }
     [self sendRoute:route messages:messages maxTokens:maxTokens timeout:timeout
             attempt:0 overloadUntil:[NSDate dateWithTimeIntervalSinceNow:kDeskModelOverloadBudgetChat]
-        maxPower:NO completion:completion];
+        maxPower:NO webSearch:webSearch source:source completion:completion];
+}
+
+// 旧 webSearch 入口保留（旧调用方不传 source，记"模型调用"）。
++ (void)chatWithRoute:(DeskModelRoute *)route
+             messages:(NSArray<NSDictionary *> *)messages
+            maxTokens:(NSInteger)maxTokens
+             timeout:(NSTimeInterval)timeout
+           webSearch:(BOOL)webSearch
+           completion:(void (^)(NSString *_Nullable, NSError *_Nullable))completion {
+    [self chatWithRoute:route messages:messages maxTokens:maxTokens timeout:timeout
+              webSearch:webSearch source:nil completion:completion];
 }
 
 // 429 限流：最多试 3 次，按 retry_after 退避（封顶 5s）。
@@ -239,10 +419,14 @@ static const NSTimeInterval kDeskModelOverloadBudgetTest = 75.0;
           attempt:(NSInteger)attempt
     overloadUntil:(NSDate *)overloadUntil
         maxPower:(BOOL)maxPower
+       webSearch:(BOOL)webSearch
+          source:(NSString *)source
        completion:(void (^)(NSString *_Nullable, NSError *_Nullable))completion {
     NSURLRequest *req = maxPower
         ? DeskModelChatRequestMaxPower(route, messages, maxTokens, timeout)
-        : DeskModelChatRequestWithTimeout(route, messages, maxTokens, timeout);
+        : (webSearch
+           ? DeskModelChatRequestAnthropic(route, messages, maxTokens, timeout, YES)
+           : DeskModelChatRequestWithTimeout(route, messages, maxTokens, timeout));
     NSURLSessionDataTask *task = [[self session] dataTaskWithRequest:req
         completionHandler:^(NSData *data, NSURLResponse *resp, NSError *transportErr) {
         void (^done)(NSString *, NSError *) = ^(NSString *text, NSError *err) {
@@ -264,7 +448,7 @@ static const NSTimeInterval kDeskModelOverloadBudgetTest = 75.0;
                            dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                 [self sendRoute:route messages:messages maxTokens:maxTokens timeout:timeout
                         attempt:attempt + 1 overloadUntil:overloadUntil maxPower:maxPower
-                        completion:completion];
+                     webSearch:webSearch source:source completion:completion];
             });
             return;
         }
@@ -283,14 +467,22 @@ static const NSTimeInterval kDeskModelOverloadBudgetTest = 75.0;
                                    dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                         [self sendRoute:route messages:messages maxTokens:maxTokens timeout:timeout
                                 attempt:attempt + 1 overloadUntil:overloadUntil maxPower:maxPower
-                                completion:completion];
+                             webSearch:webSearch source:source completion:completion];
                     });
                     return;
                 }
             }
         }
         NSError *err = nil;
-        NSString *text = DeskModelParseChatResponse(data, status, &err);
+        // 解析要和请求走同一个协议：Anthropic 通道回的是 content 块，不是 choices。
+        NSString *text = webSearch ? DeskModelParseAnthropicResponse(data, status, &err)
+                                   : DeskModelParseChatResponse(data, status, &err);
+        // Token 上报：最终响应（成功或失败）记一次；中间的 429/503 重试在上面已 return，不会到这里。
+        if (sDeskUsageReport) {
+            sDeskUsageReport(data ?: [NSData data], route.model ?: @"",
+                             route.providerName ?: @"", source.length ? source : @"模型调用",
+                             err == nil);
+        }
         done(text, err);
     }];
     [task resume];
@@ -314,7 +506,7 @@ static const NSTimeInterval kDeskModelOverloadBudgetTest = 75.0;
     NSInteger budget = route.maxOutputTokens > 0 ? route.maxOutputTokens : 512;
     [self sendRoute:route messages:msgs maxTokens:budget timeout:90.0 attempt:0
         overloadUntil:[NSDate dateWithTimeIntervalSinceNow:kDeskModelOverloadBudgetTest]
-        maxPower:YES
+        maxPower:YES webSearch:NO source:@"测试连接"
          completion:^(NSString *text, NSError *err) {
         if (err) { completion(NO, @"", err); return; }
         NSTimeInterval ms = -t0.timeIntervalSinceNow * 1000;

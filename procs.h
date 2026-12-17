@@ -56,3 +56,11 @@ NSString *DeskProcExecutablePath(pid_t pid);
 NSString *DeskProcIntroText(NSString *name, NSString *path);
 // 出处：App 包路径或可执行文件全路径，家目录缩成 ~，已带「来自 」前缀
 NSString *DeskProcOriginText(NSString *path);
+
+// —— App 归因（告警解读的「谁造成的」用）——
+// 把一个进程归到它所属的 App：优先按可执行路径里的 .app 包名，
+// 退回进程名里 " Helper" 之前那段（Google Chrome Helper (Renderer) → Google Chrome）。
+// 认不出来就返回 nil —— 归不了因的进程不参与聚合，别硬凑一个 App 名。
+NSString *DeskProcAppKey(NSString *name, NSString *path);
+// "/Applications/Foo.app/Contents/MacOS/Foo" → "/Applications/Foo.app"；不在 App 包里返回 nil。
+NSString *DeskProcAppBundlePath(NSString *path);

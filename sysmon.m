@@ -418,8 +418,10 @@ static void ReadLoad(DeskStats *s) {
     // 5 秒一拍照做会把主线程吃掉一成多；温度变化以分钟计，缓存 15 秒完全够。
     s.thermal = [NSProcessInfo processInfo].thermalState;
     if (_tempAt == 0 || now - _tempAt >= 15.0) {
-        _cpuTemp = DeskReadCPUTemp();
-        _ssdTemp = DeskReadSSDTemp();
+        double cpuT = -1, ssdT = -1;
+        DeskReadTemps(&cpuT, &ssdT);
+        _cpuTemp = cpuT;
+        _ssdTemp = ssdT;
         _tempAt = now;
     }
     s.cpuTemp = _cpuTemp;

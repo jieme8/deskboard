@@ -1,6 +1,6 @@
 #import "credits_record.h"
 
-static const NSInteger kRecordWindowDays = 90;
+// 窗口天数统一由 credits.h 暴露，定义见 credits.m（所有工具链都链接）。
 
 @implementation DeskCreditsRecord
 
@@ -44,14 +44,15 @@ static NSString *DeskRecordPlatformKey(DeskCreditsPlatform p) {
         case DeskCreditsPlatformWorkBuddy: return @"workbuddy";
         case DeskCreditsPlatformQoder: return @"qoder";
         case DeskCreditsPlatformLongCat: return @"longcat";
+        case DeskCreditsPlatformDoubao: return @"doubao";
     }
     return @"minimax";
 }
 
 static NSArray<NSString *> *DeskRecordWindowKeys(NSTimeInterval now) {
     NSTimeInterval todayStart = DeskCreditsDayStart(now);
-    NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:kRecordWindowDays];
-    for (NSInteger i = kRecordWindowDays - 1; i >= 0; i--) {
+    NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:kDeskCreditsRecordWindowDays];
+    for (NSInteger i = kDeskCreditsRecordWindowDays - 1; i >= 0; i--) {
         [keys addObject:DeskCreditsDayKey(todayStart - (NSTimeInterval)i * 86400.0)];
     }
     return keys;
@@ -220,8 +221,8 @@ static BOOL DeskRecordDayKeyLooksValid(NSString *key) {
         [e.days removeAllObjects];
         e.lastCheckInDayKey = nil;
         e.lastCheckInAmount = -1;
-        [self log:@"%@ 账号变化，90 天记录从今天重新开始",
-         DeskRecordPlatformKey(p)];
+        [self log:@"%@ 账号变化，%ld 天记录从今天重新开始",
+         DeskRecordPlatformKey(p), (long)kDeskCreditsRecordWindowDays];
     }
     [self save];
     return hadOld;

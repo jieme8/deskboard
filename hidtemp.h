@@ -7,3 +7,5 @@
 double DeskReadCPUTemp(void);
 // SSD（NAND 通道）温度，读不到返回 -1
 double DeskReadSSDTemp(void);
+// 一次扫完 CPU / SSD 两路（共用已缓存的传感器服务表，避免各枚举一遍 IOHID）
+void DeskReadTemps(double *cpuOut, double *ssdOut);

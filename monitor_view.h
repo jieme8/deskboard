@@ -16,7 +16,7 @@ extern const CGFloat kMonitorViewHeight;
 // 简略模式：和系统状态卡同尺寸，2×2 四格、每榜只留第 1 名。
 extern const CGFloat kMonitorViewCompactWidth;
 extern const CGFloat kMonitorViewCompactHeight;
-// 竖排模式：四榜 1×4，每榜 2 名，288×570；网络卡额外加高 36pt。
+// 竖排模式：四榜 1×4，每榜 1 名（消耗最高，2026-12-14 由 2 名改 1 名），288×570；网络卡额外加高 36pt。
 // 加 GPU 榜是五卡 288×699；竖排 + 简略是 272×268 的四格 1×4。
 extern const CGFloat kMonitorViewVerticalWidth;
 extern const CGFloat kMonitorViewVerticalHeight;
@@ -30,7 +30,7 @@ typedef NS_ENUM(NSInteger, DeskMonitorMetric) {
     DeskMonitorMetricMemory,
     DeskMonitorMetricEnergy,
     DeskMonitorMetricNetwork,
-    DeskMonitorMetricGPU,      // 竖排第五张榜：只有 GPU 总量 + 前 2 名进程
+    DeskMonitorMetricGPU,      // 竖排第五张榜：只有 GPU 总量 + 消耗最高的 1 名进程
 };
 
 // 总量临界条配置：每指标两道临界（占分母百分比 0~100）+ 能耗/网络的参考分母。
@@ -79,6 +79,11 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 @property (nonatomic, assign) NSInteger gpuCores;          // 0 = 未知
 @property (nonatomic, assign) double gpuMemInUse;          // 字节，<0 未知（悬停用）
 @property (nonatomic, assign) double gpuMemAlloc;          // 字节，<0 未知（悬停用）
+// 卡尾磁盘容量子卡（44pt）：同一拍从 DeskStats 注入，读写首拍 -1 = 未知不印假 0。
+@property (nonatomic, assign) double diskUsedBytes;
+@property (nonatomic, assign) double diskTotalBytes;
+@property (nonatomic, assign) double diskReadRate;    // 字节/秒，<0 未知
+@property (nonatomic, assign) double diskWriteRate;   // 字节/秒，<0 未知
 - (void)updateSystemStats:(DeskStats *)stats;
 @property (nonatomic, assign) DeskTotalConfig totalConfig;   // 临界阈值 + 参考分母（菜单可调、存档）
 @property (nonatomic, assign) BOOL showTotals;               // 卡面内置临界条开关，默认开
@@ -88,11 +93,10 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 - (DeskTotalState)totalStateForMetric:(NSInteger)m;
 - (NSRect)totalBarRectInQuad:(NSRect)q;
 @property (nonatomic, assign) BOOL drawSuppressed;    // 被应用窗口完全盖住：照收数据，但不画、不启帧表
-@property (nonatomic, assign) DeskStyle style;
 @property (nonatomic, assign, getter=isCompact) BOOL compact;   // 简略模式：272×142，每榜 1 行
-@property (nonatomic, assign, getter=isVertical) BOOL vertical; // 竖排模式：四榜 1×4，每榜 2 名
-@property (nonatomic, assign, getter=isGPUShown) BOOL showGPU;     // 竖排 2 名时是否插 GPU 榜（默认 YES）
-// 当前板内实际画几行（简略 1 / 竖排 2 / 横排完整 4 / GPU 2）。命中测试和校验共用。
+@property (nonatomic, assign, getter=isVertical) BOOL vertical; // 竖排模式：四榜 1×4，每榜 1 名
+@property (nonatomic, assign, getter=isGPUShown) BOOL showGPU;     // 竖排 1 名时是否插 GPU 榜（默认 YES）
+// 当前板内实际画几行（简略 1 / 竖排 1 / 横排完整 4 / GPU 1）。命中测试和校验共用。
 - (NSInteger)rowsPerBoard;
 - (NSInteger)rowsForMetric:(NSInteger)m;
 - (BOOL)gpuVisible;
@@ -108,6 +112,13 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 - (NSRect)alertLampRectForMetric:(NSInteger)m compact:(BOOL)compact;
 // 这一帧是否真的有新像素（呼吸灯只在相位跳档时需要，≈20fps 而不是 60fps）
 - (BOOL)needsDisplayNow;
+// 这一帧真正要重画的区域（空数组 = 没有）：只有正在呼吸的告警象限、还在长的条所在的象限、
+// 卡尾子卡。按区域分开给，不合并成包围盒 —— 象限 + 卡尾子卡一合并就是整张卡，等于没省。
+- (NSArray<NSValue *> *)pendingRedrawRects;
+// 按 pendingRedrawRects 标脏（不刷整张卡）；被盖住时不叫醒帧表，和 setNeedsDisplay: 的约束一致。
+- (void)invalidatePendingRedraw;
+// 校验口：把某一格条子拨离目标值，逼出缓动那条路径（updateRows: 现在直接落位，走不到）。
+- (void)setCellFractionForVerify:(double)frac metric:(NSInteger)m row:(NSInteger)r;
 @property (nonatomic, assign) BOOL locked;           // 全局锁定：整块不吃拖动，双击/悬停照旧
 @property (nonatomic, copy) void (^onLog)(NSString *message);
 @property (nonatomic, copy) void (^onUserMove)(void);
@@ -119,6 +130,9 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 @property (nonatomic, copy, nullable) double (^historyForPid)(pid_t pid, DeskHistMetric m, double *covered);
 // 单个进程的 12h 网络累计（网络每一行的第三列用）
 @property (nonatomic, copy, nullable) double (^historyTotalForPid)(pid_t pid, double *covered);
+// 整机某个指标的 12h 平均。能耗那一行的「12h 占比」分母必须用它，不能拿当前这一拍的
+// 合计去比 12h 的平均 —— 分子分母不同源，安静时会被 MonShare 悄悄顶到 100%。
+@property (nonatomic, copy, nullable) double (^historySystemForMetric)(DeskHistMetric m, double *covered);
 //// 悬停某个进程：main.m 据此开/收卡外浮层。pid < 0 = 移开。
 // 连着那一格的 12 小时平均值和"窗口内真正记录到的秒数"一起给出去 —— 浮层要显示精确数字，
 // 而只有视图缓存着它（换拍算一次），别让 main.m 再回头问视图要格号。
@@ -131,8 +145,6 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 // 塞假数据给预览/校验工具用，不碰真实系统
 - (instancetype)initWithRows:(NSArray<DeskProc *> *)rows;
 - (void)updateRows:(NSArray<DeskProc *> *)rows;
-// 离屏渲染时没有真窗口，告诉它"你在这块屏幕的这个位置"，采样壁纸才对得上
-- (void)setStandInScreenRect:(NSRect)r;
 // 校验/预览工具用：直接摆出悬停态
 - (void)applyPreviewHover:(NSInteger)metric row:(NSInteger)row;
 - (NSRect)rowRectAtMetric:(NSInteger)metric row:(NSInteger)row in:(NSRect)b;
@@ -175,6 +187,8 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 - (NSString *)valueTextFor:(DeskProc *)p metric:(NSInteger)m;
 // 能耗那一榜的分母（全部进程能耗分之和）。浮层和榜头、每行共用它，别各算各的。
 - (double)energyShareTotal;
+// 能耗「12h 占比」的分母：整机 12h 平均瓦。和 energyShareTotal 分属两把尺，别混用。
+- (double)energyShareTotal12h;
 
 #pragma mark - 调角模式（和卡片面板同一条路）
 // 变形时整张组件先画成正的、烘成位图，再按四角投影；没变形时走实时绘制，文字才是原生清晰度。
@@ -203,8 +217,16 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 // 只给校验用：素材源本体。变形态画的是它烘出来的位图，凡是"读数依赖的数"没拷过去，
 // 位图上就是另一个值（能耗占比曾经就差点全印 0%，因为分母没跟着过桥），所以得过这道。
 - (nullable DeskMonitorView *)flatSourceForVerify;
+// 卡尾磁盘子卡校验口：矩形 / 已用占比 / 状态 / 文本 / 读写哨兵，几何断言用。
+- (NSRect)diskStripRectForVerify;
+- (double)diskUsedFractionForVerify;
+- (DeskTotalState)diskStateForVerify;
+- (NSString *)diskTextForVerify;
+- (NSString *)diskRateTextForVerify;
 - (void)tick:(double)dt;
 - (BOOL)needsRedraw;
+// 真正需要 60fps 的只有条子缓动这类短过渡；告警呼吸 1.6s/32 档 ≈20fps，20fps 表就够。
+- (BOOL)needsHighFrameRate;
 
 @end
 
@@ -226,6 +248,8 @@ NSString *DeskTotalTickText(NSInteger metric, double pct, DeskTotalConfig cfg);
 @property (nonatomic, assign) double netOutRate;  // 字节/秒；<0 未知
 // 能耗占比的分母，由组件本体喂进来（同一拍算好的 _energyTotal），浮层不再自己求和
 @property (nonatomic, assign) double energyTotal;
+// 能耗「12h 占比」的分母（整机 12h 平均瓦），同样由组件本体喂进来
+@property (nonatomic, assign) double histEnergyTotal;
 // 悬停那一格的 12 小时平均（同一指标）与窗口内真正记录到的秒数
 @property (nonatomic, assign) double histAvg;
 @property (nonatomic, assign) double histCovered;

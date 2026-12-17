@@ -46,6 +46,11 @@ int main(void) {
         Check(DeskHolidayCalendarValid(c27, NULL), @"2027 内置表过硬校验");
         Check(DeskHolidayBuiltinCalendar(2028) == nil, @"2028 无内置表");
         Check(DeskHolidayBuiltinCalendar(2025) == nil, @"2025 无内置表");
+        // 单例缓存：对象完全不可变，重复取须同一实例（悬停浮层 0.3s 轮询不再反复 alloc）。
+        Check(DeskHolidayBuiltinCalendar(2026) == c26, @"2026 内置表重复取是同一实例");
+        Check(DeskHolidayBuiltinCalendar(2027) == c27, @"2027 内置表重复取是同一实例");
+        Check(DeskHolidayBuiltinCalendar(2026) != DeskHolidayBuiltinCalendar(2027),
+              @"2026/2027 是两张不同的表");
 
         // —— 调休必须全是周末（独立 weekday 复算）——
         NSCalendar *cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];

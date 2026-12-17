@@ -3,10 +3,13 @@
 #import "qoder_credits.h"
 #import "workbuddy_credits.h"
 #import "longcat_credits.h"
+#import "doubao_credits.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <math.h>
 
 NSErrorDomain const DeskCreditsErrorDomain = @"DeskCreditsErrorDomain";
+
+const NSInteger kDeskCreditsRecordWindowDays = 30;
 
 // MiniMax Code 的接口（2026-10 实测可用）。全部集中在这里，改版时只改这一处。
 static NSString *const kStatusURL =
@@ -15,6 +18,17 @@ static NSString *const kClaimURL =
     @"https://agent.minimax.cn/minimax-cloud/api/v1/signin/claim?timezone_offset=28800&is_desktop=1&client=desktop";
 static NSString *const kMembershipURL =
     @"https://agent.minimax.cn/matrix/api/v1/commerce/get_membership_info";
+// 逐笔积分明细：只用于聚合 72h 到期，失败不影响余额/签到。
+static NSString *const kCreditDetailsURL =
+    @"https://agent.minimax.cn/minimax-cloud/api/v1/credit/details";
+// Token Plan 限额：和签到用的 agent.minimax.cn 是两套 host，同一把 OAuth token 两边都能用。
+// 三家国内 host 实测返回完全一致；api.minimax.io 是国际站，本账号拿 401，不能用。
+static NSString *const kQuotaHosts[] = {
+    @"https://api.minimaxi.com",
+    @"https://api.minimax.chat",
+    @"https://api.minimax.cn",
+};
+static NSString *const kQuotaPath = @"/backend/account/token_plan/remains_percent";
 static NSString *const kDeviceCodeURL = @"https://account.minimax.cn/oauth2/device/code";
 static NSString *const kTokenURL = @"https://account.minimax.cn/oauth2/token";
 
@@ -23,14 +37,25 @@ static NSString *const kScope = @"agent.default";
 static NSString *const kAudience = @"agent-backend";
 static NSString *const kDeviceGrant = @"urn:ietf:params:oauth:grant-type:device_code";
 
-static const NSTimeInterval kStatusRefreshInterval = 30 * 60;
+// ===== 签到 / 积分余额调度（北京时间 UTC+8）=====
+// 自动签到时刻：北京时间 08:30。到点后当天一直允许补签（ShouldAutoClaim 共用）。
+static const NSTimeInterval kAutoClaimAtSeconds = 8 * 3600 + 30 * 60;    // 08:30
+
+// 允许联网刷新的窗口（北京时间）：08:30–11:00、12:00–22:30，其余静默。
+// 多久真拉一次由各平台自己的阈值决定（MiniMax 25 分钟 / Trae·Qoder·WorkBuddy 10 分钟 /
+// LongCat·豆包 15 分钟），主调度只在允许窗口内每分钟驱动一次，不再有全局节拍。
+static const NSTimeInterval kRefreshStart   = 8 * 3600 + 30 * 60;  // 08:30
+static const NSTimeInterval kMorningEnd     = 11 * 3600;           // 11:00
+static const NSTimeInterval kNoonStart      = 12 * 3600;           // 12:00
+static const NSTimeInterval kEveningEnd     = 22 * 3600 + 30 * 60;  // 22:30
+
+static const NSTimeInterval kStatusRefreshInterval = 25 * 60;
 static const NSTimeInterval kStatusRetryInterval = 5 * 60;
-static const NSTimeInterval kBalanceRefreshInterval = 6 * 60 * 60;
+// 余额刷新周期与状态共用 MiniMax 平台阈值（25 分钟），判定统一走 DeskCreditsRefreshDue。
 static const NSTimeInterval kBalanceRetryInterval = 30 * 60;
 static const NSTimeInterval kClaimRetryInterval = 30 * 60;
 static const NSTimeInterval kTokenEarlyRefresh = 5 * 60;
 static const NSTimeInterval kStaleAfter = 2 * 60 * 60;
-static const NSTimeInterval kAutoClaimAtSeconds = 10 * 3600 + 5 * 60;   // 北京时间每天 10:05 后才自动领
 
 static NSError *CreditsError(DeskCreditsErrorCode code, NSString *fmt, ...) NS_FORMAT_FUNCTION(2, 3);
 static NSError *CreditsError(DeskCreditsErrorCode code, NSString *fmt, ...) {
@@ -71,6 +96,19 @@ static BOOL CheckBaseResp(NSDictionary *json, NSError **err) {
 static double NumberOr(id v, double fallback) {
     if ([v isKindOfClass:[NSNumber class]]) return [v doubleValue];
     if ([v isKindOfClass:[NSString class]]) return [v doubleValue];
+    return fallback;
+}
+
+// 限额接口的百分比是带 % 的字符串（"16%"），也可能是纯数字。两种都收，认不出返回 fallback。
+static double PercentOr(id v, double fallback) {
+    if ([v isKindOfClass:[NSNumber class]]) return [v doubleValue];
+    if ([v isKindOfClass:[NSString class]]) {
+        NSString *s = [(NSString *)v stringByTrimmingCharactersInSet:
+                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([s hasSuffix:@"%"]) s = [s substringToIndex:s.length - 1];
+        if (s.length == 0) return fallback;
+        return s.doubleValue;
+    }
     return fallback;
 }
 
@@ -135,17 +173,175 @@ BOOL DeskCreditsHourlyCheckDue(NSTimeInterval t, NSInteger lastHour) {
     return intoHour >= 5 * 60 && hour != lastHour;
 }
 
+// 是否处在允许联网刷新的窗口（北京时间 08:30–11:00、12:00–22:30）。
+// 边界全用「含起点、不含终点」的半开区间，整点切换不重不漏。
+BOOL DeskCreditsAutoRefreshAllowed(NSTimeInterval t) {
+    NSTimeInterval sec = t - DeskCreditsDayStart(t);
+    if (sec < 0) sec = 0;
+    return (sec >= kRefreshStart && sec < kMorningEnd) || (sec >= kNoonStart && sec < kEveningEnd);
+}
+
+NSTimeInterval DeskCreditsPlatformRefreshInterval(DeskCreditsPlatform p) {
+    switch (p) {
+        case DeskCreditsPlatformMiniMax: return kStatusRefreshInterval;   // 25 分钟
+        case DeskCreditsPlatformTrae:
+        case DeskCreditsPlatformWorkBuddy:
+        case DeskCreditsPlatformQoder: return 10 * 60;
+        case DeskCreditsPlatformLongCat:
+        case DeskCreditsPlatformDoubao: return 15 * 60;
+    }
+    return 15 * 60;
+}
+
+// 主调度 60s 一拍；lastSyncAt 在联网返回后才写，通常比拍点晚 1–3s。
+// 45s 容差：大于慢请求余量，又留出 15s 防止比点早一拍误触发（60s 拍）。
+const NSTimeInterval kDeskCreditsRefreshTickSlack = 45.0;
+
+BOOL DeskCreditsRefreshDue(NSTimeInterval lastSyncAt, NSTimeInterval now, DeskCreditsPlatform p) {
+    if (!(lastSyncAt > 0)) return YES;
+    NSTimeInterval due = DeskCreditsPlatformRefreshInterval(p) - kDeskCreditsRefreshTickSlack;
+    return now - lastSyncAt >= due;
+}
+
+NSTimeInterval DeskCreditsNextWindowStart(NSTimeInterval t) {
+    NSTimeInterval dayStart = DeskCreditsDayStart(t);
+    NSTimeInterval sec = t - dayStart;
+    if (sec < 0) sec = 0;
+    if (sec < kRefreshStart) return dayStart + kRefreshStart;        // 当天 08:30
+    if (sec < kMorningEnd) return 0;                                 // 窗口内
+    if (sec < kNoonStart) return dayStart + kNoonStart;              // 当天 12:00
+    if (sec < kEveningEnd) return 0;                                 // 窗口内
+    return dayStart + 86400.0 + kRefreshStart;                       // 次日 08:30
+}
+
+NSString *DeskCreditsRefreshBadge(DeskCreditsSlot *s, NSTimeInterval now,
+                                  DeskCreditsRefreshBadgeTone *tone, double *progress) {
+    DeskCreditsRefreshBadgeTone t = DeskCreditsRefreshBadgeToneNone;
+    double p = 0;
+    NSString *text = @"";
+    if (s && s.connected
+        && s.kind != DeskCreditsSlotKindUnconnected
+        && s.kind != DeskCreditsSlotKindNeedsAuth) {
+        NSTimeInterval interval = DeskCreditsPlatformRefreshInterval(s.platform);
+        if (s.kind == DeskCreditsSlotKindWorking) {
+            t = DeskCreditsRefreshBadgeToneBusy;
+            p = 1;
+            text = @"同步中";
+        } else if (s.kind == DeskCreditsSlotKindError) {
+            // 错误态不写分钟数：各卡退避不同（MiniMax / LongCat 5 分钟，其余每分钟），
+            // 写死会骗人；间隔在悬停提示里给。
+            t = DeskCreditsRefreshBadgeToneError;
+            text = @"重试";
+        } else if (!DeskCreditsAutoRefreshAllowed(now)) {
+            t = DeskCreditsRefreshBadgeToneSilent;
+            text = @"静默";
+        } else if (!(s.lastSyncAt > 0)) {
+            t = DeskCreditsRefreshBadgeToneWarn;
+            p = 1;
+            text = @"未同步";
+        } else {
+            NSTimeInterval next = s.lastSyncAt + interval;
+            if (next <= now) {
+                t = DeskCreditsRefreshBadgeToneWarn;
+                p = 1;
+                text = @"0s";
+            } else if (!DeskCreditsAutoRefreshAllowed(next)) {
+                // 下次会落进静默窗：顺延到窗口起点，卡面直接写静默，不给假分钟数。
+                t = DeskCreditsRefreshBadgeToneSilent;
+                text = @"静默";
+            } else {
+                NSTimeInterval remain = next - now;
+                p = MAX(0.0, MIN(1.0, 1.0 - remain / interval));
+                if (remain <= 60) {
+                    // 最后 1 分钟逐秒跳（视图侧起 1 秒表）；双时标版面省掉「0m」前缀，
+                    // 写成 36s，给最长的 WorkBuddy 平台名留出间距。
+                    t = DeskCreditsRefreshBadgeToneWarn;
+                    long sec = (long)floor(remain);
+                    if (sec < 0) sec = 0;
+                    text = [NSString stringWithFormat:@"%lds", sec];
+                } else {
+                    t = remain <= 300 ? DeskCreditsRefreshBadgeToneWarn : DeskCreditsRefreshBadgeToneCalm;
+                    text = [NSString stringWithFormat:@"%ldm", (long)floor(remain / 60)];
+                }
+            }
+        }
+    }
+    if (tone) *tone = t;
+    if (progress) *progress = p;
+    return text;
+}
+
+// 最近刷新时间：与 DeskCreditsDayKey 同款纯整数 UTC+8 算法，不走 NSDateFormatter。
+static NSString *DeskCreditsClockHHMM(NSTimeInterval t) {
+    long long sec = (long long)floor(t + 28800.0);
+    long long daySec = sec % 86400;
+    if (daySec < 0) daySec += 86400;
+    long long mins = daySec / 60;
+    return [NSString stringWithFormat:@"%02lld:%02lld", mins / 60, mins % 60];
+}
+
+BOOL DeskCreditsLastRefreshCrossDay(NSTimeInterval lastSyncAt, NSTimeInterval now) {
+    if (!(lastSyncAt > 0) || !(now > 0)) return NO;
+    long long dLast = (long long)floor((lastSyncAt + 28800.0) / 86400.0);
+    long long dNow = (long long)floor((now + 28800.0) / 86400.0);
+    return dNow - dLast >= 1;
+}
+
+NSString *DeskCreditsLastRefreshText(NSTimeInterval lastSyncAt, NSTimeInterval now) {
+    if (!(lastSyncAt > 0)) return @"未同步";
+    // 含时钟回拨 / lastSyncAt 落在未来：负年龄钳成「刚刚」，不显示负数与未来时刻。
+    if (now - lastSyncAt < 60.0) return @"刚刚";
+    long long dLast = (long long)floor((lastSyncAt + 28800.0) / 86400.0);
+    long long dNow = (long long)floor((now + 28800.0) / 86400.0);
+    if (dNow <= dLast) return DeskCreditsClockHHMM(lastSyncAt);
+    if (dNow - dLast == 1) return [@"昨天 " stringByAppendingString:DeskCreditsClockHHMM(lastSyncAt)];
+    NSString *key = DeskCreditsDayKey(lastSyncAt);   // YYYY-MM-DD
+    if (key.length >= 10) {
+        return [NSString stringWithFormat:@"%@/%@",
+                [key substringWithRange:NSMakeRange(5, 2)],
+                [key substringWithRange:NSMakeRange(8, 2)]];
+    }
+    return @"—";
+}
+
+// 日期键改成纯整数算法：原来每次调用都 alloc/init 一个 NSDateFormatter，
+// 触发 ICU DateFormatSymbols::createForLocale（几十微秒级，sample 里看得见）。
+// 签到卡每帧重绘时会走 CreditsRecordDateText → DeskCreditsDayKey，60fps 下
+// 每分钟三千多次 formatter 建销，是「GPU/CPU 双高」的一个实锤来源。
+// 这里只算 UTC+8 日历日：epoch 秒 → +28800 → 除 86400 得天数 → 从 1970-01-01 推回年月日。
 NSString *DeskCreditsDayKey(NSTimeInterval t) {
-    NSDateFormatter *f = [NSDateFormatter new];
-    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-    f.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:28800];
-    f.dateFormat = @"yyyy-MM-dd";
-    return [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:t]] ?: @"";
+    if (!(t > 0)) return @"";
+    long long days = (long long)floor((t + 28800.0) / 86400.0);
+    long long z = days + 719468;                 // 把纪元挪到 0000-03-01，让闰日落在年末
+    long long era = (z >= 0 ? z : z - 146096) / 146097;
+    long long doe = z - era * 146097;            // [0, 146096] 当年第几天（0 起）
+    long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;  // [0, 399]
+    long long y = yoe + era * 400;
+    long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);   // [0, 365]
+    long long mp = (5 * doy + 2) / 153;          // [0, 11] 月序（3 月 = 0）
+    long long d = doy - (153 * mp + 2) / 5 + 1;  // [1, 31]
+    long long m = mp < 10 ? mp + 3 : mp - 9;     // [1, 12]
+    y += (m <= 2) ? 1 : 0;
+    return [NSString stringWithFormat:@"%04lld-%02lld-%02lld", y, m, d];
 }
 
 BOOL DeskCreditsInExpiringWindow(NSTimeInterval expiry, NSTimeInterval now) {
     if (expiry <= now) return NO;
     return (expiry - now) <= DeskCreditsExpiringWindow;
+}
+
+BOOL DeskPlatformHas72h(DeskCreditsPlatform p) {
+    switch (p) {
+        case DeskCreditsPlatformMiniMax:
+        case DeskCreditsPlatformTrae:
+        case DeskCreditsPlatformWorkBuddy:
+        case DeskCreditsPlatformLongCat:
+            return YES;
+        case DeskCreditsPlatformQoder:
+        case DeskCreditsPlatformDoubao:  // 5H/7D 是重置倒计时，不是到期告警；不接 60fps 帧表
+            return NO;
+    }
+    return NO;
 }
 
 BOOL DeskCreditsSlotHasExpiring(DeskCreditsSlot *s) {
@@ -165,10 +361,41 @@ NSInteger DeskCreditsExpiryUrgency(DeskCreditsSlot *s, NSTimeInterval now) {
     if (!DeskCreditsSlotHasExpiring(s) || s.expiring3dNearestAt <= now) return 0;
     NSTimeInterval left = s.expiring3dNearestAt - now;
     if (left <= 24.0 * 3600.0) return 2;
-    // 余额未知时按「全部都要没了」处理，宁可提示也不静默。
-    double ratio = s.balance > 0 ? s.expiring3dAmount / s.balance : 1.0;
-    if (left <= 48.0 * 3600.0 || ratio >= 0.05) return 1;
-    return 0;
+    // 只要这一格显示了「72h N」徽章，就必须同时有边框光影——徽章亮着、
+    // 边框不呼吸会读成「系统漏画了」。分档只看剩余时间：
+    // ≤24h 紧急档（更亮更快），其余常规档。
+    //
+    // 这里原来还有一条「到期量 < 余额 5% → 静默」的占比判据。Trae 的每日
+    // 签到包按天滚动到期、FIFO 消耗后窗口内只剩个位数积分（实测 11 / 3311
+    // ≈ 0.3%），占比对它永远够不到 5%，于是徽章出来了、光影却是静的。
+    return 1;
+}
+
+// —— Token Plan 限额：纯函数，绘制 / 命令行 / 校验共用同一套口径 ——
+
+// 阈值是本轮实现时定的（设计稿只写了「青 → 琥珀 → 红」，没给数字）：
+// 8 成是常规的告警线，100% 是「用尽」没有歧义。
+static const double kQuotaWarnPercent = 80.0;
+static const double kQuotaCritPercent = 100.0;
+
+DeskCreditsQuotaTone DeskCreditsQuotaToneForPercent(double usedPercent) {
+    if (!isfinite(usedPercent) || usedPercent < 0) return DeskCreditsQuotaToneCalm;
+    if (usedPercent >= kQuotaCritPercent) return DeskCreditsQuotaToneCrit;
+    if (usedPercent >= kQuotaWarnPercent) return DeskCreditsQuotaToneWarn;
+    return DeskCreditsQuotaToneCalm;
+}
+
+BOOL DeskCreditsSlotShowsQuota(DeskCreditsSlot *s) {
+    if (s.platform != DeskCreditsPlatformMiniMax) return NO;
+    if (!s.connected || s.kind == DeskCreditsSlotKindUnconnected) return NO;
+    if (s.kind == DeskCreditsSlotKindNeedsAuth || s.kind == DeskCreditsSlotKindError) return NO;
+    if (!s.hasQuota) return NO;
+    // 两个窗口必须同时可用：任何一段拿不到有限已用% 或标了「不限量」，
+    // 整块就不画（副行回到免费/购买），避免只画半条看起来像渲染坏了。
+    if (s.quotaIntervalUnlimited || s.quotaWeeklyUnlimited) return NO;
+    if (!isfinite(s.quotaIntervalUsedPercent) || s.quotaIntervalUsedPercent < 0) return NO;
+    if (!isfinite(s.quotaWeeklyUsedPercent) || s.quotaWeeklyUsedPercent < 0) return NO;
+    return YES;
 }
 
 NSString *DeskCreditsFormatPoints(double v) {
@@ -346,7 +573,12 @@ NSString *DeskCreditsPKCEChallenge(NSString *verifier) {
         _balance = -1;
         _freeBalance = -1;
         _purchasedBalance = -1;
+        _expiring3dAmount = -1;
         _todayPoints = -1;
+        _quotaIntervalUsedPercent = -1;
+        _quotaIntervalTotalPercent = -1;
+        _quotaWeeklyUsedPercent = -1;
+        _quotaWeeklyTotalPercent = -1;
         _days = @[];
         _dayKey = @"";
         _phase = DeskCreditsPhaseUnknown;
@@ -396,6 +628,18 @@ NSString *DeskCreditsPKCEChallenge(NSString *verifier) {
     c.balance = _balance;
     c.freeBalance = _freeBalance;
     c.purchasedBalance = _purchasedBalance;
+    c.expiring3dAmount = _expiring3dAmount;
+    c.expiring3dNearestAt = _expiring3dNearestAt;
+    c.expiring3dDetail = _expiring3dDetail;
+    c.hasQuota = _hasQuota;
+    c.quotaIntervalUsedPercent = _quotaIntervalUsedPercent;
+    c.quotaIntervalTotalPercent = _quotaIntervalTotalPercent;
+    c.quotaIntervalEndAt = _quotaIntervalEndAt;
+    c.quotaIntervalUnlimited = _quotaIntervalUnlimited;
+    c.quotaWeeklyUsedPercent = _quotaWeeklyUsedPercent;
+    c.quotaWeeklyTotalPercent = _quotaWeeklyTotalPercent;
+    c.quotaWeeklyEndAt = _quotaWeeklyEndAt;
+    c.quotaWeeklyUnlimited = _quotaWeeklyUnlimited;
     c.planTier = _planTier;
     c.lastSyncAt = _lastSyncAt;
     c.lastError = _lastError;
@@ -420,6 +664,18 @@ NSString *DeskCreditsPKCEChallenge(NSString *verifier) {
         @"balance": @(_balance),
         @"freeBalance": @(_freeBalance),
         @"purchasedBalance": @(_purchasedBalance),
+        @"expiring3dAmount": @(_expiring3dAmount),
+        @"expiring3dNearestAt": @(_expiring3dNearestAt),
+        @"expiring3dDetail": _expiring3dDetail ?: @"",
+        @"hasQuota": @(_hasQuota),
+        @"quotaIntervalUsedPercent": @(_quotaIntervalUsedPercent),
+        @"quotaIntervalTotalPercent": @(_quotaIntervalTotalPercent),
+        @"quotaIntervalEndAt": @(_quotaIntervalEndAt),
+        @"quotaIntervalUnlimited": @(_quotaIntervalUnlimited),
+        @"quotaWeeklyUsedPercent": @(_quotaWeeklyUsedPercent),
+        @"quotaWeeklyTotalPercent": @(_quotaWeeklyTotalPercent),
+        @"quotaWeeklyEndAt": @(_quotaWeeklyEndAt),
+        @"quotaWeeklyUnlimited": @(_quotaWeeklyUnlimited),
         @"lastSyncAt": @(_lastSyncAt),
         @"stale": @(_stale),
         @"claimFailed": @(_claimFailed),
@@ -457,6 +713,20 @@ NSString *DeskCreditsPKCEChallenge(NSString *verifier) {
     s.balance = NumberOr(dict[@"balance"], -1);
     s.freeBalance = NumberOr(dict[@"freeBalance"], -1);
     s.purchasedBalance = NumberOr(dict[@"purchasedBalance"], -1);
+    s.expiring3dAmount = NumberOr(dict[@"expiring3dAmount"], -1);
+    s.expiring3dNearestAt = NumberOr(dict[@"expiring3dNearestAt"], 0);
+    s.expiring3dDetail = [dict[@"expiring3dDetail"] isKindOfClass:[NSString class]]
+        ? dict[@"expiring3dDetail"] : @"";
+    // 旧 state.json 没有限额键：全部落回「未知」，hasQuota=NO → 副行仍是免费/购买。
+    s.hasQuota = BoolOr(dict[@"hasQuota"], NO);
+    s.quotaIntervalUsedPercent = NumberOr(dict[@"quotaIntervalUsedPercent"], -1);
+    s.quotaIntervalTotalPercent = NumberOr(dict[@"quotaIntervalTotalPercent"], -1);
+    s.quotaIntervalEndAt = NumberOr(dict[@"quotaIntervalEndAt"], 0);
+    s.quotaIntervalUnlimited = BoolOr(dict[@"quotaIntervalUnlimited"], NO);
+    s.quotaWeeklyUsedPercent = NumberOr(dict[@"quotaWeeklyUsedPercent"], -1);
+    s.quotaWeeklyTotalPercent = NumberOr(dict[@"quotaWeeklyTotalPercent"], -1);
+    s.quotaWeeklyEndAt = NumberOr(dict[@"quotaWeeklyEndAt"], 0);
+    s.quotaWeeklyUnlimited = BoolOr(dict[@"quotaWeeklyUnlimited"], NO);
     id plan = dict[@"planTier"];
     s.planTier = [plan isKindOfClass:[NSString class]] && [plan length] ? plan : nil;
     s.lastSyncAt = NumberOr(dict[@"lastSyncAt"], 0);
@@ -551,6 +821,15 @@ NSString *DeskCreditsPKCEChallenge(NSString *verifier) {
     c.expiring3dNearestAt = _expiring3dNearestAt;
     c.expiring3dDetail = _expiring3dDetail;
     c.expiring3dCycleResetText = _expiring3dCycleResetText;
+    c.hasQuota = _hasQuota;
+    c.quotaIntervalUsedPercent = _quotaIntervalUsedPercent;
+    c.quotaIntervalTotalPercent = _quotaIntervalTotalPercent;
+    c.quotaIntervalEndAt = _quotaIntervalEndAt;
+    c.quotaIntervalUnlimited = _quotaIntervalUnlimited;
+    c.quotaWeeklyUsedPercent = _quotaWeeklyUsedPercent;
+    c.quotaWeeklyTotalPercent = _quotaWeeklyTotalPercent;
+    c.quotaWeeklyEndAt = _quotaWeeklyEndAt;
+    c.quotaWeeklyUnlimited = _quotaWeeklyUnlimited;
     c.authActionTitle = _authActionTitle;
     c.hint = _hint;
     c.actionTitles = [_actionTitles copy];
@@ -598,6 +877,19 @@ static DeskCreditsSlot *MiniMaxSlotFromSnapshot(DeskCreditsSnapshot *m) {
     s.balance = m.balance;
     s.freeBalance = m.freeBalance;
     s.purchasedBalance = m.purchasedBalance;
+    // 72h 到期与 WorkBuddy 共用槽字段和通用渲染，不改 MiniMax 的轮次点/底栏布局。
+    s.expiring3dAmount = m.expiring3dAmount;
+    s.expiring3dNearestAt = m.expiring3dNearestAt;
+    s.expiring3dDetail = m.expiring3dDetail ?: @"";
+    s.hasQuota = m.hasQuota;
+    s.quotaIntervalUsedPercent = m.quotaIntervalUsedPercent;
+    s.quotaIntervalTotalPercent = m.quotaIntervalTotalPercent;
+    s.quotaIntervalEndAt = m.quotaIntervalEndAt;
+    s.quotaIntervalUnlimited = m.quotaIntervalUnlimited;
+    s.quotaWeeklyUsedPercent = m.quotaWeeklyUsedPercent;
+    s.quotaWeeklyTotalPercent = m.quotaWeeklyTotalPercent;
+    s.quotaWeeklyEndAt = m.quotaWeeklyEndAt;
+    s.quotaWeeklyUnlimited = m.quotaWeeklyUnlimited;
     s.lastSyncAt = m.lastSyncAt;
     NSString *tier = m.planTier.uppercaseString;
     if (!tier.length) tier = @"MCODE";
@@ -706,6 +998,9 @@ static DeskCreditsSlot *TraeSlotFromSnapshot(DeskTraeSnapshot *t) {
     DeskCreditsSlot *s = TraePlaceholder();
     s.connected = t.connected;
     s.balance = t.balance;
+    s.expiring3dAmount = t.expiring3dAmount;
+    s.expiring3dNearestAt = t.expiring3dNearestAt;
+    s.expiring3dDetail = t.expiring3dDetail ?: @"";
     s.lastSyncAt = t.lastSyncAt;
     s.planLine = [NSString stringWithFormat:@"%@ · 本机登录态",
                   t.planTier.length ? t.planTier : @"Trae"];
@@ -993,19 +1288,114 @@ static DeskCreditsSlot *LongCatSlotFromSnapshot(DeskLongCatSnapshot *l) {
             s.kind = DeskCreditsSlotKindReady;
             s.statusText = @"全部可用";
         }
-        // LongCat 没有状态行日期位，72h 到期金额落在底栏（原本写「最近到期 MM-dd」）。
-        if (l.expiring3dAmount > 0) {
-            NSString *amount = [NSString stringWithFormat:@"72h %@",
-                                DeskLongCatFormatTokens(l.expiring3dAmount)];
-            s.footerText = [amount stringByAppendingString:@" TOKEN"];
-            // 金额段单独记一份：视图只给这一段染琥珀，单位仍用纸色。
-            s.footerExpiryAmount = amount;
-        }
+        // 72h 到期金额统一在状态行右侧显示；底栏保留「当前包 / 待用包」，不再重复写 72h。
+        // footerExpiryAmount 字段保留（历史数据兼容），但这里不再赋值，底栏不会画琥珀段。
     } else {
         s.kind = DeskCreditsSlotKindError;
         s.statusText = @"同步失败 · 点此重试";
     }
     if (l.lastError.length) s.hint = l.lastError;
+    return s;
+}
+
+// —— 豆包工作（第 6 槽，只读额度）——
+// API 未抓包：无会话时保持 Unconnected 占位，卡面画「待接入」，不造假数据。
+static DeskCreditsSlot *DoubaoPlaceholder(void) {
+    DeskCreditsSlot *s = [DeskCreditsSlot new];
+    s.platform = DeskCreditsPlatformDoubao;
+    s.name = @"豆包工作";
+    s.unit = @"额度";
+    s.connected = NO;
+    // 与 LongCat 未登录同款 NeedsAuth 正常态：深色卡面 / 大数字「—」/ 记录尺 rail。
+    // 不用 Unconnected——那个占位态会画成浅灰卡，和其他签到子卡风格不一致。
+    s.kind = DeskCreditsSlotKindNeedsAuth;
+    s.balance = -1;
+    s.planLine = @"浏览器登录 · 只读额度";
+    s.statusText = @"未登录 · 点此登录";
+    s.footerText = @"只读 5H / 7D 额度";
+    s.visual = DeskCreditsVisualCycle;
+    s.authActionTitle = @"登录（浏览器）…";
+    s.hint = @"豆包工作额度接口尚未接入；登录后只读，不签到";
+    s.actionTitles = @[@"登录（浏览器）…", @"刷新额度", @"打开豆包网页版"];
+    return s;
+}
+
+static DeskCreditsSlot *DoubaoSlotFromSnapshot(DeskDoubaoSnapshot *d) {
+    DeskCreditsSlot *s = DoubaoPlaceholder();
+    if (!d || !d.hasSession) return s;
+    s.connected = d.phase != DeskDoubaoPhaseNeedsAuth;
+    s.balance = d.balance;
+    s.planLine = d.planLine.length ? d.planLine : @"免费版 · 浏览器登录";
+    s.lastSyncAt = d.lastSyncAt;
+    // 5H / 7D 已用% 直接映射既有双段条字段；两段都可用时才上屏。
+    s.hasQuota = d.quotaIntervalUsedPercent >= 0 && d.quotaWeeklyUsedPercent >= 0;
+    s.quotaIntervalUsedPercent = d.quotaIntervalUsedPercent;
+    s.quotaIntervalEndAt = d.quotaIntervalEndAt;
+    s.quotaWeeklyUsedPercent = d.quotaWeeklyUsedPercent;
+    s.quotaWeeklyEndAt = d.quotaWeeklyEndAt;
+    s.quotaIntervalUnlimited = NO;
+    s.quotaWeeklyUnlimited = NO;
+    s.streakCount = d.streakCount;
+    s.streakTotal = 7;
+    // 连签点：0..6 表示本轮已签天数；<0 时留空轨。
+    NSMutableArray *cycle = [NSMutableArray arrayWithCapacity:7];
+    for (NSInteger i = 0; i < 7; i++) [cycle addObject:@(i < d.streakCount ? 2 : 0)];
+    s.cycleStates = cycle;
+    if (d.streakCount >= 0 && d.streakCount < 7) {
+        NSMutableArray *states = [cycle mutableCopy];
+        states[d.streakCount] = @(3);   // 今天待签
+        s.cycleStates = states;
+    }
+
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    // 额度接口尚未接入是明确的占位状态，不能显示成「同步失败」：
+    // 登录成功后保持已登录只读卡，等真实接口到位再替换这段判断。
+    BOOL apiPending = d.phase == DeskDoubaoPhaseError &&
+        [d.lastError rangeOfString:@"接口尚未接入"].location != NSNotFound;
+    if (d.authorizing) {
+        s.kind = DeskCreditsSlotKindWorking;
+        s.statusText = @"等待登录…";
+    } else if (d.refreshing) {
+        s.kind = DeskCreditsSlotKindWorking;
+        s.statusText = @"同步中…";
+    } else if (d.phase == DeskDoubaoPhaseNeedsAuth) {
+        s.kind = DeskCreditsSlotKindNeedsAuth;
+        s.statusText = @"登录已过期 · 点此重登";
+    } else if (apiPending || d.balance < 0) {
+        s.kind = DeskCreditsSlotKindReady;
+        s.statusText = apiPending ? @"等待额度同步" : @"只读额度";
+    } else if (d.phase == DeskDoubaoPhaseError) {
+        s.kind = d.stale && d.balance >= 0 ? DeskCreditsSlotKindStale : DeskCreditsSlotKindError;
+        s.statusText = d.stale ? @"旧数据 · 同步失败" : @"同步失败 · 点此重试";
+    } else if (d.balance >= 0) {
+        // 未签提醒（纯绘制、零能耗）：今天没签 → 琥珀 Pending + 「签到」胶囊，
+        // 把「今天没签到」直接写在卡面上；已签则回到原来的只读额度态，语义不变。
+        // 网页版 quota/summary 不含签到字段，判据走 DeskDoubaoIsCheckedInToday
+        // （接口直给 > 手动标记 > 活动赠送额度日内增长），不再依赖 todayBonus>0。
+        if (!DeskDoubaoIsCheckedInToday(d, now)) {
+            s.kind = DeskCreditsSlotKindPending;
+            s.statusText = d.todayBonus > 0
+                ? [NSString stringWithFormat:@"今日未签 +%ld", (long)d.todayBonus]
+                : @"今日未签 · 去签到";
+        } else {
+            s.kind = DeskCreditsSlotKindReady;
+            s.statusText = @"只读额度";
+        }
+    } else {
+        s.kind = DeskCreditsSlotKindError;
+        s.statusText = @"同步失败 · 点此重试";
+    }
+    NSString *streak = d.streakCount >= 0
+        ? [NSString stringWithFormat:@"连签 %ld 天", (long)d.streakCount] : @"只读额度";
+    // 未签时底栏点明提醒存在；已签沿用原连签 / 周一 ×2 文案，一字不改。
+    BOOL showRemindFooter = (s.kind == DeskCreditsSlotKindPending);
+    s.footerText = showRemindFooter
+        ? @"今日未签 · 3 档提醒"
+        : (d.mondayDouble ? [streak stringByAppendingString:@" · 周一 ×2"] : streak);
+    s.authActionTitle = @"重新登录（浏览器）…";
+    s.actionTitles = @[@"重新登录（浏览器）…", @"刷新额度", @"打开豆包网页版"];
+    (void)now;
+    if (d.lastError.length) s.hint = d.lastError;
     return s;
 }
 
@@ -1059,6 +1449,15 @@ static void RecomputeCenterCounts(DeskCreditsCenterSnapshot *c) {
                             qoder:(DeskQoderSnapshot *)q
                         workbuddy:(DeskWorkbuddySnapshot *)w
                           longcat:(DeskLongCatSnapshot *)l {
+    return [self centerWithMiniMax:m trae:t qoder:q workbuddy:w longcat:l doubao:nil];
+}
+
++ (instancetype)centerWithMiniMax:(DeskCreditsSnapshot *)m
+                             trae:(DeskTraeSnapshot *)t
+                            qoder:(DeskQoderSnapshot *)q
+                        workbuddy:(DeskWorkbuddySnapshot *)w
+                          longcat:(DeskLongCatSnapshot *)l
+                           doubao:(DeskDoubaoSnapshot *)d {
     DeskCreditsSnapshot *snap = m ?: [DeskCreditsSnapshot new];
     DeskCreditsCenterSnapshot *c = [DeskCreditsCenterSnapshot new];
     c.minimax = snap;
@@ -1066,11 +1465,13 @@ static void RecomputeCenterCounts(DeskCreditsCenterSnapshot *c) {
     c.qoder = q;
     c.workbuddy = w;
     c.longcat = l;
+    c.doubao = d;
     DeskCreditsSlot *traeSlot = t ? TraeSlotFromSnapshot(t) : TraePlaceholder();
     DeskCreditsSlot *qoderSlot = q ? QoderSlotFromSnapshot(q) : QoderPlaceholder();
     DeskCreditsSlot *wbSlot = w ? WorkbuddySlotFromSnapshot(w) : WorkBuddyPlaceholder();
     DeskCreditsSlot *longCatSlot = l ? LongCatSlotFromSnapshot(l) : LongCatPlaceholder();
-    c.slots = @[traeSlot, wbSlot, qoderSlot, MiniMaxSlotFromSnapshot(snap), longCatSlot];
+    DeskCreditsSlot *doubaoSlot = d ? DoubaoSlotFromSnapshot(d) : DoubaoPlaceholder();
+    c.slots = @[traeSlot, wbSlot, qoderSlot, MiniMaxSlotFromSnapshot(snap), longCatSlot, doubaoSlot];
     RecomputeCenterCounts(c);
     return c;
 }
@@ -1079,13 +1480,14 @@ static void RecomputeCenterCounts(DeskCreditsCenterSnapshot *c) {
     DeskCreditsCenterSnapshot *c = [self centerWithMiniMax:m];
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
     NSArray<NSNumber *> *(^rail)(NSInteger, NSInteger) = ^NSArray<NSNumber *> *(NSInteger coverage, NSInteger peak) {
-        NSMutableArray<NSNumber *> *r = [NSMutableArray arrayWithCapacity:90];
-        NSInteger start = MAX(0, 90 - coverage);
-        for (NSInteger i = 0; i < 90; i++) {
+        NSInteger window = kDeskCreditsRecordWindowDays;
+        NSMutableArray<NSNumber *> *r = [NSMutableArray arrayWithCapacity:window];
+        NSInteger start = MAX(0, window - coverage);
+        for (NSInteger i = 0; i < window; i++) {
             NSInteger flags = DeskCreditsRecordRailMissing;
             if (i >= start) flags |= DeskCreditsRecordRailSampled;
             if (i == peak) flags |= DeskCreditsRecordRailPeak;
-            if (i == 89) flags |= DeskCreditsRecordRailToday;
+            if (i == window - 1) flags |= DeskCreditsRecordRailToday;
             [r addObject:@(flags)];
         }
         return r;
@@ -1093,10 +1495,10 @@ static void RecomputeCenterCounts(DeskCreditsCenterSnapshot *c) {
 
     DeskCreditsSlot *mm = [c slotForPlatform:DeskCreditsPlatformMiniMax];
     mm.recordMax = 16200;
-    mm.recordPeakDayKey = DeskCreditsDayKey(now - 54 * 86400);
-    mm.recordCoverageDays = 90;
+    mm.recordPeakDayKey = DeskCreditsDayKey(now - 15 * 86400);
+    mm.recordCoverageDays = 30;
     mm.recordNewHigh = NO;
-    mm.recordRail = rail(90, 35);
+    mm.recordRail = rail(30, 14);
     mm.lastCheckInDayKey = DeskCreditsDayKey(now);
     mm.lastCheckInAmount = 1000;
 
@@ -1112,10 +1514,10 @@ static void RecomputeCenterCounts(DeskCreditsCenterSnapshot *c) {
     trae.loginWarn = NO;
     trae.lastSyncAt = now - 180;
     trae.recordMax = 3420;
-    trae.recordPeakDayKey = DeskCreditsDayKey(now - 40 * 86400);
-    trae.recordCoverageDays = 63;
+    trae.recordPeakDayKey = DeskCreditsDayKey(now - 12 * 86400);
+    trae.recordCoverageDays = 20;
     trae.recordNewHigh = NO;
-    trae.recordRail = rail(63, 49);
+    trae.recordRail = rail(20, 17);
     trae.lastCheckInDayKey = DeskCreditsDayKey(now - 86400);
     trae.lastCheckInAmount = 100;
 
@@ -1130,10 +1532,10 @@ static void RecomputeCenterCounts(DeskCreditsCenterSnapshot *c) {
     wb.streakTotal = 7;
     wb.lastSyncAt = now - 300;
     wb.recordMax = 1900;
-    wb.recordPeakDayKey = DeskCreditsDayKey(now - 65 * 86400);
-    wb.recordCoverageDays = 90;
+    wb.recordPeakDayKey = DeskCreditsDayKey(now - 16 * 86400);
+    wb.recordCoverageDays = 30;
     wb.recordNewHigh = NO;
-    wb.recordRail = rail(90, 24);
+    wb.recordRail = rail(30, 13);
     wb.lastCheckInDayKey = DeskCreditsDayKey(now);
     wb.lastCheckInAmount = 100;
 
@@ -1149,9 +1551,9 @@ static void RecomputeCenterCounts(DeskCreditsCenterSnapshot *c) {
     qoder.lastSyncAt = now - 240;
     qoder.recordMax = 1200;
     qoder.recordPeakDayKey = DeskCreditsDayKey(now);
-    qoder.recordCoverageDays = 90;
+    qoder.recordCoverageDays = 30;
     qoder.recordNewHigh = YES;
-    qoder.recordRail = rail(90, 89);
+    qoder.recordRail = rail(30, 29);
     qoder.lastCheckInDayKey = DeskCreditsDayKey(now);
     qoder.lastCheckInAmount = 100;
 
@@ -1166,7 +1568,24 @@ static void RecomputeCenterCounts(DeskCreditsCenterSnapshot *c) {
     longCat.lastSyncAt = now - 180;
     DeskCreditsSlot *lc = LongCatSlotFromSnapshot(longCat);
 
-    c.slots = @[trae, wb, qoder, mm, lc];
+    // 豆包工作示例（仅设计预览/校验用，非真实数据）。
+    DeskDoubaoSnapshot *doubao = [DeskDoubaoSnapshot new];
+    doubao.phase = DeskDoubaoPhaseReady;
+    doubao.hasSession = YES;
+    doubao.balance = 8800;
+    doubao.planLine = @"免费版 · 浏览器登录";
+    doubao.quotaIntervalUsedPercent = 62;
+    doubao.quotaIntervalEndAt = now + 2 * 3600 + 41 * 60;
+    doubao.quotaWeeklyUsedPercent = 88;
+    doubao.quotaWeeklyEndAt = now + 3.2 * 86400;
+    doubao.streakCount = 5;
+    doubao.todayBonus = 200;
+    doubao.checkedInToday = YES;
+    doubao.lastSyncAt = now - 120;
+    DeskCreditsSlot *db = DoubaoSlotFromSnapshot(doubao);
+
+    c.doubao = doubao;
+    c.slots = @[trae, wb, qoder, mm, lc, db];
     RecomputeCenterCounts(c);
     return c;
 }
@@ -1263,6 +1682,112 @@ BOOL DeskCreditsApplyMembership(DeskCreditsSnapshot *s, NSDictionary *json, NSEr
     return YES;
 }
 
+// 明细只在余额同步（6h）时格式化一次，不在每帧路径上建 formatter。
+static NSString *MiniMaxCreditExpiryText(NSTimeInterval t) {
+    NSDateFormatter *df = [NSDateFormatter new];
+    df.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:28800];
+    df.dateFormat = @"MM-dd HH:mm";
+    return [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:t]];
+}
+
+// 只取「仍在窗口内且仍有剩余」的笔：接口默认含过期包，且部分包已被消耗。
+// 没有到期包时写 0（不是 -1）——0 在槽模型里就是「无告警」，和 WorkBuddy 口径一致。
+BOOL DeskCreditsApplyCreditDetails(DeskCreditsSnapshot *s, NSDictionary *json,
+                                   NSTimeInterval now, NSError **err) {
+    if (![json isKindOfClass:[NSDictionary class]]) {
+        if (err) *err = CreditsError(DeskCreditsErrorJSON, @"积分明细不是 JSON 对象");
+        return NO;
+    }
+    if (!CheckBaseResp(json, err)) return NO;
+    id raw = json[@"details"];
+    if (![raw isKindOfClass:[NSArray class]]) {
+        if (err) *err = CreditsError(DeskCreditsErrorJSON, @"积分明细缺少 details");
+        return NO;
+    }
+    NSMutableArray<NSDictionary *> *hits = [NSMutableArray array];
+    double total = 0;
+    NSTimeInterval nearest = 0;
+    for (id item in (NSArray *)raw) {
+        if (![item isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *d = item;
+        double remaining = NumberOr(d[@"remaining_amount"], 0);
+        if (!(remaining > 0)) continue;
+        NSTimeInterval expiry = NumberOr(d[@"expire_at_ms"], 0) / 1000.0;
+        if (!DeskCreditsInExpiringWindow(expiry, now)) continue;
+        total += remaining;
+        if (nearest == 0 || expiry < nearest) nearest = expiry;
+        [hits addObject:@{@"expiry": @(expiry), @"remaining": @(remaining),
+                          @"type": @(IntOr(d[@"credit_type"], 2))}];
+    }
+    [hits sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"expiry"] doubleValue] < [b[@"expiry"] doubleValue]
+            ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    NSInteger shown = MIN((NSInteger)hits.count, (NSInteger)4);
+    for (NSInteger i = 0; i < shown; i++) {
+        NSDictionary *h = hits[(NSUInteger)i];
+        NSString *kind = [h[@"type"] integerValue] == 1 ? @"购买" : @"签到";
+        [lines addObject:[NSString stringWithFormat:@"%@ %@ · %@ 到期",
+                          kind, DeskCreditsFormatPoints([h[@"remaining"] doubleValue]),
+                          MiniMaxCreditExpiryText([h[@"expiry"] doubleValue])]];
+    }
+    if ((NSInteger)hits.count > shown) {
+        [lines addObject:[NSString stringWithFormat:@"等 %ld 笔", (long)hits.count]];
+    }
+    s.expiring3dAmount = total;
+    s.expiring3dNearestAt = nearest;
+    s.expiring3dDetail = [lines componentsJoinedByString:@" · "];
+    return YES;
+}
+
+// Token Plan 限额（GET /backend/account/token_plan/remains_percent）。
+// 字段口径与 MiniMax Code 客户端自己的 queryPercent 一致：
+//   used  ← current_interval_used_percent / current_weekly_used_percent（带 % 的字符串）
+//   total ← current_*_total_percent
+//   重置   ← end_time / weekly_end_time（ms 绝对时间戳，休眠后不失效）
+//   不限量 ← *_status === 3
+// 解析失败一律不动原值：调用方保留上一次的成功结果，槽不会因为一次网络抖动掉回免费/购买。
+BOOL DeskCreditsApplyTokenPlanQuota(DeskCreditsSnapshot *s, NSDictionary *json, NSError **err) {
+    if (![json isKindOfClass:[NSDictionary class]]) {
+        if (err) *err = CreditsError(DeskCreditsErrorJSON, @"限额返回不是 JSON 对象");
+        return NO;
+    }
+    if (!CheckBaseResp(json, err)) return NO;
+    id raw = json[@"model_remains"];
+    if (![raw isKindOfClass:[NSArray class]]) {
+        if (err) *err = CreditsError(DeskCreditsErrorJSON, @"限额返回缺少 model_remains");
+        return NO;
+    }
+    // 优先取 model_name == general；没有就退到第一项字典。多模型返回时不该拿错窗口。
+    NSDictionary *pick = nil;
+    for (id item in (NSArray *)raw) {
+        if (![item isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *d = item;
+        if (!pick) pick = d;
+        id name = d[@"model_name"];
+        if ([name isKindOfClass:[NSString class]] &&
+            [(NSString *)name caseInsensitiveCompare:@"general"] == NSOrderedSame) {
+            pick = d;
+            break;
+        }
+    }
+    if (!pick) {
+        if (err) *err = CreditsError(DeskCreditsErrorJSON, @"限额返回的 model_remains 是空的");
+        return NO;
+    }
+    s.hasQuota = YES;
+    s.quotaIntervalUsedPercent = PercentOr(pick[@"current_interval_used_percent"], -1);
+    s.quotaIntervalTotalPercent = PercentOr(pick[@"current_interval_total_percent"], -1);
+    s.quotaIntervalEndAt = NumberOr(pick[@"end_time"], 0) / 1000.0;
+    s.quotaIntervalUnlimited = IntOr(pick[@"current_interval_status"], 0) == 3;
+    s.quotaWeeklyUsedPercent = PercentOr(pick[@"current_weekly_used_percent"], -1);
+    s.quotaWeeklyTotalPercent = PercentOr(pick[@"current_weekly_total_percent"], -1);
+    s.quotaWeeklyEndAt = NumberOr(pick[@"weekly_end_time"], 0) / 1000.0;
+    s.quotaWeeklyUnlimited = IntOr(pick[@"current_weekly_status"], 0) == 3;
+    return YES;
+}
+
 DeskCreditsClaimResult *DeskCreditsClaimResultFromResponse(NSDictionary *json, NSError **err) {
     DeskCreditsClaimResult *r = [DeskCreditsClaimResult new];
     if (![json isKindOfClass:[NSDictionary class]]) {
@@ -1341,6 +1866,8 @@ DeskCreditsClaimResult *DeskCreditsClaimResultFromResponse(NSDictionary *json, N
                            contentType:(NSString *)contentType
                                  error:(NSError **)err;
 - (BOOL)markNeedsAuth:(NSString *)why;
+- (BOOL)refreshCreditDetailsOnQueue:(NSError **)err;
+- (BOOL)refreshQuotaOnQueue:(NSError **)err;
 - (BOOL)refreshBalanceOnQueue:(NSError **)err;
 - (DeskCreditsClaimResult *)claimOnQueue:(NSError **)err;
 - (BOOL)refreshStatusOnQueueWithBalance:(BOOL)withBalance error:(NSError **)err;
@@ -1666,7 +2193,46 @@ DeskCreditsClaimResult *DeskCreditsClaimResultFromResponse(NSDictionary *json, N
     return nil;
 }
 
-// —— 三个业务请求 ——
+// —— 业务请求 ——
+
+// 逐笔积分明细：只聚合 72h 到期，失败时不覆盖上一次的成功结果。
+// 明细接口与余额接口同域、同一套 OAuth，分页上限 5 页防止异常 total_count 卡住队列。
+- (BOOL)refreshCreditDetailsOnQueue:(NSError **)err {
+    NSMutableArray<NSDictionary *> *all = [NSMutableArray array];
+    NSInteger expected = 0;
+    for (NSInteger page = 1; page <= 5; page++) {
+        NSString *url = [NSString stringWithFormat:
+                         @"%@?page_number=%ld&page_size=100&include_expired=false",
+                         kCreditDetailsURL, (long)page];
+        NSError *e = nil;
+        NSDictionary *json = [self authorizedJSONForURL:url
+                                                 method:@"GET"
+                                                   body:nil
+                                            contentType:nil
+                                                  error:&e];
+        if (!json) {
+            if (err) *err = e;
+            return NO;
+        }
+        id items = json[@"details"];
+        if (![items isKindOfClass:[NSArray class]]) {
+            if (err) *err = CreditsError(DeskCreditsErrorJSON, @"积分明细缺少 details");
+            return NO;
+        }
+        [all addObjectsFromArray:(NSArray *)items];
+        expected = IntOr(json[@"total_count"], 0);
+        if (((NSArray *)items).count == 0 || (NSInteger)all.count >= expected) break;
+    }
+    NSDictionary *merged = @{@"base_resp": @{@"status_code": @0}, @"details": all};
+    DeskCreditsSnapshot *s = [_snapshot copy];
+    NSError *pe = nil;
+    if (!DeskCreditsApplyCreditDetails(s, merged, [NSDate date].timeIntervalSince1970, &pe)) {
+        if (err) *err = pe;
+        return NO;
+    }
+    _snapshot = s;
+    return YES;
+}
 
 - (BOOL)refreshBalanceOnQueue:(NSError **)err {
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
@@ -1687,7 +2253,55 @@ DeskCreditsClaimResult *DeskCreditsClaimResultFromResponse(NSDictionary *json, N
     s.stale = NO;
     _snapshot = s;
     _lastBalanceAt = now;
+    // 明细是附加信息：失败只保留上次的到期值，绝不把余额同步判成失败。
+    NSError *de = nil;
+    if (![self refreshCreditDetailsOnQueue:&de]) {
+        [self note:@"积分明细同步失败：%@", de.localizedDescription ?: @"未知错误"];
+    }
+    // 限额同样是附加信息：失败只保留上次的值，不影响余额/签到的成功判定。
+    NSError *qe = nil;
+    if (![self refreshQuotaOnQueue:&qe]) {
+        [self note:@"Token Plan 限额同步失败：%@", qe.localizedDescription ?: @"未知错误"];
+    }
     return YES;
+}
+
+// Token Plan 限额。**故意不走 authorizedJSONForURL:**——那条路径遇到 401 会 refreshToken，
+// 失败还会 markNeedsAuth 把整个槽打成「登录过期」。限额在另一套 host 上，
+// 它 401 不代表签到凭据坏了，绝不能让一次限额请求把签到功能带走。
+// 这里只读当前 accessToken 发一次 GET，不碰 _auth / needsAuth / stale / lastError。
+- (BOOL)refreshQuotaOnQueue:(NSError **)err {
+    NSString *token = _auth[@"accessToken"];
+    if (![token isKindOfClass:[NSString class]] || token.length == 0) {
+        if (err) *err = CreditsError(DeskCreditsErrorAuth, @"还没有授权");
+        return NO;
+    }
+    NSError *last = nil;
+    for (size_t i = 0; i < sizeof(kQuotaHosts) / sizeof(kQuotaHosts[0]); i++) {
+        NSString *url = [kQuotaHosts[i] stringByAppendingString:kQuotaPath];
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+        req.HTTPMethod = @"GET";
+        req.timeoutInterval = 15;
+        [req setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
+        NSInteger code = 0;
+        NSError *e = nil;
+        NSDictionary *json = [self JSONForRequest:req status:&code error:&e];
+        if (!json) {
+            last = e ?: CreditsError(DeskCreditsErrorHTTP, @"限额接口返回 HTTP %ld", (long)code);
+            continue;   // 换下一个 host 再试
+        }
+        DeskCreditsSnapshot *s = [_snapshot copy];
+        NSError *pe = nil;
+        if (!DeskCreditsApplyTokenPlanQuota(s, json, &pe)) {
+            last = pe;
+            continue;
+        }
+        _snapshot = s;
+        if (err) *err = nil;
+        return YES;
+    }
+    if (err) *err = last ?: CreditsError(DeskCreditsErrorNetwork, @"限额接口不可用");
+    return NO;
 }
 
 - (DeskCreditsClaimResult *)claimOnQueue:(NSError **)err {
@@ -1922,11 +2536,10 @@ DeskCreditsClaimResult *DeskCreditsClaimResultFromResponse(NSDictionary *json, N
     NSString *todayKey = DeskCreditsDayKey(now);
     BOOL newDay = ![_snapshot.dayKey isEqualToString:todayKey];
     BOOL statusDue = newDay
-        || ((_lastStatusAt == 0 || now - _lastStatusAt >= kStatusRefreshInterval)
+        || (DeskCreditsRefreshDue(_lastStatusAt, now, DeskCreditsPlatformMiniMax)
             && (_lastStatusAttemptAt == 0 || now - _lastStatusAttemptAt >= kStatusRetryInterval));
     if (statusDue) {
-        BOOL withBalance = (_lastBalanceAt == 0
-                            || now - _lastBalanceAt >= kBalanceRefreshInterval);
+        BOOL withBalance = DeskCreditsRefreshDue(_lastBalanceAt, now, DeskCreditsPlatformMiniMax);
         NSError *e = nil;
         [self refreshStatusOnQueueWithBalance:withBalance error:&e];
         if (e && e.code == DeskCreditsErrorAuth) return;
@@ -1941,7 +2554,7 @@ DeskCreditsClaimResult *DeskCreditsClaimResultFromResponse(NSDictionary *json, N
         return;
     }
     BOOL balanceDue = (_snapshot.todayChecked
-                       && (_lastBalanceAt == 0 || now - _lastBalanceAt >= kBalanceRefreshInterval)
+                       && DeskCreditsRefreshDue(_lastBalanceAt, now, DeskCreditsPlatformMiniMax)
                        && (_lastBalanceAttemptAt == 0
                            || now - _lastBalanceAttemptAt >= kBalanceRetryInterval));
     if (balanceDue) {

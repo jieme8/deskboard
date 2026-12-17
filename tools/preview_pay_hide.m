@@ -15,7 +15,7 @@ static NSImage *Render(DeskPayView *v, NSInteger scale, NSRect standIn) {
     return [NSImage imageWithSize:NSMakeSize(s.width * scale, s.height * scale)
                           flipped:YES
                   drawingHandler:^BOOL(NSRect r) {
-        NSImage *wp = [[DeskBackdrop shared] imageForRect:standIn dark:NO];
+        NSImage *wp = [[DeskBackdrop shared] imageForRect:standIn blur:13.0 saturation:1.75 brightness:0.05];
         if (wp) [wp drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
         NSAffineTransform *t = [NSAffineTransform transform];
         [t scaleBy:scale];
@@ -61,8 +61,6 @@ int main(int argc, const char *argv[]) {
             DeskHolidayCalendar *hc = DeskHolidayBuiltinCalendar(y);
             DeskPaySnapshot snap = DeskPayComputeWithHolidays(now, kDeskPayMonthlySalary, nil, hc);
             DeskPayView *v = [[DeskPayView alloc] initWithFrame:NSMakeRect(0, 0, card.width, card.height)];
-            v.style = DeskStylePlate;
-            [v setStandInScreenRect:standIn];
             v.amountHidden = hidden[i];
             [v updateSnapshot:snap];
             NSString *p = [out stringByAppendingPathComponent:
@@ -72,21 +70,15 @@ int main(int argc, const char *argv[]) {
                    snap.isWorkday, v.amountHidden, v.currentPrimaryTextForVerify.UTF8String);
         }
 
-        // 五档外观各出一张隐藏态：眼睛按钮必须在任何档位都可见
+        // 无边玻璃下的隐藏态：眼睛按钮必须看得见
         NSDate *styleDate = [df dateFromString:@"2026-11-18 14:32:07"];
         DeskPaySnapshot styleSnap = DeskPayComputeWithHolidays(styleDate, kDeskPayMonthlySalary,
                                                                nil, DeskHolidayBuiltinCalendar(2026));
-        DeskStyle styles[] = { DeskStylePlate, DeskStyleFeather, DeskStyleBare,
-                               DeskStyleHUD, DeskStyleMacGlass };
-        const char *styleNames[] = { "plate", "feather", "bare", "hud", "macglass" };
-        for (int k = 0; k < 5; k++) {
+        {
             DeskPayView *v = [[DeskPayView alloc] initWithFrame:NSMakeRect(0, 0, card.width, card.height)];
-            v.style = styles[k];
-            [v setStandInScreenRect:standIn];
             v.amountHidden = YES;
             [v updateSnapshot:styleSnap];
-            NSString *p = [out stringByAppendingPathComponent:
-                           [NSString stringWithFormat:@"5-style-%s-hidden.png", styleNames[k]]];
+            NSString *p = [out stringByAppendingPathComponent:@"5-style-hud-hidden.png"];
             WritePNG(Render(v, scale, standIn), p);
             printf("  %s\n", p.UTF8String);
         }

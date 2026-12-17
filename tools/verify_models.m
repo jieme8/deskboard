@@ -413,7 +413,7 @@ int main(int argc, const char *argv[]) {
         Check([mainSrc containsString:@"#import \"model_config.h\""]
               && [mainSrc containsString:@"#import \"model_client.h\""], @"main.m 应 import 两层");
         // 菜单位置：锁定位置之后、打开数据目录之前
-        NSUInteger lockAt = [mainSrc rangeOfString:@"锁定位置（四块都不可拖动）"].location;
+        NSUInteger lockAt = [mainSrc rangeOfString:@"锁定位置（不可拖动）"].location;
         NSUInteger modelsAt = [mainSrc rangeOfString:@"[self buildModelsMenu:menu]"].location;
         NSUInteger dataDirAt = [mainSrc rangeOfString:@"打开数据目录…"].location;
         Check(lockAt != NSNotFound && modelsAt != NSNotFound && dataDirAt != NSNotFound

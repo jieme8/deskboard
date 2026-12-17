@@ -37,6 +37,11 @@ typedef NS_ENUM(NSInteger, DeskTraePhase) {
 @property (nonatomic, assign) BOOL refreshing;
 @property (nonatomic, assign) NSTimeInterval lastSyncAt;   // 0 = 从未同步
 @property (nonatomic, copy, nullable) NSString *lastError;
+// —— 72h 内到期的积分包（来自 user_entitlement_pack_list）——
+// 每个签到包独立计算：剩余 = quota.credits_limit − usage.credits_amount。
+@property (nonatomic, assign) double expiring3dAmount;      // 72h 内到期且仍有剩余的积分合计
+@property (nonatomic, assign) NSTimeInterval expiring3dNearestAt;  // 最近一个到期时刻，0 = 无
+@property (nonatomic, copy) NSString *expiring3dDetail;     // 逐包明细文案
 @property (nonatomic, copy)   NSString *dayKey;      // UTC+8 的 yyyy-MM-dd
 @property (nonatomic, readonly) double loginDays;    // 令牌还剩几天（0 = 已过期）
 @property (nonatomic, readonly) BOOL loginWarn;      // 剩不到 7 天转琥珀
@@ -88,8 +93,10 @@ BOOL DeskTraeWriteBackRenew(NSString *storagePath, NSDictionary *newAuth,
                             NSString *_Nullable backupPath, NSError *_Nullable *_Nullable err);
 // 领取响应 → 统一结果（0 = 成功；9074/9095/9004 = 设备校验；含“已签” = 今日已签）
 DeskCreditsClaimResult *DeskTraeClaimResultFromResponse(NSDictionary *json);
-// 自动签到窗口：北京时间 00:05 后，活动开启、拿到状态、今天还没签、也不在领取中
+// 自动签到窗口：北京时间 08:30 后，活动开启、拿到状态、今天还没签、也不在领取中
 BOOL DeskTraeShouldAutoClaim(DeskTraeSnapshot *s, NSTimeInterval now);
+// 权益包 → 72h 内到期积分（剩余 = credits_limit − usage.credits_amount）
+void DeskTraeApplyEntitlementPacks(id packs, DeskTraeSnapshot *s, NSTimeInterval now);
 // storage.json 的默认搜索路径（Trae CN 优先）；第一个存在的。
 NSString *_Nullable DeskTraeDefaultStoragePath(void);
 

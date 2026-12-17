@@ -41,8 +41,48 @@ NSString *_Nullable DeskModelParseChatResponse(NSData *data, NSInteger httpStatu
 // 429 响应里的 retry_after（秒）；没有或非法 → 0。
 NSTimeInterval DeskModelRetryAfter(NSData *data);
 
+// —— Anthropic Messages 通道（服务端联网搜索 web_search）——
+// MiniMax 的 web_search 是 Server Tool：模型在厂商服务器上自己联网搜，只挂在 Anthropic 兼容端点
+// /anthropic/v1/messages 上，**同一把 Key、不用额外申请**；OpenAI 兼容的 /chat/completions 没有这个能力。
+// 端点从 route.baseURL 推导（去掉尾部 /v1 再拼 /anthropic/v1/messages），国内/国际接入点自动对上。
+// 请求构造与响应解析都是纯函数，断言可直接喂样本。
+NSURLRequest *DeskModelChatRequestAnthropic(DeskModelRoute *route,
+                                            NSArray<NSDictionary *> *messages,
+                                            NSInteger maxTokens,
+                                            NSTimeInterval timeout,
+                                            BOOL webSearch);
+// 解析响应：成功返回正文（可能为空串，例如思考吃满 max_tokens 时只回了搜索前言）。
+// 失败返回 nil + 归一错误。httpStatus 由调用方传入。
+NSString *_Nullable DeskModelParseAnthropicResponse(NSData *data, NSInteger httpStatus,
+                                                     NSError *_Nullable *_Nullable err);
+
 @interface DeskModelClient : NSObject
+// Token 用量上报口：每次拿到最终响应（成功或失败）回调一次，传原始 data 由接方解析 usage。
+// source = 业务来源标签（"磁盘分类"/"告警解读"…），由发起方经 source: 变体传入。
+// 重试中的中间 429/503 不上报（服务端没推理、不耗 token）。不设就是不上报（verify 保持纯函数）。
+// 回调在 URLSession 后台队列触发，接方若碰 UI 需自行切主线程。
++ (void)setUsageReport:(nullable void (^)(NSData *data, NSString *model,
+                                          NSString *provider, NSString *source,
+                                          BOOL ok))report;
+// 自建请求（如工资基准为抓 usage 自写的通道）用它补报一次，走同一个 sink。
++ (void)reportUsageForData:(nullable NSData *)data model:(nullable NSString *)model
+                  provider:(nullable NSString *)provider source:(nullable NSString *)source
+                        ok:(BOOL)ok;
 // completion 在主线程触发。route 为 nil → NotConfigured。
+// 带业务来源标签的变体：source 只进账本，不进请求体/prompt。
++ (void)chatWithRoute:(nullable DeskModelRoute *)route
+             messages:(NSArray<NSDictionary *> *)messages
+            maxTokens:(NSInteger)maxTokens
+               source:(nullable NSString *)source
+           completion:(void (^)(NSString *_Nullable text, NSError *_Nullable err))completion;
+// 带超时 + 来源标签的变体。
++ (void)chatWithRoute:(nullable DeskModelRoute *)route
+             messages:(NSArray<NSDictionary *> *)messages
+            maxTokens:(NSInteger)maxTokens
+             timeout:(NSTimeInterval)timeout
+               source:(nullable NSString *)source
+           completion:(void (^)(NSString *_Nullable text, NSError *_Nullable err))completion;
+
 + (void)chatWithRoute:(nullable DeskModelRoute *)route
              messages:(NSArray<NSDictionary *> *)messages
             maxTokens:(NSInteger)maxTokens
@@ -52,6 +92,21 @@ NSTimeInterval DeskModelRetryAfter(NSData *data);
              messages:(NSArray<NSDictionary *> *)messages
             maxTokens:(NSInteger)maxTokens
              timeout:(NSTimeInterval)timeout
+           completion:(void (^)(NSString *_Nullable text, NSError *_Nullable err))completion;
+// 同上，但走 Anthropic Messages 通道；webSearch=YES 时挂上网购（web_search）Server Tool。
++ (void)chatWithRoute:(nullable DeskModelRoute *)route
+             messages:(NSArray<NSDictionary *> *)messages
+            maxTokens:(NSInteger)maxTokens
+             timeout:(NSTimeInterval)timeout
+           webSearch:(BOOL)webSearch
+           completion:(void (^)(NSString *_Nullable text, NSError *_Nullable err))completion;
+// 同上，带来源标签。
++ (void)chatWithRoute:(nullable DeskModelRoute *)route
+             messages:(NSArray<NSDictionary *> *)messages
+            maxTokens:(NSInteger)maxTokens
+             timeout:(NSTimeInterval)timeout
+           webSearch:(BOOL)webSearch
+               source:(nullable NSString *)source
            completion:(void (^)(NSString *_Nullable text, NSError *_Nullable err))completion;
 // 测试连接：最小请求（"ping"）验证 Key / 模型 / 接入点。
 // 预算给到 512、超时 60s —— 思考型模型（LongCat / M3 系列）16 token 全花在思考上会交白卷。

@@ -58,7 +58,7 @@ static NSBitmapImageRep *Render(NSView *v, NSImage *behind) {
     return [[NSBitmapImageRep alloc] initWithData:[img TIFFRepresentation]];
 }
 
-// 与 pay_view.m 的 PayDrawText 同参：左对齐、尾截断；阴影随外观档（Bare/HUD 才有）
+// 与 pay_view.m 的 PayDrawText 同参：左对齐、尾截断；文字带 2pt 投影
 static Box TextInk(NSString *text, NSRect rect, NSFont *font, NSTextAlignment align, BOOL shadow) {
     double pad = 6.0;
     NSSize s = NSMakeSize(NSWidth(rect) + pad * 2, NSHeight(rect) + pad * 2);
@@ -223,16 +223,16 @@ static void InspectShot(NSString *path, Box goldPt) {
     }
 }
 
-static Box Measure(DeskPaySnapshot snap, DeskStyle style, NSRect standIn, BOOL verbose,
+static Box Measure(DeskPaySnapshot snap, BOOL verbose,
                    NSInteger *hitsOut, Box *goldOut, NSBitmapImageRep **fullOut) {
         NSSize card = NSMakeSize(kPayViewWidth, kPayViewHeight);
         DeskPayView *v = [[DeskPayView alloc] initWithFrame:NSMakeRect(0, 0, card.width, card.height)];
-        v.style = style;
-        [v setStandInScreenRect:standIn];
         [v updateSnapshot:snap];
-        BOOL shadow = YES;   // 2026-11-24 起所有档位文字都带 2pt 投影
+        BOOL shadow = YES;   // 文字一律带 2pt 投影
 
-        NSArray<NSString *> *keys = @[@"dateText", @"primaryText", @"yearText", @"monthText",
+        // 「今年累计」年份文本在 2026-12-02 领取窗口改造后改为 roll12Text（近12月窗口标签），
+        // 键名同步；KVC 走的是实现里的 ivar _roll12Text。
+        NSArray<NSString *> *keys = @[@"dateText", @"primaryText", @"roll12Text", @"monthText",
                                       @"todayText", @"todayPctText", @"workedText",
                                       @"remainingText", @"monthWorkdayText", @"yearWorkdayText"];
         NSMutableDictionary *saved = [NSMutableDictionary new];
@@ -341,7 +341,7 @@ int main(int argc, const char *argv[]) {
         NSInteger hits = 0;
         Box gold = { 0, 0, 0, 0, NO };
         NSBitmapImageRep *full = nil;
-        Box content = Measure(snap, DeskStylePlate, standIn, YES, &hits, &gold, &full);
+        Box content = Measure(snap, YES, &hits, &gold, &full);
         PrintBox("内容并集", content);
         PrintMargins("卡面", content, card);
         printf("  压准星的元素数：%ld\n", (long)hits);
@@ -356,28 +356,24 @@ int main(int argc, const char *argv[]) {
         printf("\n");
 
         // 非工作日的两行文案更长（「非工作日 · 全年共 261 个工作日」），药丸宽度也随相位变，
-        // 所以五相位 × 四外观全量过一遍，别只验工作中那一档。
+        // 所以五个相位全量过一遍，别只验工作中那一档。
         NSArray<NSString *> *times = @[@"2026-11-20 07:20:00", @"2026-11-20 10:06:59",
                                        @"2026-11-20 11:15:00", @"2026-11-20 18:10:00",
                                        @"2026-11-21 12:00:00"];
-        DeskStyle styles[] = { DeskStylePlate, DeskStyleFeather, DeskStyleBare, DeskStyleHUD };
-        const char *styleNames[] = { "plate", "feather", "bare", "hud" };
-        printf("\n五相位 × 四外观（Bare/HUD 的写死标签含 2pt 紧影，数字偏保守）\n");
+        printf("\n五相位留白（写死标签含 2pt 紧影，数字偏保守）\n");
         NSInteger bad = 0;
         for (NSString *t in times) {
             DeskPaySnapshot s = DeskPayCompute([df dateFromString:t], kDeskPayMonthlySalary, nil);
-            for (int k = 0; k < 4; k++) {
-                NSInteger h2 = 0;
-                Box c = Measure(s, styles[k], standIn, NO, &h2, NULL, NULL);
-                double top = c.y0, left = c.x0, right = card.width - c.x1, bottom = card.height - c.y1;
-                BOOL ok = h2 == 0 && top >= 6.0 && left >= 6.0 && right >= 6.0 && bottom >= 6.0;
-                printf("  %-6s %-8s 上%5.2f 左%5.2f 右%5.2f 下%5.2f  压线 %ld  %s\n",
-                       DeskPayPhaseText(s).UTF8String, styleNames[k], top, left, right, bottom,
-                       (long)h2, ok ? "ok" : "✗");
-                if (!ok) bad++;
-            }
+            NSInteger h2 = 0;
+            Box c = Measure(s, NO, &h2, NULL, NULL);
+            double top = c.y0, left = c.x0, right = card.width - c.x1, bottom = card.height - c.y1;
+            BOOL ok = h2 == 0 && top >= 6.0 && left >= 6.0 && right >= 6.0 && bottom >= 6.0;
+            printf("  %-6s 上%5.2f 左%5.2f 右%5.2f 下%5.2f  压线 %ld  %s\n",
+                   DeskPayPhaseText(s).UTF8String, top, left, right, bottom,
+                   (long)h2, ok ? "ok" : "✗");
+            if (!ok) bad++;
         }
-        printf("  不合格组合：%ld / %lu\n", (long)bad, (unsigned long)(times.count * 4));
+        printf("  不合格相位：%ld / %lu\n", (long)bad, (unsigned long)times.count);
 
         NSSize hs = kDeskPayHoverSize;
         DeskPayHoverView *hv = [[DeskPayHoverView alloc] initWithFrame:NSMakeRect(0, 0, hs.width, hs.height)];
@@ -388,7 +384,7 @@ int main(int argc, const char *argv[]) {
         hv.phase = snap.phase;
         NSImage *behind = [[DeskBackdrop shared]
             imageForRect:NSMakeRect(standIn.origin.x + card.width + 16, standIn.origin.y, hs.width, hs.height)
-                    dark:NO];
+                    blur:13.0 saturation:1.75 brightness:0.05];
         NSBitmapImageRep *hrep = Render(hv, behind);
         double bgMax = 0;
         for (NSInteger y = 2 * kScale; y < 20 * kScale; y++) {

@@ -22,10 +22,10 @@ typedef NS_ENUM(NSInteger, DeskPlaceKind) {
     DeskPlaceKindMonitor = 1,
     DeskPlaceKindCredits = 3,  // 保持原有数值，不让存档里的旧值换义
     DeskPlaceKindPay = 4,      // 金钱计数器：左下
-    DeskPlaceKindDisk = 5      // 磁盘空间：右下角往上（四个角已被占满，挂右边中上）
+    DeskPlaceKindUsage = 6     // Token 常驻计数卡：左上签到卡下方（签到 868×132，dy=160）
 };
 
-// 出厂锚点：监视器右下、签到左上、金钱计数器左下、磁盘空间右侧中上。
+// 出厂锚点：监视器右下、签到左上、金钱计数器左下、Token 计数卡左上偏下。
 DeskPlace DeskPlaceDefaultForKind(DeskPlaceKind kind);
 
 // 从屏幕指纹（currentScreenSignature）解析出每块屏上一档的 key。

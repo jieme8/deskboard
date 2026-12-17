@@ -1,7 +1,7 @@
 // 告警解读的回归断言：纯逻辑、不联网、不开窗。用法：verify_monitor_ai
 //
-// 断言的是「模型的话到底能不能进界面」这条硬规矩：
-// 数字回指、禁数字禁单位、置信度本地复核，外加边沿检测与冷却。
+// 断言的是「这次越线到底要不要管」这条硬规矩：
+// 尖峰不报、意义判定、App 归因、持续多久 / 走势、模型输出能不能进界面。
 #import <Foundation/Foundation.h>
 #import "monitor_alert.h"
 #import "monitor_ai.h"
@@ -54,12 +54,30 @@ static DeskAlertSnapshot *MakeSnap(BOOL spread) {
     s.highThreshold = 70;
     s.criticalThreshold = 90;
     s.valueText = @"96%（占整机）";
+    s.valueMain = @"96%";
+    s.valueDetail = @"占整机";
     s.cpuTemp = 91.2;
     s.topNames = @[@"Trae Helper", @"com.apple.WebKit.GPU", @"Google Chrome"];
     s.topValues = @[@"78.0%", @"7.4%", @"6.1%"];
     s.topShare = spread ? 13.0 : 78.0;
     s.spreadOut = spread;
     s.timestamp = 1700000000;
+    s.overSeconds = 600;
+    s.trendPerMinute = 0.0;
+    s.baseline = 20.0;
+    s.baselineFraction = 0.20;
+    s.baselineCovered = 43200;
+    s.appProcNames = @[];
+    s.appProcValues = @[];
+    if (!spread) {
+        s.appName = @"Trae";
+        s.appShare = 78.0;
+        s.appProcCount = 3;
+        s.appPath = @"/Applications/Trae.app";
+        s.appSpreadOut = NO;
+    } else {
+        s.appSpreadOut = YES;
+    }
     return s;
 }
 
@@ -94,53 +112,145 @@ static void testLevels(void) {
 static void testEdges(void) {
     DeskAlertTracker *t = [[DeskAlertTracker alloc] init];
     t.cooldown = 600;
-    // 进黄区：触发
-    eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelHigh now:1000], YES,
-           @"进黄区应触发一次");
-    // 还在黄区：不再触发（防抖）
+    t.settle = 20;
+    // 尖峰：越线 10 秒就掉回去，不该报
+    eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelHigh now:1000], NO,
+           @"刚越线那一拍不该报");
     eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelHigh now:1010], NO,
-           @"黄区里再喂一拍不该重复触发");
-    // 进红区：升级触发
-    eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelCritical now:1020], YES,
-           @"进红区应再触发一次");
-    // 冷却期内：即使升到更高档也不触发
+           @"撑了 10 秒还不够");
+    eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelHigh now:1025], YES,
+           @"连续越线满 20 秒应报一次");
+    eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelHigh now:1035], NO,
+           @"同档不该重复报");
+    // 升级不受冷却压制
+    eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelCritical now:1045], YES,
+           @"进红区应立刻再报一次");
     eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelCritical now:1100], NO,
-           @"冷却期内不该再触发");
-    // 掉回线下：重新武装
+           @"红区里不该重复报");
+    // 掉回线下：重新武装，但同档重报要过冷却
     eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelNone now:1200], NO,
            @"掉回线下不该触发");
-    eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelHigh now:1300], NO,
-           @"重新武装后还在冷却期内，不触发");
-    // 冷却过后再进黄区：触发
-    eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelNone now:1700], NO,
-           @"再掉回线下");
-    eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelHigh now:1800], YES,
+    eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelHigh now:1210], NO,
+           @"重新越线但还没撑够");
+    eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelHigh now:1235], NO,
+           @"冷却期内同档重报不触发");
+    eqBool([t shouldTriggerMetric:DeskMonitorMetricCPU level:DeskAlertLevelHigh now:1700], YES,
            @"冷却过后再进黄区应触发");
-    // 升级不受冷却压制：黄区报过之后进红区，必须立刻再报一次
-    ok([t shouldTriggerMetric:DeskMonitorMetricEnergy level:DeskAlertLevelHigh now:1900], @"能耗进黄区应触发");
-    ok([t shouldTriggerMetric:DeskMonitorMetricEnergy level:DeskAlertLevelCritical now:1910], @"能耗十秒后进红区应立刻再触发");
     // 别的指标互不影响
-    eqBool([t shouldTriggerMetric:DeskMonitorMetricMemory level:DeskAlertLevelHigh now:1810], YES,
-           @"另一个指标不该受冷却影响");
+    eqBool([t shouldTriggerMetric:DeskMonitorMetricMemory level:DeskAlertLevelHigh now:1300], NO,
+           @"另一个指标也要先撑够");
+    eqBool([t shouldTriggerMetric:DeskMonitorMetricMemory level:DeskAlertLevelHigh now:1330], YES,
+           @"另一个指标撑够后应触发");
     eqInt((long)[t levelForMetric:DeskMonitorMetricCPU], DeskAlertLevelHigh, @"当前档位应记住");
     ok([t lastTriggerAtForMetric:DeskMonitorMetricCPU] > 0, @"应记住上次触发时刻");
+    ok([t overSecondsForMetric:DeskMonitorMetricCPU now:1710] > 0, @"应记住这次越线多久了");
+    eqBool([t overSecondsForMetric:DeskMonitorMetricEnergy now:1710] > 0, NO,
+           @"没越线的指标不该有持续时长");
+}
+
+#pragma mark - 意义判定
+
+static void testMeaning(void) {
+    DeskAlertSnapshot *s = MakeSnap(NO);
+
+    s.overSeconds = 10;
+    eqInt(DeskAlertMeaningFor(s), DeskAlertMeaningNone, @"尖峰（10 秒）不该提示");
+
+    s.overSeconds = 60;
+    eqInt(DeskAlertMeaningFor(s), DeskAlertMeaningChill, @"刚越线一分钟：可以放着");
+
+    s.overSeconds = 400;   // 撑够 5 分钟 + 能归因 + 远高于基线
+    eqInt(DeskAlertMeaningFor(s), DeskAlertMeaningAct, @"撑够 5 分钟且归因清楚：值得处理");
+
+    s.trendPerMinute = 8.0;
+    eqInt(DeskAlertMeaningFor(s), DeskAlertMeaningAct, @"还在涨但没降频也不烫：仍算值得处理");
+
+    s.thermal = NSProcessInfoThermalStateSerious;
+    eqInt(DeskAlertMeaningFor(s), DeskAlertMeaningWorse, @"还在涨且已降频：正在变糟");
+
+    s.thermal = NSProcessInfoThermalStateNominal;
+    s.cpuTemp = 96.0;
+    eqInt(DeskAlertMeaningFor(s), DeskAlertMeaningWorse, @"还在涨且温度 ≥ 95°C：正在变糟");
+
+    s.cpuTemp = 91.2;
+    s.trendPerMinute = 0.0;
+    s.appSpreadOut = YES;
+    eqInt(DeskAlertMeaningFor(s), DeskAlertMeaningChill, @"归因分散且没到 10 分钟：可以放着");
+
+    s.overSeconds = 700;
+    eqInt(DeskAlertMeaningFor(s), DeskAlertMeaningAct, @"撑满 10 分钟无论如何都值得处理");
+
+    // 基线攒不够时，用「已到红线」兜底
+    DeskAlertSnapshot *nb = MakeSnap(NO);
+    nb.overSeconds = 400;
+    nb.baselineFraction = -1.0;
+    eqInt(DeskAlertMeaningFor(nb), DeskAlertMeaningAct, @"没基线但已到红线：仍算值得处理");
+
+    // 长期高位：12 小时平均本身就压在线上 → 撑再久也只算「可以放着」，并把平时的水平写出来
+    DeskAlertSnapshot *ch = MakeSnap(NO);
+    ch.overSeconds = 700;
+    ch.baseline = 72.0;
+    ch.baselineFraction = 0.72;
+    eqInt(DeskAlertMeaningFor(ch), DeskAlertMeaningChill, @"长期高位：撑满 10 分钟也只算可以放着");
+    ok([DeskAlertLocalHeadline(ch) containsString:@"平时"], @"长期高位的结论要说平时就这样");
+    ok([DeskAlertLocalPlain(ch) containsString:@"72%"], @"长期高位要把平时的水平写出来");
+    ok([DeskAlertLocalAdvice(ch).firstObject containsString:@"不用管"], @"长期高位不催你动手");
+
+    eqStr(DeskAlertMeaningText(DeskAlertMeaningAct), @"值得处理", @"档位文案");
+    eqStr(DeskAlertMeaningText(DeskAlertMeaningChill), @"可以放着", @"档位文案");
+    eqStr(DeskAlertMeaningText(DeskAlertMeaningWorse), @"正在变糟", @"档位文案");
+    eqStr(DeskAlertMeaningText(DeskAlertMeaningNone), @"不用管", @"档位文案");
+    eqStr(DeskAlertMeaningPill(DeskAlertMeaningAct), @"crit", @"档位药丸");
+    eqStr(DeskAlertMeaningPill(DeskAlertMeaningChill), @"ok", @"档位药丸");
 }
 
 #pragma mark - 本地结论
 
 static void testLocal(void) {
     DeskAlertSnapshot *s = MakeSnap(NO);
+    s.overSeconds = 400;
     NSString *head = DeskAlertLocalHeadline(s);
     ok(head.length > 0, @"本地结论应有一句话");
-    ok([head containsString:@"Trae Helper"], @"本地结论要点名榜首进程");
-    ok(DeskAlertLocalPlain(s).length > 0, @"本地说明不为空");
-    eqInt((long)DeskAlertLocalAdvice(s).count, 2, @"本地应给两条建议");
+    ok([head containsString:@"Trae"], @"本地结论要点名那个 App（不是单个进程）");
+    ok([DeskAlertLocalPlain(s) containsString:@"分钟"], @"本地说明要写清持续了多久");
+    ok([DeskAlertLocalPlain(s) containsString:@"Trae"], @"本地说明要写清是谁");
+    NSArray<NSString *> *adv = DeskAlertLocalAdvice(s);
+    ok(adv.count >= 2, @"本地应给至少两条建议");
+    ok([adv.firstObject containsString:@"打开"], @"主动作是打开查看");
+    for (NSString *a in adv) {
+        ok(![a containsString:@"退出"] && ![a containsString:@"结束"] && ![a containsString:@"关掉"],
+           @"动作里不许有结束进程 / 退出应用");
+    }
+
+    NSArray<NSString *> *why = DeskAlertWhyLines(s);
+    eqInt((long)why.count, 3, @"「为什么这么说」固定三行");
+    ok([why[0] containsString:@"持续"], @"第一行说持续多久");
+    ok([why[1] containsString:@"来源"], @"第二行说来源");
+    ok([why[2] containsString:@"走势"], @"第三行说走势");
+
+    eqStr(DeskAlertWhoTitle(s), @"Trae", @"「谁造成的」给 App 名");
+    ok([DeskAlertWhoDetail(s) containsString:@"78%"], @"「谁造成的」要给占比");
 
     DeskAlertSnapshot *sp = MakeSnap(YES);
-    ok([DeskAlertLocalHeadline(sp) containsString:@"找不出"], @"分散时本地结论要说归不了因");
-    ok([DeskAlertLocalAdvice(sp).firstObject containsString:@"任务"], @"分散时建议是看任务不是关程序");
+    ok([DeskAlertWhoTitle(sp) isEqualToString:@"贡献分散"], @"分散时明说归不了因");
+    ok([DeskAlertLocalAdvice(sp).firstObject containsString:@"活动监视器"],
+       @"分散时主动作退化成打开活动监视器");
     eqBool(DeskAlertIsSpreadOut(13.0), YES, @"13% 应算分散");
     eqBool(DeskAlertIsSpreadOut(78.0), NO, @"78% 不算分散");
+}
+
+#pragma mark - App 归因键
+
+static void testAppKey(void) {
+    eqStr(DeskProcAppKey(@"Google Chrome Helper (Renderer)",
+                         @"/Applications/Google Chrome.app/Contents/Frameworks/Foo/Helpers/"
+                         @"Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)"),
+          @"Google Chrome", @"Helper 应归到主 App");
+    eqStr(DeskProcAppKey(@"Trae Helper", nil), @"Trae", @"没路径时按 Helper 前缀归");
+    eqStr(DeskProcAppKey(@"node", @"/usr/local/bin/node"), @"node", @"命令行工具就它自己");
+    eqStr(DeskProcAppBundlePath(@"/Applications/Trae.app/Contents/MacOS/Trae"), @"/Applications/Trae.app",
+          @"包路径");
+    ok(DeskProcAppBundlePath(@"/usr/local/bin/node") == nil, @"不在 App 包里就该是 nil");
 }
 
 #pragma mark - 载荷
@@ -151,14 +261,19 @@ static void testPayload(void) {
     ok([p containsString:@"指标: CPU 10s"], @"载荷要有指标名");
     ok([p containsString:@"现在: 96%（占整机）"], @"载荷要有当前读数");
     ok([p containsString:@"阈值: 过高 70% / 很高 90%"], @"载荷要有两道阈值");
+    ok([p containsString:@"判定: 值得处理"], @"载荷要带本地判定（模型不许改档）");
     ok([p containsString:@"CPU 温度: 91.2°C"], @"载荷要有温度");
     ok([p containsString:@"Trae Helper 78.0%"], @"载荷要带榜首进程和它的份额");
+    ok([p containsString:@"归因: Trae"], @"载荷要带 App 归因");
+    ok([p containsString:@"依据:"], @"载荷要带三行依据");
     ok([p rangeOfString:@"{"].location == NSNotFound, @"载荷不该是 JSON（/ 会被转义成 \\/）");
     NSArray *msgs = DeskAlertAIMessages(s);
     eqInt((long)msgs.count, 2, @"消息应是 system + user 两条");
     eqStr(msgs[0][@"role"], @"system", @"第一条应是 system");
     ok([msgs[0][@"content"] containsString:@"一个字都不能出现数字"], @"system prompt 要写死禁数字");
     ok([msgs[0][@"content"] containsString:@"顺序固定"], @"system prompt 要写死顺序");
+    ok([msgs[0][@"content"] containsString:@"不许改档"], @"system prompt 要写死不许改判定档");
+    ok([msgs[0][@"content"] containsString:@"不许建议结束进程"], @"system prompt 要写死不许给结束进程的建议");
 }
 
 #pragma mark - 解析与硬校验
@@ -170,10 +285,9 @@ static NSString *Wrap(NSString *json) {
 static void testParse(void) {
     DeskAlertSnapshot *s = MakeSnap(NO);
 
-    // 正常：2026-11-27 真跑出来的原话
+    // 正常：模型只写结论，不写建议
     NSString *real = @"{\"headline\":\"Trae 辅助进程拖高整机负载\","
                      @"\"plain\":\"它占用了大半处理器资源，是这次告警的主要来源，系统温度也明显偏高。\","
-                     @"\"advice\":[\"先保存工作，再退出 Trae 观察\",\"若温度不降，检查散热和后台程序\"],"
                      @"\"confidence\":\"ok\"}";
     NSString *why = nil;
     DeskAlertAIVerdict *v = DeskAlertAIParseResponse(Wrap(real), s, &why);
@@ -181,7 +295,7 @@ static void testParse(void) {
     if (v) {
         eqStr(v.headline, @"Trae 辅助进程拖高整机负载", @"标题应原样");
         eqStr(v.confidence, @"ok", @"置信度应是证据充分");
-        eqInt((long)v.advice.count, 2, @"两条建议");
+        eqInt((long)v.advice.count, 0, @"模型不给建议");
     }
 
     // 裸 JSON（没裹代码块）也要能解
@@ -190,36 +304,34 @@ static void testParse(void) {
     // 缺字段
     ok(DeskAlertAIParseResponse(@"{\"headline\":\"只有标题\"}", s, NULL) == nil, @"缺 plain 应丢弃");
     ok(DeskAlertAIParseResponse(@"{\"plain\":\"只有正文\"}", s, NULL) == nil, @"缺 headline 应丢弃");
-    ok(DeskAlertAIParseResponse(@"{\"headline\":\"标题\",\"plain\":\"正文\",\"advice\":[],\"confidence\":\"ok\"}",
-                                s, NULL) == nil, @"没建议应丢弃");
     ok(DeskAlertAIParseResponse(@"不是 JSON", s, NULL) == nil, @"不是 JSON 应丢弃");
     ok(DeskAlertAIParseResponse(@"", s, NULL) == nil, @"空回复应丢弃");
 
     // 太长
     NSString *longHead = [@"" stringByPaddingToLength:60 withString:@"长" startingAtIndex:0];
-    NSString *tooLong = [NSString stringWithFormat:@"{\"headline\":\"%@\",\"plain\":\"正文\",\"advice\":[\"建议\"],\"confidence\":\"ok\"}", longHead];
+    NSString *tooLong = [NSString stringWithFormat:@"{\"headline\":\"%@\",\"plain\":\"正文\",\"confidence\":\"ok\"}", longHead];
     ok(DeskAlertAIParseResponse(tooLong, s, NULL) == nil, @"标题太长应丢弃");
 
     // 禁数字：复述本地读数
-    NSString *withLocalNum = @"{\"headline\":\"处理器占用 96\",\"plain\":\"正文\",\"advice\":[\"建议\"],\"confidence\":\"ok\"}";
+    NSString *withLocalNum = @"{\"headline\":\"处理器占用 96\",\"plain\":\"正文\",\"confidence\":\"ok\"}";
     why = nil;
     ok(DeskAlertAIParseResponse(withLocalNum, s, &why) == nil, @"复述本地读数应丢弃");
     ok([why containsString:@"读数"], @"应说清是复述了读数");
 
     // 数字回指：写了本地没有的数
-    NSString *withFakeNum = @"{\"headline\":\"编译器拉到 92\",\"plain\":\"正文\",\"advice\":[\"建议\"],\"confidence\":\"ok\"}";
+    NSString *withFakeNum = @"{\"headline\":\"编译器拉到 92\",\"plain\":\"正文\",\"confidence\":\"ok\"}";
     why = nil;
     ok(DeskAlertAIParseResponse(withFakeNum, s, &why) == nil, @"本地没有的数字应丢弃");
     ok([why containsString:@"没有的数字"], @"应说清是编的数字");
 
     // 禁单位
-    NSString *withUnit = @"{\"headline\":\"处理器占用过高\",\"plain\":\"占了 6.4 GiB 内存\",\"advice\":[\"建议\"],\"confidence\":\"ok\"}";
+    NSString *withUnit = @"{\"headline\":\"处理器占用过高\",\"plain\":\"占了 6.4 GiB 内存\",\"confidence\":\"ok\"}";
     why = nil;
     ok(DeskAlertAIParseResponse(withUnit, s, &why) == nil, @"带单位应丢弃");
     ok([why containsString:@"单位"], @"应说清是带了单位");
 
     // 进程名里的字母不算单位（WebKit.GPU 不能被当成单位）
-    NSString *withProcName = @"{\"headline\":\"com.apple.WebKit.GPU 拖高负载\",\"plain\":\"正文\",\"advice\":[\"建议\"],\"confidence\":\"ok\"}";
+    NSString *withProcName = @"{\"headline\":\"com.apple.WebKit.GPU 拖高负载\",\"plain\":\"正文\",\"confidence\":\"ok\"}";
     ok(DeskAlertAIParseResponse(withProcName, s, NULL) != nil, @"进程名里的 G 不该被当成单位");
 }
 
@@ -230,8 +342,12 @@ static void testConfidence(void) {
     eqStr(DeskAlertAIConfidence(@"ok", spread), @"unk", @"归因不成立时强制降级为无法判断");
     eqStr(DeskAlertAIConfidence(@"warn", normal), @"warn", @"推测档保留");
     eqStr(DeskAlertAIConfidence(@"胡写", normal), @"warn", @"认不出的置信按推测算");
+    // App 聚合后也撑不起四分之一 → 一样降级
+    DeskAlertSnapshot *appSpread = MakeSnap(NO);
+    appSpread.appSpreadOut = YES;
+    eqStr(DeskAlertAIConfidence(@"ok", appSpread), @"unk", @"App 归因不成立也要降级");
     // 分散时模型给 ok 也要被本地降掉
-    NSString *json = @"{\"headline\":\"某个程序造成的\",\"plain\":\"是它造成的\",\"advice\":[\"关掉它\"],\"confidence\":\"ok\"}";
+    NSString *json = @"{\"headline\":\"某个程序造成的\",\"plain\":\"是它造成的\",\"confidence\":\"ok\"}";
     DeskAlertAIVerdict *v = DeskAlertAIParseResponse(json, spread, NULL);
     ok(v != nil, @"分散场景的回复本身合法");
     if (v) eqStr(v.confidence, @"unk", @"分散场景即便模型说 ok 也要降成无法判断");
@@ -288,6 +404,8 @@ static void testSnapshotMake(void) {
     eqDouble(snap.topShare, 78.0, 0.01, @"榜首占比");
     eqBool(snap.spreadOut, NO, @"78% 不算分散");
     ok(snap.note.length == 0, @"不分散时不该有说明");
+    eqDouble(snap.trendPerMinute, -1.0, 1e-9, @"没历史时趋势应是「不知道」");
+    eqDouble(snap.baseline, -1.0, 1e-9, @"没历史时基线应是「不知道」");
 
     // 分散：榜首只占一点点
     DeskProc *c = [[DeskProc alloc] init];
@@ -327,6 +445,10 @@ static void testSourceGate(NSString *root) {
     ok([mainSrc containsString:@"kCGDesktopIconWindowLevel + 1"], @"弹层层级要盖过所有小组件");
     ok(![mainSrc containsString:@"_insightToast"], @"不该再有自动弹出的通知窗口");
     ok([mainSrc containsString:@"shouldTriggerMetric"], @"main.m 应走边沿检测");
+    ok([mainSrc containsString:@"DeskAlertSnapshotEnrich"], @"main.m 应在告警那一刻补齐持续 / 走势 / App 归因");
+    ok([mainSrc containsString:@"_alertSnapshots"], @"main.m 应冻结报警那一刻的快照");
+    ok([mainSrc containsString:@"openAppAtPath"], @"main.m 应接上「打开那个 App」");
+    ok(![mainSrc containsString:@"terminateApplication"], @"动作里不许有结束进程 / 退出应用");
     ok([mainSrc containsString:@"#import \"monitor_alert.h\""]
        && [mainSrc containsString:@"#import \"monitor_ai.h\""]
        && [mainSrc containsString:@"#import \"monitor_insight.h\""], @"main.m 应 import 三个新模块");
@@ -354,65 +476,45 @@ static void testSourceGate(NSString *root) {
 
 #pragma mark - 样式一致性闸（demo 的 CSS 与 AppKit 的常量必须对得上）
 
-// 面板的样式是「一份规格、两处实现」：design/monitor-ai-alert/index.html 那份 CSS
+// 面板的样式是「一份规格、两处实现」：design/monitor-insight-v2/index.html 那份 CSS
 // 是给人看的稿子，monitor_insight.m 是实装的画法。两边各写一遍就一定会漂 ——
-// 这道闸把关键值钉住：改了 demo 的 CSS 却没改实装（或反过来），断言当场就红。
+// 这道闸把关键值钉住：改了 demo 却没改实装（或反过来），断言当场就红。
 static void testStyleParity(NSString *root) {
-    NSString *demo = ReadSource(root, @"design/monitor-ai-alert/index.html");
+    NSString *demo = ReadSource(root, @"design/monitor-insight-v2/index.html");
     NSString *impl = ReadSource(root, @"monitor_insight.m");
     ok(demo.length > 0 && impl.length > 0, @"样式闸：demo 与实装源码应可读");
 
-    // demo 的 CSS 里必须有的关键值
     NSArray<NSString *> *demoMust = @[
-        @"width:344px", @"padding:16px", @"border-radius:20px",   // 面板外壳
-        @"border-radius:13px",                                    // 标题块
-        @"border-radius:9px",                                     // chips / 按钮
-        @"border-radius:10px",                                    // 证据格
-        @"font-size:14.5px", @"font-size:11.5px", @"font-size:10.5px",
-        @"--ink:rgba(10,16,26,.985)", @"--hair:rgba(255,255,255,.16)",
-        @"--accent:#56B8FA", @"--ai:#C9B8FF",
-        @"rgba(86,184,250,.07)", @"rgba(201,184,255,.08)", @"rgba(86,184,250,.4)",
-        @"#FFD08A", @"#FFB3B3", @"#A6EBD2", @"#9FB4C8", @"#E7DEFF",
-        @"border-left:2px solid rgba(86,184,250,.4)",              // 贡献进程的竖线
-        @"color:#8CA8C0", @"animation:blink 1.1s ease-in-out infinite",   // 待办行的呼吸点
+        @"为什么这么说", @"谁造成的", @"现在能做什么",
+        @"值得处理", @"正在变糟", @"可以放着",
+        @"进程已聚合到 App", @"不代你动手",
     ];
     for (NSString *k in demoMust) {
         ok([demo containsString:k], ([NSString stringWithFormat:@"demo 应含 %@", k]));
     }
 
-    // 实装里必须有的对应常量
     NSArray<NSString *> *implMust = @[
         @"kDeskInsightPanelWidth = 344.0", @"kPanelPad = 16.0", @"kRadius = 20.0",
-        @"kHeroRadius = 13.0", @"kChipRadius = 9.0", @"kEvRadius = 10.0", @"kFootRadius = 9.0",
+        @"kHeroRadius = 13.0", @"kChipRadius = 9.0", @"kFootRadius = 9.0",
         @"systemFontOfSize:14.5", @"systemFontOfSize:11.5", @"systemFontOfSize:10.5",
-        @"10/255.0 green:16/255.0 blue:26/255.0 alpha:0.985",     // 墨底
-        @"86/255.0 green:184/255.0 blue:250/255.0",               // accent
-        @"201/255.0 green:184/255.0 blue:255/255.0",              // AI 紫
-        @"green:208/255.0 blue:138/255.0",                        // warn 药丸字
-        @"green:179/255.0 blue:179/255.0",                        // crit 药丸字
-        @"green:235/255.0 blue:210/255.0",                        // ok 药丸字
-        @"green:180/255.0 blue:200/255.0",                        // unk 药丸字
-        @"green:222/255.0 blue:255/255.0",                        // AI 标记字
-        @"kContribBarW = 2.0", @"kContribPadL = 9.0",              // 贡献进程竖线
-        @"140/255.0 green:168/255.0 blue:192/255.0",                // 待办行的字色
+        @"DeskDrawInkPlate",                                    // 材质跟卡面同一块墨底
+        @"kContribBarW = 2.0", @"kContribPadL = 9.0",           // 「谁造成的」左侧竖线
+        @"140/255.0 green:168/255.0 blue:192/255.0",            // 待办行的字色
+        @"为什么这么说", @"谁造成的", @"现在能做什么",
     ];
     for (NSString *k in implMust) {
         ok([impl containsString:k], ([NSString stringWithFormat:@"实装应含 %@", k]));
     }
 
-    // demo 有底部三个按钮，实装也要有（含 ghost 的「关闭」）
-    ok([demo containsString:@"打开活动监视器"] && [demo containsString:@"忽略此指标"]
-       && [demo containsString:@"关闭"], @"demo 底部应有三个按钮");
+    // 底部三个按钮：主动作 / 忽略此指标 / 关闭
     ok([impl containsString:@"打开活动监视器"] && [impl containsString:@"忽略此指标"]
        && [impl containsString:@"@\"关闭\""], @"实装底部应有三个按钮");
-    // 面板头：demo 没有 ×，实装也不该有（底部「关闭」就是出口）
-    ok(![impl containsString:@"@\"×\""], @"面板头不该画 ×（demo 没有，底部有「关闭」）");
-    // 通知：两边都删干净了（改成点徽章才弹层）
-    ok(![impl containsString:@"@\"DB\""], @"通知不该画图标块（demo 没有）");
+    // 面板头没有 ×（底部「关闭」就是出口）
+    ok(![impl containsString:@"@\"×\""], @"面板头不该画 ×");
     ok(![impl containsString:@"DeskInsightToastView"], @"实装不该再有通知视图");
-    ok(![demo containsString:@"notif"], @"demo 不该再有通知");
-    // 行为一致：两边都是「点榜头徽章才弹层」
-    ok([demo containsString:@"badge-hit"], @"demo 应有可点的徽章热区");
+    // 动作边界：实装里不许出现结束进程的字眼
+    ok(![impl containsString:@"结束进程"] || [impl containsString:@"不含结束进程"],
+       @"实装不许给结束进程的动作");
 }
 
 
@@ -441,10 +543,28 @@ static void testCloseAffordances(void) {
     NSRect open = [v openMonitorButtonRect];
     NSRect ign = [v ignoreButtonRect];
     NSRect cls = [v closeFooterButtonRect];
-    ok(!NSIntersectsRect(open, ign), @"「打开活动监视器」和「忽略此指标」不该重叠");
+    ok(!NSIntersectsRect(open, ign), @"主动作和「忽略此指标」不该重叠");
     ok(!NSIntersectsRect(ign, cls), @"「忽略此指标」和「关闭」不该重叠");
     ok(NSMaxX(cls) <= 344.0, @"「关闭」不该超出面板右缘");
     ok(NSWidth(open) > 60.0 && NSWidth(ign) > 60.0, @"两个主按钮不该太窄");
+    ok(v.contentHeight > 100.0, @"面板高度应按内容算出来");
+    eqStr([v primaryButtonTitleForVerify], @"打开活动监视器", @"没快照时主动作是打开活动监视器");
+    eqStr([v meaningTextForVerify], @"", @"没快照时没有判定档");
+}
+
+#pragma mark - 面板真的画得出五段
+
+static void testPanelCopy(void) {
+    DeskAlertSnapshot *s = MakeSnap(NO);
+    s.overSeconds = 400;
+    DeskInsightPanelView *v = [[DeskInsightPanelView alloc] initWithFrame:NSMakeRect(0, 0, 344, 500)];
+    v.snapshot = s;
+    eqStr([v meaningTextForVerify], @"值得处理", @"面板头部应画判定档");
+    ok([[v headlineTextForVerify] containsString:@"Trae"], @"面板结论应点名 App");
+    eqInt((long)[v whyTextsForVerify].count, 3, @"面板应画三行「为什么这么说」");
+    eqStr([v whoTitleForVerify], @"Trae", @"面板「谁造成的」应给 App 名");
+    ok([[v primaryButtonTitleForVerify] containsString:@"Trae"], @"能归因时主动作是打开那个 App");
+    ok(v.contentHeight > 200.0, @"五段都画时面板应够高");
 }
 
 int main(int argc, const char *argv[]) {
@@ -453,13 +573,16 @@ int main(int argc, const char *argv[]) {
     testFractions();
     testSnapshotMake();
     testEdges();
+    testMeaning();
     testLocal();
+    testAppKey();
     testPayload();
     testParse();
     testConfidence();
     testExtract();
     testAlertTap();
     testCloseAffordances();
+    testPanelCopy();
     testSourceGate(root);
     testStyleParity(root);
     fprintf(stderr, "\n告警解读断言：%d 通过，%d 失败\n", gPass, gFail);

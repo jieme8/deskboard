@@ -28,6 +28,13 @@ extern const double kDeskHistoryRetention;
 // 因为"冷启动没数据"是正常状态，界面靠 covered 自己标出来。
 - (BOOL)load;
 
+// 落盘。内部限流：每分钟最多写一次，没到点或没脏都直接返回。
+// flushIfNeeded 是同步的（校验工具和退出时用，写完才返回）；
+// flushInBackground 把序列化和写盘整段交给后台串行队列，主线程只做限流判定 ——
+// 每分钟那次全量序列化实测 25~30ms，组件每 10 秒一拍调它，不该把主线程钉在这里。
+- (BOOL)flushIfNeeded;
+- (void)flushInBackground;
+
 // 推进一拍。dt 是这一拍代表多少秒（用真实时间差，不用写死的 10，定时器会漂）。
 // rows 是当前这一拍读到的进程；totals 是五个榜头的系统总量，顺序同 DeskHistMetric。
 - (void)noteSampleAt:(NSTimeInterval)now seconds:(double)dt
@@ -45,11 +52,15 @@ extern const double kDeskHistoryRetention;
                              now:(NSTimeInterval)now window:(double)window
                          covered:(double *)coveredOut;
 
+// 窗口内每分钟的走势：对每个 60 秒桶取该桶的平均值，再做一次最小二乘。
+// 返回「每秒变化多少」（原始量纲），桶不够两个就返回 NAN —— 拿不到走势就别硬说。
+- (double)slopePerSecondForSystemMetric:(DeskHistMetric)m
+                                   now:(NSTimeInterval)now window:(double)window;
+
 // 窗口内的累计量（网络用：字节总量，不是平均速率）。coveredOut 同上。
 - (double)totalForPid:(pid_t)pid metric:(DeskHistMetric)m
                   now:(NSTimeInterval)now window:(double)window
-              covered:(double *)coveredOut;
-- (double)totalForSystemMetric:(DeskHistMetric)m
+              covered:(double *)coveredOut;- (double)totalForSystemMetric:(DeskHistMetric)m
                            now:(NSTimeInterval)now window:(double)window
                        covered:(double *)coveredOut;
 // 所有已跟踪进程的窗口累计之和（网络榜头用；不碰网卡计数器，不受回绕污染）

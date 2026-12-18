@@ -1908,10 +1908,10 @@ int main(int argc, const char *argv[]) {
         RenderCreditsView(view);
         BOOL noneExec = YES, noneToken = YES;
         for (NSInteger i = 0; i < 6; i++) {
-            if (![[view execTextForVerify:i] isEqualToString:@"—"]) noneExec = NO;
+            if (![[view execTextForVerify:i] isEqualToString:@"看不到在干嘛"]) noneExec = NO;
             if (![[view tokenTextForVerify:i] isEqualToString:@"—"]) noneToken = NO;
         }
-        Say(noneExec, @"没有执行数据时六槽执行行都印「—」，不画空条");
+        Say(noneExec, @"没有执行数据时六槽执行行都写「看不到在干嘛」，不画空条");
         Say(noneToken, @"没有 token 数据时六槽今日行都印「—」，不把缺数据印成 0");
         NSRect t3 = [view slotRectForVerify:3];
         NSRect er = [view execRectForVerify:3];
@@ -1928,10 +1928,11 @@ int main(int argc, const char *argv[]) {
         es.rightText = @"02:31";
         es.todayBurn = 577547;
         es.todayCache = 40031196;
+        es.executing = YES;
         view.execMap = @{@(DeskCreditsPlatformMiniMax): es};
         RenderCreditsView(view);
-        Say([[view execTextForVerify:3] isEqualToString:@"工具调用中"],
-            @"MiniMax 槽执行行画出阶段名（实际 %@）", [view execTextForVerify:3]);
+        Say([[view execTextForVerify:3] isEqualToString:@"在干：调工具"],
+            @"MiniMax 槽执行行画出第一人称阶段台词（实际 %@）", [view execTextForVerify:3]);
         Say([[view execDetailTextForVerify:3] isEqualToString:@"bash"],
             @"执行行带工具名（实际 %@）", [view execDetailTextForVerify:3]);
         Say([[view execRightTextForVerify:3] isEqualToString:@"02:31"],
@@ -1940,10 +1941,17 @@ int main(int argc, const char *argv[]) {
             @"今日 token 印新烧口径（实际 %@）", [view tokenTextForVerify:3]);
         Say([[view tokenRightTextForVerify:3] isEqualToString:@"缓存读 40M"],
             @"缓存读单列在右侧（实际 %@）", [view tokenRightTextForVerify:3]);
-        Say([[view execTextForVerify:0] isEqualToString:@"—"],
-            @"其它平台仍印「—」（实际 %@）", [view execTextForVerify:0]);
+        Say([[view execTextForVerify:0] isEqualToString:@"看不到在干嘛"],
+            @"其它无数据平台写「看不到在干嘛」（实际 %@）", [view execTextForVerify:0]);
         Say([[view execRightTextForVerify:0] isEqualToString:@"—"],
             @"无执行数据时执行行右侧值列也印「—」（实际 %@）", [view execRightTextForVerify:0]);
+        NSString *execSrc = [NSString stringWithContentsOfFile:
+                             [root stringByAppendingPathComponent:@"credits_view.m"]
+                                                      encoding:NSUTF8StringEncoding error:NULL];
+        Say([execSrc containsString:@"deferRightTime = _execCaptureStatic && liveStopwatch"]
+            && [execSrc containsString:@"if (rw > 0 && !deferRightTime)"]
+            && [execSrc containsString:@"NSString *compact = [@\"在干：\" stringByAppendingString:detail]"],
+            @"静态底图按秒表宽度预留（长工具名不压计时），过长退紧凑写法");
         view.execMap = nil;
         RenderCreditsView(view);
 
@@ -2053,7 +2061,7 @@ int main(int argc, const char *argv[]) {
             if (NSIntersectsRect(o, p)) noCross = NO;
             NSString *nm = [view platformNameForVerify:i];
             CGFloat nw = [nm sizeWithAttributes:@{NSFontAttributeName: nameFont}].width;
-            if (NSMinX(o) - (NSMinX(t) + 9.0) < nw + 4.0) nameClear = NO;
+            if (NSMinX(o) - (NSMinX(t) + 22.0) < nw + 4.0) nameClear = NO;
         }
         Say(openOK, @"每槽顶行右侧 34×20 关闭按钮（原外链位），位置正确");
         Say(pillRowOK, @"每槽签到胶囊在状态行右侧（y=+63，13pt 高）");
@@ -2597,8 +2605,11 @@ int main(int argc, const char *argv[]) {
             [bv updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:mmSnap
                                trae:nil qoder:nil workbuddy:ew]];
             NSString *sub = [bv subLineTextForVerify:3];
-            Say([sub containsString:@"免费 14,817"] && [sub containsString:@"购买 0"],
-                @"MiniMax 副行三段可断言：总额在主读数、免费/购买在副行（%@）", sub);
+            Say([sub isEqualToString:@"话痨卷王 · 自动续期"],
+                @"MiniMax 副行是员工人设（%@）", sub);
+            NSString *btip0 = [bv tooltipTextForVerify];
+            Say([btip0 containsString:@"免费 14,817"] && [btip0 containsString:@"购买 0"],
+                @"免费/购买拆分挪进悬停详情（%@）", btip0.length ? @"有" : @"空");
             Say([[bv planTextForVerify:3] containsString:@"独立 OAuth"],
                 @"planLine 语义未被污染，仍是套餐 / 接入方式");
             Say([[bv statusTextForVerify:3] isEqualToString:@"已签 +1,000"],
@@ -2629,12 +2640,13 @@ int main(int argc, const char *argv[]) {
                 [DeskCreditsCenterSnapshot centerWithMiniMax:unknown];
             [uv updateCenter:unknownCenter];
             DeskCreditsSlot *unknownSlot = [unknownCenter slotForPlatform:DeskCreditsPlatformMiniMax];
-            Say([[uv subLineTextForVerify:3] isEqualToString:unknownSlot.planLine],
-                @"两个拆分值都未知 → 副行回退到套餐行");
+            Say([[uv subLineTextForVerify:3] isEqualToString:@"话痨卷王 · 自动续期"]
+                && [[uv planTextForVerify:3] isEqualToString:unknownSlot.planLine],
+                @"副行固定人设；套餐 planLine 语义不变（%@）", [uv subLineTextForVerify:3]);
             unknown.freeBalance = 100;
             [uv updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:unknown]];
-            Say([[uv subLineTextForVerify:3] containsString:@"购买 —"],
-                @"单个拆分值未知时写「—」，不写成 0");
+            Say([[uv tooltipTextForVerify] containsString:@"购买 —"],
+                @"单个拆分值未知时悬停里写「—」，不写成 0");
         }
 
         // —— Token Plan 限额（方案 B：副行双段条）——
@@ -2745,8 +2757,12 @@ int main(int argc, const char *argv[]) {
             DeskCreditsView *qv = [[DeskCreditsView alloc] initWithFrame:
                                    NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
             [qv updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:mmQuota]];
-            Say([[qv subLineTextForVerify:3] isEqualToString:@"5H 16% | 周 7%"],
-                @"有限额数据 → 副行换成双段限额条（%@）", [qv subLineTextForVerify:3]);
+            Say([[qv subLineTextForVerify:3] isEqualToString:@"5H 16% | 周 7%"]
+                && [[qv personaForVerify:3] isEqualToString:@"话痨卷王 · 自动续期"],
+                @"有限额数据 → 副行恢复 5H/周双段限额条，人设仍可断言（%@）", [qv subLineTextForVerify:3]);
+            NSString *qtip0 = [qv tooltipTextForVerify];
+            Say([qtip0 containsString:@"5 小时限额"] && [qtip0 containsString:@"周限额"],
+                @"5H / 周限额详情在悬停里");
             Say([qv quotaToneForVerify:3 segment:0] == DeskCreditsQuotaToneCalm
                 && [qv quotaToneForVerify:3 segment:1] == DeskCreditsQuotaToneCalm,
                 @"16%% / 7%% 两段都走青色");
@@ -2855,7 +2871,7 @@ int main(int argc, const char *argv[]) {
             [rv updateCenter:[DeskCreditsCenterSnapshot previewFullCenterWithMiniMax:mmQuota]];
             Say([rv recordRailCountForVerify:3] == kDeskCreditsRecordWindowDays
                 && [[rv subLineTextForVerify:3] isEqualToString:@"5H 16% | 周 7%"],
-                @"限额条与 %ld 格记录尺并存（%ld 格）",
+                @"限额条与 %ld 格记录数据并存（%ld 格）",
                 (long)kDeskCreditsRecordWindowDays, (long)[rv recordRailCountForVerify:3]);
 
             // 用尽是常态路径：5H 打到 100% 必须变红顶满。
@@ -2875,8 +2891,9 @@ int main(int argc, const char *argv[]) {
                                     NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
             [uv2 updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:unl]];
             Say([uv2 quotaToneForVerify:3 segment:0] == -1
-                && [[uv2 subLineTextForVerify:3] containsString:@"免费 14,817"],
-                @"5H 不限量 → 限额区整块不画，副行回到免费/购买（%@）",
+                && [[uv2 subLineTextForVerify:3] isEqualToString:@"话痨卷王 · 自动续期"]
+                && [[uv2 tooltipTextForVerify] containsString:@"5 小时限额 · 不限量"],
+                @"5H 不限量 → 配额条不画；悬停写明不限量（%@）",
                 [uv2 subLineTextForVerify:3]);
 
             // 降级：已用% 未知（接口没给）→ 同样整块不画。
@@ -2886,8 +2903,8 @@ int main(int argc, const char *argv[]) {
                                    NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
             [mv updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:miss]];
             Say([mv quotaToneForVerify:3 segment:0] == -1
-                && [[mv subLineTextForVerify:3] containsString:@"免费 14,817"],
-                @"周已用%% 缺失 → 整块不画（%@）", [mv subLineTextForVerify:3]);
+                && [[mv subLineTextForVerify:3] isEqualToString:@"话痨卷王 · 自动续期"],
+                @"周已用%% 缺失 → 配额条不画，副行人设不变（%@）", [mv subLineTextForVerify:3]);
 
             // 降级：从未抓到过限额 → 今天的排版一个字不变。
             DeskCreditsSnapshot *mmNoQuota = [DeskCreditsSnapshot new];
@@ -2899,9 +2916,8 @@ int main(int argc, const char *argv[]) {
                                    NSMakeRect(0, 0, kCreditsViewWidth, kCreditsViewHeight)];
             [nv updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:mmNoQuotaParsed]];
             Say([nv quotaToneForVerify:3 segment:0] == -1
-                && [[nv subLineTextForVerify:3] containsString:@"免费 14,817"]
-                && [[nv subLineTextForVerify:3] containsString:@"购买 0"],
-                @"从未抓到限额 → 副行与今天完全一致（%@）", [nv subLineTextForVerify:3]);
+                && [[nv subLineTextForVerify:3] isEqualToString:@"话痨卷王 · 自动续期"],
+                @"从未抓到限额 → 副行人设不变（%@）", [nv subLineTextForVerify:3]);
 
             // 降级：登录过期 / 领取失败时不画限额条。
             DeskCreditsSnapshot *expired = [mmQuota copy];
@@ -3156,8 +3172,12 @@ int main(int argc, const char *argv[]) {
             Say([lcview expiryHaloLayerCountForVerify] == 4,
                 @"到期光影是四层结构（外晕/内辉/光键/描边，实际 %ld 层）",
                 (long)[lcview expiryHaloLayerCountForVerify]);
-            Say([lcview expiryLampHasSpecularForVerify],
-                @"状态灯有球面高光，不再是硬边方块");
+            NSString *cvsrc = [NSString stringWithContentsOfFile:
+                               [root stringByAppendingPathComponent:@"credits_view.m"]
+                                                        encoding:NSUTF8StringEncoding error:NULL];
+            Say([cvsrc containsString:@"CreditsDrawEmployeeAvatar"] &&
+                ![cvsrc containsString:@"[self drawBreathLampAt:NSMakePoint(x, ledY)"],
+                @"顶行状态灯已换成 18pt 员工小头像（球面灯退役）");
             // 外晕外扩是「五格看起来一样大」的关键：外扩 5pt 时到期那格会胀出卡外，
             // 可见宽高比邻格多 7~8pt，五张卡就不是一个尺寸了。卡在 ≤2pt。
             CGFloat haloR = [lcview expiryHaloOuterRadiusForVerify];
@@ -3168,8 +3188,7 @@ int main(int argc, const char *argv[]) {
             // 无告警时不画光影：层数归零，避免留下残影
             [lcview updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:mm2]];
             RenderCreditsView(lcview);
-            Say([lcview expiryHaloLayerCountForVerify] == 0
-                && ![lcview expiryLampHasSpecularForVerify],
+            Say([lcview expiryHaloLayerCountForVerify] == 0,
                 @"无告警时不画到期光影");
             [lcview updateCenter:[DeskCreditsCenterSnapshot centerWithMiniMax:mm2]];
             Say([lcview expirySheenPhaseForVerify:4] < 0 && [lcview expiryUrgencyForVerify] == 0,

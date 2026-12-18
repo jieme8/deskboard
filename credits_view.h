@@ -93,8 +93,12 @@ extern const NSTimeInterval kCreditsDoubaoBreathStepInterval;
 - (DeskCreditsPlatform)platformForVerify:(NSInteger)index;
 - (NSString *)platformNameForVerify:(NSInteger)index;
 - (NSString *)planTextForVerify:(NSInteger)index;
-// 校验用：实际画在副行 / 状态行日期位上的文字（分段副行与到期替换后不再是 planLine 本身）
+// 校验用：实际画在副行 / 状态行日期位上的文字（员工人设 / 到期替换后不再是 planLine 本身）
 - (NSString *)subLineTextForVerify:(NSInteger)index;
+// 校验用：每槽固定的员工人设一句话（副行画限额条时，人设仍由它断言）。
+- (NSString *)personaForVerify:(NSInteger)index;
+// 校验用：体力条填充比例（0..1，余额 ÷ 窗口最高；无纪录平台退回 5H 剩余）。
+- (double)staminaFractionForVerify:(NSInteger)index;
 // 校验用：限额条两段的配色档（0 青 / 1 琥珀 / 2 红）；没画限额条返回 -1。
 - (NSInteger)quotaToneForVerify:(NSInteger)index segment:(NSInteger)seg;
 // 校验用：主行 5H 倒计时的当前文本（空串 = 未画），以及重绘矩形。

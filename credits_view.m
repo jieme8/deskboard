@@ -424,35 +424,8 @@ static NSString *CreditsSlotEventText(DeskCreditsSlot *s) {
     return expiring.length ? expiring : CreditsLastEventText(s);
 }
 
-// MiniMax 的 free / purchased 拆分走独立字段，planLine 仍是套餐 / 接入方式。
-static BOOL CreditsSlotHasBreakdown(DeskCreditsSlot *s) {
-    if (s.platform != DeskCreditsPlatformMiniMax) return NO;
-    if (!s.connected || s.kind == DeskCreditsSlotKindUnconnected) return NO;
-    if (s.kind == DeskCreditsSlotKindNeedsAuth || s.kind == DeskCreditsSlotKindError) return NO;
-    return s.freeBalance >= 0 || s.purchasedBalance >= 0;
-}
-
-static NSString *CreditsSlotBreakdownLeft(DeskCreditsSlot *s) {
-    return [NSString stringWithFormat:@"免费 %@",
-            s.freeBalance >= 0 ? DeskCreditsFormatPoints(s.freeBalance) : @"—"];
-}
-
-static NSString *CreditsSlotBreakdownRight(DeskCreditsSlot *s) {
-    return [NSString stringWithFormat:@"购买 %@",
-            s.purchasedBalance >= 0 ? DeskCreditsFormatPoints(s.purchasedBalance) : @"—"];
-}
-
-// —— Token Plan 限额（方案 B：副行一条双段条）——
-// 判定与阈值都走 credits.h 的纯函数（DeskCreditsSlotShowsQuota / DeskCreditsQuotaToneForPercent），
-// 绘制 / 校验 / 悬停提示共用同一套口径。
-static NSColor *CreditsQuotaColor(DeskCreditsQuotaTone tone) {
-    switch (tone) {
-        case DeskCreditsQuotaToneCrit: return CreditsRed();
-        case DeskCreditsQuotaToneWarn: return CreditsAmber();
-        case DeskCreditsQuotaToneCalm: return DeskCyan();
-    }
-    return DeskCyan();
-}
+// 限额配色 / 阈值都走 credits.h 的纯函数（DeskCreditsSlotShowsQuota / DeskCreditsQuotaToneForPercent）；
+// 卡面不再画双段限额条，数值都在悬停详情里。
 
 // 上限封到 100：接口万一返回 100.5%，llround 会显示成 101%，读起来像渲染坏了。
 // 条的填充宽度本来就封顶在满格，文字跟着封顶才一致。
@@ -495,14 +468,6 @@ static NSString *CreditsQuotaWeeklyCountdownText(DeskCreditsSlot *s, NSTimeInter
     return [NSString stringWithFormat:@"%ldm", MAX(1L, m)];
 }
 
-// 副行实际画的是限额条时的可读文本（空串 = 没画限额条）。
-static NSString *CreditsQuotaLineText(DeskCreditsSlot *s) {
-    if (!DeskCreditsSlotShowsQuota(s)) return @"";
-    NSString *weekTag = s.platform == DeskCreditsPlatformDoubao ? @"7D" : @"周";
-    return [NSString stringWithFormat:@"5H %@ | %@ %@",
-            CreditsQuotaPercentText(s.quotaIntervalUsedPercent), weekTag,
-            CreditsQuotaPercentText(s.quotaWeeklyUsedPercent)];
-}
 
 // 悬停里的重置时刻：绝对时间 + 剩余时长（副行另有分钟级紧凑倒计时）。
 static NSString *CreditsQuotaResetText(NSTimeInterval endAt, NSTimeInterval now) {
@@ -565,20 +530,284 @@ static NSString *CreditsRecordFullText(DeskCreditsSlot *s) {
             (long)kDeskCreditsRecordWindowDays];
 }
 
+
+#pragma mark - AI 员工化（工牌）
+
+// 副行固定人设一句话：原来的套餐 / 登录方式 / 限额细项都挪进悬停详情（tooltipText 已给 planLine）。
+static NSString *CreditsEmployeePersona(DeskCreditsPlatform p) {
+    switch (p) {
+        case DeskCreditsPlatformTrae:      return @"高冷大神 · 自动续期";
+        case DeskCreditsPlatformWorkBuddy: return @"靠谱老黄牛 · 浏览器登录";
+        case DeskCreditsPlatformQoder:     return @"神秘外援 · 状态看不到";
+        case DeskCreditsPlatformMiniMax:   return @"话痨卷王 · 自动续期";
+        case DeskCreditsPlatformLongCat:   return @"急性子长猫 · 按量";
+        case DeskCreditsPlatformDoubao:    return @"元气搭子 · 5H/7D 班次";
+    }
+    return @"";
+}
+
+// 员工昵称：人设里 « · » 前面那半句（限额副行空间窄，只放昵称）。
+static NSString *CreditsEmployeeNickname(DeskCreditsPlatform p) {
+    NSString *persona = CreditsEmployeePersona(p);
+    NSRange sep = [persona rangeOfString:@" · "];
+    return sep.location == NSNotFound ? persona : [persona substringToIndex:sep.location];
+}
+
+// 体力的强调色：和头像主色同一支（体力条用）。
+static NSColor *CreditsEmployeeAccent(DeskCreditsPlatform p) {
+    switch (p) {
+        case DeskCreditsPlatformTrae:      return [NSColor colorWithSRGBRed:1.00 green:0.69 blue:0.36 alpha:1.0];
+        case DeskCreditsPlatformWorkBuddy: return CreditsAmber();
+        case DeskCreditsPlatformQoder:     return [NSColor colorWithSRGBRed:0.66 green:0.72 blue:1.00 alpha:1.0];
+        case DeskCreditsPlatformMiniMax:   return DeskCyan();
+        case DeskCreditsPlatformLongCat:   return [NSColor colorWithSRGBRed:1.00 green:0.56 blue:0.83 alpha:1.0];
+        case DeskCreditsPlatformDoubao:    return [NSColor colorWithSRGBRed:1.00 green:0.70 blue:0.54 alpha:1.0];
+    }
+    return DeskCyan();
+}
+
+// 体力条填充 = 余额 ÷ 窗口最高（满条即巅峰）；没有窗口纪录的平台退回 5H 剩余额度。
+static double CreditsStaminaFraction(DeskCreditsSlot *s) {
+    if (!s || s.balance < 0) return 0.0;
+    if (s.recordMax > 0) {
+        return MAX(0.0, MIN(1.0, s.balance / s.recordMax));
+    }
+    if (DeskCreditsSlotShowsQuota(s) && s.quotaIntervalUsedPercent >= 0) {
+        return MAX(0.0, MIN(1.0, (100.0 - s.quotaIntervalUsedPercent) / 100.0));
+    }
+    return 0.0;
+}
+
+// 限额配色 / 阈值都走 credits.h 的纯函数（DeskCreditsSlotShowsQuota / DeskCreditsQuotaToneForPercent）。
+static NSColor *CreditsQuotaToneColor(DeskCreditsQuotaTone tone) {
+    switch (tone) {
+        case DeskCreditsQuotaToneCrit: return CreditsRed();
+        case DeskCreditsQuotaToneWarn: return CreditsAmber();
+        case DeskCreditsQuotaToneCalm: return DeskCyan();
+    }
+    return DeskCyan();
+}
+
+// 限额副行的可读文本（与卡面同口径；空串 = 没画限额条，副行画完整人设）。
+static NSString *CreditsQuotaLineText(DeskCreditsSlot *s) {
+    if (!DeskCreditsSlotShowsQuota(s)) return @"";
+    NSString *weekTag = s.platform == DeskCreditsPlatformDoubao ? @"7D" : @"周";
+    return [NSString stringWithFormat:@"5H %@ | %@ %@",
+            CreditsQuotaPercentText(s.quotaIntervalUsedPercent), weekTag,
+            CreditsQuotaPercentText(s.quotaWeeklyUsedPercent)];
+}
+
+// 卡底执行行第一人称台词：按证据分层说话，看不到就不硬说在干活。
+static NSString *CreditsEmployeeExecLine(DeskExecStatus *e) {
+    if (!e || e.evidence == DeskExecEvidenceNone) return @"看不到在干嘛";
+    if (e.phase == DeskExecPhaseOff) return @"下班了";
+    if (e.phase == DeskExecPhaseWait) return @"老板，等你验收";
+    if (e.evidence == DeskExecEvidenceProcess) return @"在工位 · 阶段未知";
+    // Call / Session：只有 executing（真在跑）才直播阶段 / 会话。
+    if (!e.executing) {
+        if (e.evidence == DeskExecEvidenceSession) return @"老板，等你验收";
+        return @"在工位 · 阶段未知";
+    }
+    switch (e.phase) {
+        case DeskExecPhaseThink: return @"在想…";
+        case DeskExecPhaseTool:  return @"在干：调工具";
+        case DeskExecPhaseOut:   return @"在写了…";
+        case DeskExecPhaseRunning:
+            if (e.evidence == DeskExecEvidenceSession && e.text.length) {
+                return [@"在干：" stringByAppendingString:e.text];
+            }
+            return @"在工位 · 阶段未知";
+        default: return @"在工位 · 阶段未知";
+    }
+}
+
+// —— 18pt 小头像（40×40 网格缩放到目标矩形）——
+static NSColor *CreditsAvaColor(int r, int g, int b) {
+    return [NSColor colorWithSRGBRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:1.0];
+}
+static NSRect CreditsAvaRect(NSPoint o, CGFloat s, CGFloat x, CGFloat y, CGFloat w, CGFloat h) {
+    return NSMakeRect(o.x + x * s, o.y + y * s, w * s, h * s);
+}
+static NSPoint CreditsAvaPoint(NSPoint o, CGFloat s, CGFloat x, CGFloat y) {
+    return NSMakePoint(o.x + x * s, o.y + y * s);
+}
+static void CreditsAvaFillOval(NSPoint o, CGFloat s, CGFloat x, CGFloat y, CGFloat w, CGFloat h, NSColor *c) {
+    [c setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:CreditsAvaRect(o, s, x, y, w, h)] fill];
+}
+static void CreditsAvaStrokeCurve(NSPoint o, CGFloat s, CGFloat x0, CGFloat y0,
+                                  CGFloat cx1, CGFloat cy1, CGFloat cx2, CGFloat cy2,
+                                  CGFloat x1, CGFloat y1, CGFloat width40, NSColor *c) {
+    NSBezierPath *pth = [NSBezierPath bezierPath];
+    [pth moveToPoint:CreditsAvaPoint(o, s, x0, y0)];
+    [pth curveToPoint:CreditsAvaPoint(o, s, x1, y1)
+        controlPoint1:CreditsAvaPoint(o, s, cx1, cy1)
+        controlPoint2:CreditsAvaPoint(o, s, cx2, cy2)];
+    pth.lineWidth = width40 * s;
+    pth.lineCapStyle = NSLineCapStyleRound;
+    [c setStroke];
+    [pth stroke];
+}
+
+// 六个员工一人一张脸：只画在顶行 18×18 的头像位（不是装饰，是工牌照片）。
+static void CreditsDrawEmployeeAvatar(DeskCreditsPlatform p, NSRect r) {
+    NSPoint o = r.origin;
+    CGFloat s = NSWidth(r) / 40.0;
+    switch (p) {
+        case DeskCreditsPlatformTrae: {
+            // 高冷大神：绿脸 + 墨镜 + 一抹笑
+            [CreditsAvaColor(77, 189, 132) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:CreditsAvaRect(o, s, 3, 5, 34, 30)
+                                             xRadius:11 * s yRadius:11 * s] fill];
+            NSColor *dark = CreditsAvaColor(15, 36, 28);
+            [dark setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:CreditsAvaRect(o, s, 7, 15, 11, 6)
+                                             xRadius:3 * s yRadius:3 * s] fill];
+            [[NSBezierPath bezierPathWithRoundedRect:CreditsAvaRect(o, s, 22, 15, 11, 6)
+                                             xRadius:3 * s yRadius:3 * s] fill];
+            [[NSBezierPath bezierPathWithRoundedRect:CreditsAvaRect(o, s, 18, 17, 4, 2)
+                                             xRadius:1 * s yRadius:1 * s] fill];
+            CreditsAvaStrokeCurve(o, s, 13, 27, 17.7, 31, 22.3, 31, 27, 27, 2.4,
+                                  CreditsAvaColor(15, 53, 38));
+            break;
+        }
+        case DeskCreditsPlatformWorkBuddy: {
+            // 靠谱老黄牛：橙色小熊 + 笑眼
+            [CreditsAvaColor(240, 162, 58) setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:CreditsAvaRect(o, s, 5, 4, 10, 10)] fill];
+            [[NSBezierPath bezierPathWithOvalInRect:CreditsAvaRect(o, s, 25, 4, 10, 10)] fill];
+            [CreditsAvaColor(255, 207, 122) setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:CreditsAvaRect(o, s, 5.5, 7.5, 29, 29)] fill];
+            NSColor *brown = CreditsAvaColor(74, 44, 10);
+            CreditsAvaStrokeCurve(o, s, 11, 22, 12.7, 17.4, 16.3, 17.4, 18, 22, 2.4, brown);
+            CreditsAvaStrokeCurve(o, s, 22, 22, 23.7, 17.4, 27.3, 17.4, 29, 22, 2.4, brown);
+            CreditsAvaStrokeCurve(o, s, 15, 27, 18, 31.5, 22, 31.5, 25, 27, 2.2, brown);
+            break;
+        }
+        case DeskCreditsPlatformQoder: {
+            // 神秘外援：紫色兜帽 + 黑脸里两点青光
+            [CreditsAvaColor(126, 107, 224) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:CreditsAvaRect(o, s, 4, 3, 32, 34)
+                                             xRadius:15 * s yRadius:15 * s] fill];
+            [CreditsAvaColor(26, 18, 60) setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:CreditsAvaRect(o, s, 11, 13.5, 18, 17)] fill];
+            [CreditsAvaColor(169, 244, 255) setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:CreditsAvaRect(o, s, 14.7, 19.2, 3.6, 3.6)] fill];
+            [[NSBezierPath bezierPathWithOvalInRect:CreditsAvaRect(o, s, 21.7, 19.2, 3.6, 3.6)] fill];
+            break;
+        }
+        case DeskCreditsPlatformMiniMax: {
+            // 话痨卷王：蓝色小机器人 + 天线 + 面罩里两只亮眼
+            NSBezierPath *ant = [NSBezierPath bezierPath];
+            [ant moveToPoint:CreditsAvaPoint(o, s, 20, 8)];
+            [ant lineToPoint:CreditsAvaPoint(o, s, 20, 4)];
+            ant.lineWidth = 2.2 * s;
+            ant.lineCapStyle = NSLineCapStyleRound;
+            [CreditsAvaColor(127, 201, 239) setStroke];
+            [ant stroke];
+            CreditsAvaFillOval(o, s, 17.8, 1.0, 4.4, 4.4, CreditsAvaColor(255, 209, 107));
+            [CreditsAvaColor(84, 189, 240) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:CreditsAvaRect(o, s, 4, 7, 32, 26)
+                                             xRadius:10 * s yRadius:10 * s] fill];
+            [CreditsAvaColor(12, 43, 64) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:CreditsAvaRect(o, s, 8, 12, 24, 16)
+                                             xRadius:8 * s yRadius:8 * s] fill];
+            [CreditsAvaColor(159, 243, 255) setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:CreditsAvaRect(o, s, 12.4, 16.9, 5.2, 5.2)] fill];
+            [[NSBezierPath bezierPathWithOvalInRect:CreditsAvaRect(o, s, 22.4, 16.9, 5.2, 5.2)] fill];
+            break;
+        }
+        case DeskCreditsPlatformLongCat: {
+            // 急性子长猫：粉色长条猫 + 猫耳 + 皱眉
+            [CreditsAvaColor(255, 196, 236) setFill];
+            NSBezierPath *earL = [NSBezierPath bezierPath];
+            [earL moveToPoint:CreditsAvaPoint(o, s, 6, 15)];
+            [earL lineToPoint:CreditsAvaPoint(o, s, 4, 5)];
+            [earL lineToPoint:CreditsAvaPoint(o, s, 14, 11)];
+            [earL closePath];
+            [earL fill];
+            NSBezierPath *earR = [NSBezierPath bezierPath];
+            [earR moveToPoint:CreditsAvaPoint(o, s, 26, 11)];
+            [earR lineToPoint:CreditsAvaPoint(o, s, 35, 5)];
+            [earR lineToPoint:CreditsAvaPoint(o, s, 34, 15)];
+            [earR closePath];
+            [earR fill];
+            [CreditsAvaColor(245, 155, 216) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:CreditsAvaRect(o, s, 4, 12, 32, 22)
+                                             xRadius:11 * s yRadius:11 * s] fill];
+            NSColor *ink = CreditsAvaColor(61, 21, 51);
+            [ink setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:CreditsAvaRect(o, s, 12, 21, 4, 4)] fill];
+            [[NSBezierPath bezierPathWithOvalInRect:CreditsAvaRect(o, s, 24, 21, 4, 4)] fill];
+            CreditsAvaStrokeCurve(o, s, 18, 27.5, 19, 29.5, 21, 29.5, 22, 27.5, 1.8, ink);
+            // 八字眉
+            NSBezierPath *browL = [NSBezierPath bezierPath];
+            [browL moveToPoint:CreditsAvaPoint(o, s, 11, 19)];
+            [browL lineToPoint:CreditsAvaPoint(o, s, 15, 20.3)];
+            browL.lineWidth = 1.8 * s; browL.lineCapStyle = NSLineCapStyleRound;
+            [ink setStroke]; [browL stroke];
+            NSBezierPath *browR = [NSBezierPath bezierPath];
+            [browR moveToPoint:CreditsAvaPoint(o, s, 29, 19)];
+            [browR lineToPoint:CreditsAvaPoint(o, s, 25, 20.3)];
+            browR.lineWidth = 1.8 * s; browR.lineCapStyle = NSLineCapStyleRound;
+            [browR stroke];
+            break;
+        }
+        case DeskCreditsPlatformDoubao: {
+            // 元气搭子：米白小包子 + 褶子 + 腮红
+            NSBezierPath *bun = [NSBezierPath bezierPath];
+            [bun moveToPoint:CreditsAvaPoint(o, s, 4, 29)];
+            [bun curveToPoint:CreditsAvaPoint(o, s, 20, 8)
+                controlPoint1:CreditsAvaPoint(o, s, 4, 15)
+                controlPoint2:CreditsAvaPoint(o, s, 11, 8)];
+            [bun curveToPoint:CreditsAvaPoint(o, s, 36, 29)
+                controlPoint1:CreditsAvaPoint(o, s, 29, 8)
+                controlPoint2:CreditsAvaPoint(o, s, 36, 15)];
+            [bun curveToPoint:CreditsAvaPoint(o, s, 20, 36)
+                controlPoint1:CreditsAvaPoint(o, s, 36, 34)
+                controlPoint2:CreditsAvaPoint(o, s, 31, 36)];
+            [bun curveToPoint:CreditsAvaPoint(o, s, 4, 29)
+                controlPoint1:CreditsAvaPoint(o, s, 9, 36)
+                controlPoint2:CreditsAvaPoint(o, s, 4, 34)];
+            [bun closePath];
+            [CreditsAvaColor(255, 230, 200) setFill];
+            [bun fill];
+            NSColor *pleat = CreditsAvaColor(232, 184, 140);
+            NSBezierPath *pl = [NSBezierPath bezierPath];
+            [pl moveToPoint:CreditsAvaPoint(o, s, 20, 8)];
+            [pl lineToPoint:CreditsAvaPoint(o, s, 15, 18)];
+            [pl moveToPoint:CreditsAvaPoint(o, s, 20, 8)];
+            [pl lineToPoint:CreditsAvaPoint(o, s, 25, 18)];
+            pl.lineWidth = 1.8 * s; pl.lineCapStyle = NSLineCapStyleRound;
+            [pleat setStroke]; [pl stroke];
+            NSColor *brown = CreditsAvaColor(74, 44, 22);
+            [brown setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:CreditsAvaRect(o, s, 12, 22, 4, 4)] fill];
+            [[NSBezierPath bezierPathWithOvalInRect:CreditsAvaRect(o, s, 24, 22, 4, 4)] fill];
+            CreditsAvaStrokeCurve(o, s, 17, 27.5, 19, 30.5, 21, 30.5, 23, 27.5, 1.8, brown);
+            CreditsAvaFillOval(o, s, 7.5, 25.5, 4, 3, [CreditsAvaColor(255, 156, 156) colorWithAlphaComponent:0.5]);
+            CreditsAvaFillOval(o, s, 28.5, 25.5, 4, 3, [CreditsAvaColor(255, 156, 156) colorWithAlphaComponent:0.5]);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
 @interface DeskCreditsView ()
 - (NSString *)summaryText;
 - (NSString *)oldestSyncText;
 - (NSString *)tooltipText;
 - (void)drawSlot:(DeskCreditsSlot *)s in:(NSRect)tile shadow:(BOOL)shadow;
 - (void)drawRecord:(DeskCreditsSlot *)s atX:(CGFloat)x right:(CGFloat)right top:(CGFloat)y;
-- (void)drawRecordRail:(DeskCreditsSlot *)s atX:(CGFloat)x right:(CGFloat)right top:(CGFloat)y;
+- (void)drawStaminaBar:(DeskCreditsSlot *)s atX:(CGFloat)x right:(CGFloat)right top:(CGFloat)y;
+- (void)drawQuotaSubline:(DeskCreditsSlot *)s in:(NSRect)row;
 - (void)drawCycle:(DeskCreditsSlot *)s at:(NSPoint)p;
 - (void)drawLoginLife:(DeskCreditsSlot *)s at:(NSPoint)p;
 - (void)drawStreak:(DeskCreditsSlot *)s at:(NSPoint)p;
 - (void)drawClaim:(DeskCreditsSlot *)s at:(NSPoint)p color:(NSColor *)color;
 - (void)drawTokenPacks:(DeskCreditsSlot *)s at:(NSPoint)p;
 - (void)drawPlanLine:(NSString *)line in:(NSRect)rect shadow:(BOOL)shadow;
-- (void)drawQuotaCombo:(DeskCreditsSlot *)s in:(NSRect)row;
 - (void)drawCloseButtonInRect:(NSRect)r;
 - (void)drawPill:(NSString *)text color:(NSColor *)color right:(CGFloat)right y:(CGFloat)y
       actionable:(BOOL)actionable;
@@ -1744,11 +1973,15 @@ static NSInteger VisibleCountWithMask(NSArray<DeskCreditsSlot *> *slots, NSUInte
     if (!s) return @"";
     NSString *quota = CreditsQuotaLineText(s);
     if (quota.length) return quota;
-    if (CreditsSlotHasBreakdown(s)) {
-        return [NSString stringWithFormat:@"%@ | %@",
-                CreditsSlotBreakdownLeft(s), CreditsSlotBreakdownRight(s)];
-    }
-    return s.planLine;
+    return CreditsEmployeePersona(s.platform);
+}
+- (NSString *)personaForVerify:(NSInteger)index {
+    DeskCreditsSlot *s = [self slotAtVisibleIndex:index];
+    return s ? CreditsEmployeePersona(s.platform) : @"";
+}
+- (double)staminaFractionForVerify:(NSInteger)index {
+    DeskCreditsSlot *s = [self slotAtVisibleIndex:index];
+    return CreditsStaminaFraction(s);
 }
 // 校验用：限额条两段的配色档（0 青 / 1 琥珀 / 2 红）；没画限额条返回 -1。
 - (NSInteger)quotaToneForVerify:(NSInteger)index segment:(NSInteger)seg {
@@ -2382,66 +2615,8 @@ static DeskRefreshBadgeParts DeskRefreshBadgePartsForSlot(DeskCreditsSlot *s, NS
     DrawTextIn(line, rect, font, base, NO, NSTextAlignmentLeft);
 }
 
-// —— 方案 B：副行一条双段限额条 + 右端倒计时文本 ——
-// 5H / 周 各一段 = 标签 + 小条 + 已用百分比；倒计时改到主积分行右侧空白（先生确认方案 A）。
-// 副行不再留 32pt 时间槽：条宽 16→18、段距 3→5，两段 100% 仍远小于内容宽。
-// 卡片 160.8×114pt / 组件 868×132 不变；无框、无竖杠、无「剩」字。
-static const CGFloat kQuotaRowHeight = 10.0;
-static const CGFloat kQuotaTagWidth = 12.5;
-static const CGFloat kQuotaBarWidth = 18.0;
-static const CGFloat kQuotaBarHeight = 3.0;
-static const CGFloat kQuotaBarGap = 2.5;
-static const CGFloat kQuotaSegGap = 5.0;
-static const CGFloat kQuotaCountdownGap = 6.0;   // 积分单位与大号时间之间的最小留白
-
-- (void)drawQuotaCombo:(DeskCreditsSlot *)s in:(NSRect)row {
-    NSFont *tagFont = [NSFont systemFontOfSize:8.2 weight:NSFontWeightBold];
-    NSFont *pctFont = Mono(8.2, NSFontWeightBold);
-    NSColor *tagColor = [DeskPaper() colorWithAlphaComponent:0.96];
-    // 倒计时文本只在这里记住，供分钟心跳比对；实际绘制移到主积分行右侧（drawSlot:）。
-    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-    _quotaCountdownText = CreditsQuotaCountdownText(s, now);
-    _quotaWeeklyCountdownText = CreditsQuotaWeeklyCountdownText(s, now);
-    CGFloat rowH = NSHeight(row);
-    CGFloat tagH = tagFont.ascender - tagFont.descender;
-    CGFloat pctH = pctFont.ascender - pctFont.descender;
-    CGFloat tagY = NSMinY(row) + MAX(0.0, (rowH - tagH) / 2.0);
-    CGFloat pctY = NSMinY(row) + MAX(0.0, (rowH - pctH) / 2.0);
-    CGFloat barY = NSMinY(row) + (rowH - kQuotaBarHeight) / 2.0;
-    CGFloat cx = NSMinX(row);
-    for (NSInteger seg = 0; seg < 2; seg++) {
-        double used = seg == 0 ? s.quotaIntervalUsedPercent : s.quotaWeeklyUsedPercent;
-        // 豆包工作第二段是 7 天滚动窗口，标「7D」；其余平台维持「周」不动。
-        NSString *tag = seg == 0 ? @"5H"
-            : (s.platform == DeskCreditsPlatformDoubao ? @"7D" : @"周");
-        NSString *pct = CreditsQuotaPercentText(used);
-        DrawTextIn(tag, NSMakeRect(cx, tagY, kQuotaTagWidth, rowH),
-                   tagFont, tagColor, NO, NSTextAlignmentLeft);
-        cx += kQuotaTagWidth;
-        // 轨道
-        NSRect track = NSMakeRect(cx, barY, kQuotaBarWidth, kQuotaBarHeight);
-        NSBezierPath *tp = [NSBezierPath bezierPathWithRoundedRect:track
-                                                           xRadius:kQuotaBarHeight / 2.0
-                                                           yRadius:kQuotaBarHeight / 2.0];
-        [[DeskMuted() colorWithAlphaComponent:0.16] setFill];
-        [tp fill];
-        // 已用填充：圆角跟着实际宽度收，1% 这种窄条才不会画成一根硬刺。
-        CGFloat fw = kQuotaBarWidth * MIN(1.0, MAX(0.0, used / 100.0));
-        if (fw > 0.0) {
-            CGFloat r = MIN(kQuotaBarHeight / 2.0, fw / 2.0);
-            NSBezierPath *fp = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(cx, barY, fw, kQuotaBarHeight)
-                                                             xRadius:r yRadius:r];
-            [CreditsQuotaColor(DeskCreditsQuotaToneForPercent(used)) setFill];
-            [fp fill];
-        }
-        cx += kQuotaBarWidth + kQuotaBarGap;
-        CGFloat pctW = [pct sizeWithAttributes:CreditsAttrs(pctFont, DeskPaper(), NO)].width;
-        DrawTextIn(pct, NSMakeRect(cx, pctY, pctW + 0.5, rowH),
-                   pctFont, DeskPaper(), NO, NSTextAlignmentLeft);
-        cx += pctW;
-        if (seg == 0) cx += kQuotaSegGap;
-    }
-}
+// 积分单位与大号时间之间的最小留白（5H / 周 双行倒计时）。
+static const CGFloat kQuotaCountdownGap = 6.0;
 
 - (void)drawRecord:(DeskCreditsSlot *)s atX:(CGFloat)x right:(CGFloat)right top:(CGFloat)y {
     if (s.platform == DeskCreditsPlatformLongCat) {
@@ -2527,41 +2702,94 @@ static const CGFloat kQuotaCountdownGap = 6.0;   // 积分单位与大号时间�
     }
 }
 
-- (void)drawRecordRail:(DeskCreditsSlot *)s atX:(CGFloat)x right:(CGFloat)right top:(CGFloat)y {
-    const CGFloat railH = 4.0;
+- (void)drawStaminaBar:(DeskCreditsSlot *)s atX:(CGFloat)x right:(CGFloat)right top:(CGFloat)y {
+    const CGFloat barH = 5.0;
     CGFloat width = right - x;
     if (width <= 0) return;
-    // 全宽轨道：只有几天数据时，空格不会缩成右侧一撮几乎看不见的点。
-    // 轨道只表示窗口长度，不代表有采样；有采样的天再画短柱。
-    [[DeskMuted() colorWithAlphaComponent:0.12] setFill];
-    NSRectFill(NSMakeRect(x, y + railH - 1.0, width, 1.0));
-    NSInteger n = (NSInteger)s.recordRail.count;
-    if (n <= 0) return;
-    CGFloat pitch = width / (CGFloat)n;
-    CGFloat tickW = MAX(0.6, pitch - 0.45);
-    for (NSInteger i = 0; i < n; i++) {
-        NSInteger flags = s.recordRail[(NSUInteger)i].integerValue;
-        BOOL sampled = (flags & DeskCreditsRecordRailSampled) != 0;
-        if (!sampled) continue;
-        BOOL peak = (flags & DeskCreditsRecordRailPeak) != 0;
-        BOOL today = (flags & DeskCreditsRecordRailToday) != 0;
-        CGFloat h = 2.0;
-        NSColor *c = [DeskCyan() colorWithAlphaComponent:0.30];
-        if (today) {
-            h = 3.0;
-            c = CreditsAmber();
+    NSBezierPath *track = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x, y, width, barH)
+                                                          xRadius:barH / 2.0 yRadius:barH / 2.0];
+    [[DeskMuted() colorWithAlphaComponent:0.16] setFill];
+    [track fill];
+    double f = CreditsStaminaFraction(s);
+    if (f <= 0.0) return;
+    CGFloat fw = MIN(width, MAX(barH, width * (CGFloat)f));
+    CGFloat r = MIN(barH / 2.0, fw / 2.0);
+    NSRect fillRect = NSMakeRect(x, y, fw, barH);
+    NSBezierPath *fill = [NSBezierPath bezierPathWithRoundedRect:fillRect xRadius:r yRadius:r];
+    NSColor *accent = CreditsEmployeeAccent(s.platform);
+    [NSGraphicsContext saveGraphicsState];
+    [fill addClip];
+    NSGradient *g = [[NSGradient alloc] initWithStartingColor:[accent colorWithAlphaComponent:0.55]
+                                                 endingColor:accent];
+    [g drawInRect:fillRect angle:0.0];
+    [NSGraphicsContext restoreGraphicsState];
+}
+
+// 副行（有 5H / 周 限额的槽）：左边的双段限额条保持原样（标签 + 小条 + 已用%），
+// 右侧空出来的位置写员工昵称（空间不够自动尾部截断）。
+static const CGFloat kQuotaRowHeight = 10.0;
+static const CGFloat kQuotaTagWidth = 12.5;
+static const CGFloat kQuotaBarWidth = 18.0;
+static const CGFloat kQuotaBarHeight = 3.0;
+static const CGFloat kQuotaBarGap = 2.5;
+static const CGFloat kQuotaSegGap = 5.0;
+
+- (void)drawQuotaSubline:(DeskCreditsSlot *)s in:(NSRect)row {
+    NSFont *tagFont = [NSFont systemFontOfSize:8.2 weight:NSFontWeightBold];
+    NSFont *pctFont = Mono(8.2, NSFontWeightBold);
+    NSColor *tagColor = [DeskPaper() colorWithAlphaComponent:0.96];
+    // 倒计时文本只在这里记住，供分钟心跳比对；实际绘制在主积分行右侧（drawSlot:）。
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    _quotaCountdownText = CreditsQuotaCountdownText(s, now);
+    _quotaWeeklyCountdownText = CreditsQuotaWeeklyCountdownText(s, now);
+    CGFloat rowH = NSHeight(row);
+    CGFloat tagH = tagFont.ascender - tagFont.descender;
+    CGFloat pctH = pctFont.ascender - pctFont.descender;
+    CGFloat tagY = NSMinY(row) + MAX(0.0, (rowH - tagH) / 2.0);
+    CGFloat pctY = NSMinY(row) + MAX(0.0, (rowH - pctH) / 2.0);
+    CGFloat barY = NSMinY(row) + (rowH - kQuotaBarHeight) / 2.0;
+    CGFloat cx = NSMinX(row);
+    for (NSInteger seg = 0; seg < 2; seg++) {
+        double used = seg == 0 ? s.quotaIntervalUsedPercent : s.quotaWeeklyUsedPercent;
+        // 豆包工作第二段是 7 天滚动窗口，标「7D」；其余平台维持「周」不动。
+        NSString *tag = seg == 0 ? @"5H"
+            : (s.platform == DeskCreditsPlatformDoubao ? @"7D" : @"周");
+        NSString *pct = CreditsQuotaPercentText(used);
+        DrawTextIn(tag, NSMakeRect(cx, tagY, kQuotaTagWidth, rowH),
+                   tagFont, tagColor, NO, NSTextAlignmentLeft);
+        cx += kQuotaTagWidth;
+        // 轨道
+        NSRect track = NSMakeRect(cx, barY, kQuotaBarWidth, kQuotaBarHeight);
+        NSBezierPath *tp = [NSBezierPath bezierPathWithRoundedRect:track
+                                                           xRadius:kQuotaBarHeight / 2.0
+                                                           yRadius:kQuotaBarHeight / 2.0];
+        [[DeskMuted() colorWithAlphaComponent:0.16] setFill];
+        [tp fill];
+        // 已用填充：圆角跟着实际宽度收，1% 这种窄条才不会画成一根硬刺。
+        CGFloat fw = kQuotaBarWidth * MIN(1.0, MAX(0.0, used / 100.0));
+        if (fw > 0.0) {
+            CGFloat r = MIN(kQuotaBarHeight / 2.0, fw / 2.0);
+            NSBezierPath *fp = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(cx, barY, fw, kQuotaBarHeight)
+                                                             xRadius:r yRadius:r];
+            [CreditsQuotaToneColor(DeskCreditsQuotaToneForPercent(used)) setFill];
+            [fp fill];
         }
-        if (peak) {
-            h = railH;
-            c = DeskCyanBright();
-        }
-        CGFloat ty = y + (railH - h);
-        [c setFill];
-        NSRectFill(NSMakeRect(x + (CGFloat)i * pitch, ty, tickW, h));
-        if (peak && today) {
-            [CreditsAmber() setFill];
-            NSRectFill(NSMakeRect(x + (CGFloat)i * pitch, y, tickW, 1.0));
-        }
+        cx += kQuotaBarWidth + kQuotaBarGap;
+        CGFloat pctW = [pct sizeWithAttributes:CreditsAttrs(pctFont, DeskPaper(), NO)].width;
+        DrawTextIn(pct, NSMakeRect(cx, pctY, pctW + 0.5, rowH),
+                   pctFont, DeskPaper(), NO, NSTextAlignmentLeft);
+        cx += pctW;
+        if (seg == 0) cx += kQuotaSegGap;
+    }
+    // 右侧：员工昵称（靠右对齐；两段 100% 的最坏宽度下自动截断，不压限额条）
+    CGFloat nickLeft = cx + 4.0;
+    CGFloat nickW = NSMaxX(row) - nickLeft;
+    if (nickW >= 8.0) {
+        DrawTextIn(CreditsEmployeeNickname(s.platform),
+                   NSMakeRect(nickLeft, NSMinY(row), nickW, rowH),
+                   Mono(7.8, NSFontWeightMedium),
+                   [DeskPaper() colorWithAlphaComponent:0.88],
+                   NO, NSTextAlignmentRight);
     }
 }
 
@@ -2792,9 +3020,8 @@ static double CreditsExpiryBreath(double phase) {
 // 静态底图的每帧叠加层共用这一段，保证同一相位像素一致。
 - (void)drawSlotAlertChromeForSlot:(DeskCreditsSlot *)s tile:(NSRect)tile {
     BOOL off = (s.kind == DeskCreditsSlotKindUnconnected);
-    NSColor *statusColor = SlotStatusColor(s);
     NSRect body = NSInsetRect(tile, 0.5, 0.5);
-    // 到期告警：整圈边框呼吸（一条连续 path，明暗缓慢起伏），状态灯同相位。
+    // 到期告警：整圈边框呼吸（一条连续 path，明暗缓慢起伏）。
     if (DeskCreditsSlotHasExpiring(s) && _expiryUrgency > 0) {
         [self drawExpiryBreathInRect:body urgency:_expiryUrgency];
     }
@@ -2813,50 +3040,16 @@ static double CreditsExpiryBreath(double phase) {
 
     CGFloat x = NSMinX(tile) + kTilePadX;
     CGFloat top = NSMinY(tile) + kTilePadTop;
-    // 顶行：状态灯 + 平台名 + 右侧「打开」按钮
-    NSColor *ledColor = statusColor;
-    BOOL ledLamp = NO;      // 画球感灯（同心环柔光）而不是 5×5 方块
-    BOOL ledProbe = NO;     // 是否写到期灯芯高光探针（到期专用，豆包提醒不写）
-    double ledBreath = 0.0;
-    if (DeskCreditsSlotHasExpiring(s)) {
-        // 灯芯与边框呼吸同相位：亮度慢慢起伏，不同步乱闪。
-        ledBreath = _expiryUrgency > 0 ? CreditsExpiryBreath(_expiryPhase) : 0.0;
-        if (_expiryUrgency > 0) {
-            ledColor = [CreditsGlowTint() colorWithAlphaComponent:0.40 + 0.58 * ledBreath];
-            ledLamp = YES;
-            ledProbe = YES;
-        } else {
-            ledColor = [CreditsAmber() colorWithAlphaComponent:0.40 + 0.58 * ledBreath];
-        }
-    } else if (s.platform == DeskCreditsPlatformDoubao && _remindPulseActive) {
-        // 豆包未签提醒：灯芯与描边同相位呼吸；只调 alpha，不写探针。
-        double phase = kRemindPulseSteps > 0
-            ? (double)MAX(0, _remindPulseStep) / (double)kRemindPulseSteps : 0.0;
-        ledBreath = CreditsExpiryBreath(phase);
-        ledColor = [CreditsGlowTint() colorWithAlphaComponent:0.45 + 0.55 * ledBreath];
-        ledLamp = YES;
-    } else if (s.platform == DeskCreditsPlatformDoubao && _remindBreathOn &&
-               s.kind == DeskCreditsSlotKindPending) {
-        // 常驻呼吸：灯芯与黄框同相位（到期呼吸时实时跟随 _expiryPhase），
-        // 一眼能看出「这张卡在提醒我」。
-        ledBreath = CreditsExpiryBreath([self currentDoubaoBreathPhase]);
-        ledColor = [CreditsGlowTint() colorWithAlphaComponent:0.45 + 0.55 * ledBreath];
-        ledLamp = YES;
-    }
-    CGFloat ledY = top + (kHeadHeight - 5.0) / 2.0;
+    // 顶行：18pt 员工小头像（原 5×5 状态灯位）+ 平台名 + 右侧徽标。
+    // 告警 / 提醒靠边框呼吸表达；头像保持员工本人的脸，不跟着闪。
     if (off) {
-        NSBezierPath *ring = [NSBezierPath bezierPathWithRect:NSInsetRect(NSMakeRect(x, ledY, 5.0, 5.0), 0.5, 0.5)];
+        NSRect led = NSMakeRect(x, top + (kHeadHeight - 5.0) / 2.0, 5.0, 5.0);
+        NSBezierPath *ring = [NSBezierPath bezierPathWithRect:NSInsetRect(led, 0.5, 0.5)];
         ring.lineWidth = 1.0;
         [[DeskMuted() colorWithAlphaComponent:0.55] setStroke];
         [ring stroke];
     } else {
-        if (ledLamp) {
-            [self drawBreathLampAt:NSMakePoint(x, ledY) color:CreditsGlowTint()
-                            breath:ledBreath probe:ledProbe];
-        } else {
-            [ledColor setFill];
-            NSRectFill(NSMakeRect(x, ledY, 5.0, 5.0));
-        }
+        CreditsDrawEmployeeAvatar(s.platform, NSMakeRect(x, top + (kHeadHeight - 18.0) / 2.0, 18.0, 18.0));
     }
 }
 
@@ -2877,7 +3070,7 @@ static double CreditsExpiryBreath(double phase) {
     NSFont *nameFont = [NSFont systemFontOfSize:11.0 weight:NSFontWeightSemibold];
     NSColor *nameColor = off ? [DeskPaper() colorWithAlphaComponent:0.78] : DeskPaper();
     CGFloat nameH = nameFont.ascender - nameFont.descender;
-    [s.name drawAtPoint:NSMakePoint(x + 9.0, top + MAX(0.0, (kHeadHeight - nameH) / 2.0))
+    [s.name drawAtPoint:NSMakePoint(x + 22.0, top + MAX(0.0, (kHeadHeight - nameH) / 2.0))
          withAttributes:CreditsAttrs(nameFont, nameColor, NO)];
     // 关闭按钮只在悬停该卡时浮现（顶行右侧原位，34×20 命中不变）。
     if (!_layoutAnimating && [self visibleIndexOfPlatform:s.platform] == _hoverSlot) {
@@ -2889,20 +3082,16 @@ static double CreditsExpiryBreath(double phase) {
         [self drawRefreshBadgeForSlot:s right:right top:top];
     }
 
-    // 副行：MiniMax 有 Token Plan 限额时画 5H / 周 双段限额条（方案 B）；
-    // 没有限额数据（未授权 / 抓取失败 / 不限量 / 旧快照）时整块不画，
-    // 回到今天的「免费 / 购买」拆分，位置与字号完全一致。
+    // 副行：有 5H / 周 限额的槽保留原来的双段限额条 + 右侧员工昵称；
+    // 其余槽画员工人设一句话（套餐 / 登录方式 / 限额细项都在悬停详情里）。
     NSRect planRect = NSMakeRect(x, top + 21.0, right - x, 10.0);
     if (DeskCreditsSlotShowsQuota(s)) {
-        [self drawQuotaCombo:s in:NSMakeRect(x, top + 21.0, right - x, kQuotaRowHeight)];
-    } else if (CreditsSlotHasBreakdown(s)) {
-        NSFont *splitFont = Mono(7.8, NSFontWeightMedium);
-        DrawTextIn(CreditsSlotBreakdownLeft(s), planRect, splitFont,
-                   DeskCyan(), NO, NSTextAlignmentLeft);
-        DrawTextIn(CreditsSlotBreakdownRight(s), planRect, splitFont,
-                   [DeskPaper() colorWithAlphaComponent:0.88], NO, NSTextAlignmentRight);
+        [self drawQuotaSubline:s in:NSMakeRect(x, top + 21.0, right - x, kQuotaRowHeight)];
     } else {
-        [self drawPlanLine:s.planLine in:planRect shadow:NO];
+        DrawTextIn(CreditsEmployeePersona(s.platform), planRect,
+                   Mono(7.8, NSFontWeightMedium),
+                   [DeskPaper() colorWithAlphaComponent:off ? 0.55 : 0.88],
+                   NO, NSTextAlignmentLeft);
     }
 
     // 主读数
@@ -3064,11 +3253,9 @@ static double CreditsExpiryBreath(double phase) {
     if (off) {
         [[DeskCyan() colorWithAlphaComponent:0.08] setFill];
         NSRectFill(NSMakeRect(x, footY - 5.0, right - x, 1.0));
-    } else if (s.visual == DeskCreditsVisualTokenPacks) {
-        [self drawRecord:s atX:x right:right top:footY - 19.0];
     } else {
         [self drawRecord:s atX:x right:right top:footY - 19.0];
-        [self drawRecordRail:s atX:x right:right top:footY - 7.5];
+        [self drawStaminaBar:s atX:x right:right top:footY - 7.0];
     }
     CGFloat vx = x;
     switch (s.visual) {
@@ -3294,14 +3481,16 @@ static double CreditsExpiryBreath(double phase) {
     CGFloat ry = ey + MAX(0.0, (kExecRowHeight - rightH) / 2.0);
 
     if (!e || e.evidence == DeskExecEvidenceNone) {
-        // 拿不到：空心点 + 两侧「—」都退到 34%，不画空条。
+        // 拿不到：空心点 + 「看不到在干嘛」+ 右侧「—」，都退到 34%，不画空条。
+        NSString *noneLine = CreditsEmployeeExecLine(nil);
         [self drawExecIndicator:nil at:NSMakePoint(x, indY)];
-        [@"—" drawAtPoint:NSMakePoint(kTextX, ty) withAttributes:CreditsAttrs(textFont, faint, NO)];
+        DrawTextIn(noneLine, NSMakeRect(kTextX, ty, MAX(0.0, right - kTextX - 4.0), kExecRowHeight),
+                   textFont, faint, NO, NSTextAlignmentLeft);
         NSDictionary *va = CreditsAttrs(rightFont, faint, NO);
         CGFloat dw = [@"—" sizeWithAttributes:va].width;
         [@"—" drawAtPoint:NSMakePoint(right - dw, ry) withAttributes:va];
         if (vi >= 0) {
-            _execProbeText[vi] = @"—";
+            _execProbeText[vi] = noneLine;
             _execProbeDetail[vi] = @"";
             _execProbeRight[vi] = @"—";
             _execProbeRect[vi] = NSMakeRect(x, ey, right - x, kExecRowHeight);
@@ -3319,9 +3508,12 @@ static double CreditsExpiryBreath(double phase) {
 
         NSString *rt = e.rightText.length ? e.rightText : @"";
         // 秒表：执行中每秒跳 1 次（基准 = execMap 更新时的 elapsed，按动效时钟漂移）。
-        // 静态底图捕获时留空，由每帧叠加层画当前秒数（避免旧秒数烘进底图）。
-        if (live && e.evidence == DeskExecEvidenceCall && e.elapsed >= 0) {
-            rt = _execCaptureStatic ? @"" : [DeskExecSampler formatElapsed:
+        // 静态底图捕获时不把旧秒数烘进底图（由每帧叠加层画当前秒数），但宽度仍按同一格式预留：
+        // 否则长工具名会画满整行，被叠加层的时间压住。
+        BOOL liveStopwatch = (live && e.evidence == DeskExecEvidenceCall && e.elapsed >= 0);
+        BOOL deferRightTime = _execCaptureStatic && liveStopwatch;
+        if (liveStopwatch) {
+            rt = [DeskExecSampler formatElapsed:
                 e.elapsed + MAX(0.0, _execTime - _execElapsedAnchor)];
         }
         NSColor *rc = [DeskPaper() colorWithAlphaComponent:0.90];
@@ -3332,13 +3524,25 @@ static double CreditsExpiryBreath(double phase) {
         CGFloat avail = MAX(0.0, right - kTextX - (rw > 0 ? rw + kValGap : 0.0));
 
         NSColor *textColor = (e.phase == DeskExecPhaseWait) ? CreditsAmber() : DeskPaper();
-        NSString *text = e.text.length ? e.text : @"";
+        NSString *text = CreditsEmployeeExecLine(e);
         NSString *detail = e.detail.length ? e.detail : @"";
-        // 工具名合并进主文案（设计稿同字号同色），放不下由 DrawTextIn 尾部截断。
-        NSString *full = detail.length ? [text stringByAppendingFormat:@" · %@", detail] : text;
+        // 第一人称台词：工具名并进同一行（工具调用 → 「在干：调工具 bash」）。
+        // 工具名太长时退成紧凑写法「在干：shell:run」，仍放不下再由 DrawTextIn 尾部截断。
+        BOOL showDetail = detail.length && e.executing && e.phase == DeskExecPhaseTool;
+        NSString *full = text;
+        if (showDetail) {
+            NSString *withVerb = [text stringByAppendingFormat:@" %@", detail];
+            NSDictionary *fa = CreditsAttrs(textFont, textColor, NO);
+            if ([withVerb sizeWithAttributes:fa].width <= avail) {
+                full = withVerb;
+            } else {
+                NSString *compact = [@"在干：" stringByAppendingString:detail];
+                full = ([compact sizeWithAttributes:fa].width <= avail) ? compact : withVerb;
+            }
+        }
         DrawTextIn(full, NSMakeRect(kTextX, ty, avail, kExecRowHeight),
                    textFont, textColor, NO, NSTextAlignmentLeft);
-        if (rw > 0) [rt drawAtPoint:NSMakePoint(right - rw, ry) withAttributes:ra];
+        if (rw > 0 && !deferRightTime) [rt drawAtPoint:NSMakePoint(right - rw, ry) withAttributes:ra];
         if (vi >= 0) {
             _execProbeText[vi] = text;
             _execProbeDetail[vi] = detail;
